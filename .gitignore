@@ -1,0 +1,18 @@
+# Runtime bridge state & user preferences
+scripts/.bridge-state.json
+scripts/.bridge-state.json.lock
+scripts/.bridge-preferences.json
+scripts/.bridge-preferences.json.lock
+scripts/.bridge-*.json.tmp-*
+*.lock
+
+# Build / release outputs
+dist/
+*.zip
+
+# OS & editor artifacts
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+*.log

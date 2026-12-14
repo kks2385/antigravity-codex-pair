@@ -1,0 +1,19 @@
+{
+  "mcpServers": {
+    "codex-app": {
+      "command": "node",
+      "args": [
+        "${PLUGIN_ROOT}/scripts/codex-app-mcp.mjs"
+      ],
+      "timeoutSeconds": 43260,
+      "tools": {
+        "codex_app_start": {
+          "background": "always"
+        },
+        "codex_app_continue": {
+          "background": "always"
+        }
+      }
+    }
+  }
+}

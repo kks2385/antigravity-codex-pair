@@ -1,0 +1,21 @@
+{
+  "name": "codex-app-bridge",
+  "displayName": "Codex App Bridge",
+  "version": "1.0.0",
+  "description": "Zero-dependency Antigravity plugin bridging local OpenAI Codex via official codex app-server — native background runs, Codex Desktop App thread sync, auto fork-on-lock, and structured usage receipts.",
+  "author": {
+    "name": "kks2385",
+    "url": "https://github.com/kks2385"
+  },
+  "homepage": "https://github.com/kks2385/codex-app-bridge",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/kks2385/codex-app-bridge"
+  },
+  "logo": "assets/logo.svg",
+  "suggestedPrompts": [
+    "Check available Codex models and my current weekly rate limits",
+    "Ask local Codex (read-only) to review the architecture and risks of this repository",
+    "Configure my Codex App Bridge tier selection and receipt preferences"
+  ]
+}
