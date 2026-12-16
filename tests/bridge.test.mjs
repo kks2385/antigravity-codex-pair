@@ -1,134 +1,10 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { spawn, spawnSync } from "node:child_process";
+import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
-import readline from "node:readline";
-import { fileURLToPath } from "node:url";
-
-const root = fileURLToPath(new URL("../", import.meta.url));
-const bridge = path.join(root, "scripts/codex-app-mcp.mjs");
+import { fixture, root, readJson } from "./fixture.mjs";
 const mock = path.join(root, "tests/mock-codex-app-server.mjs");
-const dist = path.join(root, "dist");
-const identity = { name: "codex-app-bridge", version: "1.0.0" };
-const readJson = file => JSON.parse(fs.readFileSync(file, "utf8"));
-
-function fixture(t, overrides = {}) {
-  fs.mkdirSync(dist, { recursive: true });
-  assert(fs.lstatSync(dist).isDirectory());
-  const dir = fs.mkdtempSync(path.join(dist, ".bridge-test-"));
-  const log = path.join(dir, "events.jsonl");
-  const state = path.join(dir, "state.json");
-  const preferences = path.join(dir, "preferences.json");
-  const env = {
-    ...Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^(MOCK_|CODEX_BRIDGE_)/i.test(k))),
-    CODEX_JS_PATH: mock,
-    CODEX_BIN_PATH: path.join(dir, "missing-binary"),
-    CODEX_BRIDGE_STATE_FILE: state,
-    CODEX_BRIDGE_PREFERENCES_FILE: preferences,
-    PLUGIN_DATA: path.join(dir, "data"),
-    MOCK_LOG: log,
-    ...overrides,
-  };
-  const clients = [];
-  t.after(async () => {
-    try {
-      await Promise.all(clients.map(client => client.close()));
-    } finally {
-      assert.equal(path.dirname(dir), dist);
-      fs.rmSync(dir, { recursive: true, force: true, maxRetries: 3 });
-    }
-  });
-
-  function events(method) {
-    if (!fs.existsSync(log)) return [];
-    return fs.readFileSync(log, "utf8").trim().split("\n").filter(Boolean)
-      .map(line => JSON.parse(line)).filter(event => !method || event.method === method);
-  }
-
-  async function connect() {
-    const client = mcpClient(env);
-    clients.push(client);
-    const handshake = await client.rpc("initialize", { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "test", version: "1" } });
-    assert.deepEqual(handshake.serverInfo, identity);
-    assert.equal(handshake.protocolVersion, "2025-06-18");
-    client.notify("notifications/initialized");
-    return client;
-  }
-
-  function cli(args, expectedStatus = 0) {
-    const result = spawnSync(process.execPath, [bridge, ...args], { cwd: dir, env, encoding: "utf8", timeout: 26000, windowsHide: true });
-    assert.ifError(result.error);
-    assert.equal(result.status, expectedStatus, result.stderr + result.stdout);
-    assert.equal(result.stderr, "");
-    return result.stdout.trim();
-  }
-
-  return { dir, state, preferences, env, events, connect, cli };
-}
-
-function mcpClient(env) {
-  const child = spawn(process.execPath, [bridge], { cwd: path.dirname(env.MOCK_LOG), env, windowsHide: true });
-  const pending = new Map();
-  const notifications = [];
-  let nextId = 0;
-  let stderr = "";
-  child.stderr.on("data", chunk => { stderr += chunk; });
-  const closed = new Promise(resolve => child.once("close", code => {
-    for (const callback of pending.values()) callback({ error: { message: "Bridge closed: " + stderr } });
-    resolve(code);
-  }));
-  const lines = readline.createInterface({ input: child.stdout, crlfDelay: Infinity });
-  lines.on("line", line => {
-    const message = JSON.parse(line);
-    assert.equal(message.jsonrpc, "2.0");
-    if (message.method) notifications.push(message);
-    else {
-      assert(pending.has(message.id), "Unexpected RPC response");
-      pending.get(message.id)(message);
-    }
-  });
-
-  function notify(method, params = {}, id) {
-    child.stdin.write(JSON.stringify({ jsonrpc: "2.0", id, method, params }) + "\n");
-  }
-
-  function rpc(method, params = {}, timeout = 20000) {
-    return new Promise((resolve, reject) => {
-      const id = ++nextId;
-      const timer = setTimeout(() => reject(new Error(`${method} timed out. ${stderr}`)), timeout);
-      pending.set(id, message => {
-        clearTimeout(timer);
-        pending.delete(id);
-        if (message.error) reject(new Error(message.error.message));
-        else resolve(message.result);
-      });
-      notify(method, params, id);
-    });
-  }
-
-  async function call(tool, args, { error = false, progressToken, timeout } = {}) {
-    const result = await rpc("tools/call", {
-      name: "codex_app_" + tool, arguments: args, _meta: { progressToken },
-    }, timeout);
-    const text = result.content[0].text;
-    assert.equal(Boolean(result.isError), error, text);
-    return text;
-  }
-
-  async function close() {
-    if (child.stdin.writable) child.stdin.end();
-    const watchdog = setTimeout(() => child.kill("SIGKILL"), 15000);
-    try {
-      assert.equal(await closed, 0, stderr);
-      assert.equal(stderr, "");
-    } finally {
-      clearTimeout(watchdog);
-    }
-  }
-
-  return { rpc, call, notify, notifications, close };
-}
 
 function field(text, name) {
   const line = text.split("\n").find(line => line.startsWith(name + ": "));
@@ -141,12 +17,13 @@ function assertExited(f, pid) {
   assert(f.events("process/exit").some(event => event.pid === pid && event.params.code === 0), "app-server did not exit cleanly");
 }
 
-test("MCP negotiates the protocol and exposes six English tools with fixed sandbox limits", async t => {
+test("MCP negotiates the protocol and exposes nine English tools with fixed sandbox limits", async t => {
   const f = fixture(t, { CODEX_APP_ALLOW_DANGER_FULL_ACCESS: "1" });
   const { rpc, call } = await f.connect();
   const { tools } = await rpc("tools/list");
   assert.deepEqual(tools.map(tool => tool.name).sort(), [
-    "codex_app_cancel", "codex_app_continue", "codex_app_inspect", "codex_app_preferences", "codex_app_start", "codex_app_wait",
+    "codex_app_continue", "codex_app_control", "codex_app_draft", "codex_app_inspect", "codex_app_preferences",
+    "codex_app_revert", "codex_app_review", "codex_app_start", "codex_app_wait",
   ]);
   assert.doesNotMatch(JSON.stringify(tools), /danger-full-access|\p{Script=Han}/u);
   for (const { description, inputSchema } of tools) {
@@ -157,7 +34,7 @@ test("MCP negotiates the protocol and exposes six English tools with fixed sandb
   }
   const prefs = tools.find(tool => tool.name === "codex_app_preferences").inputSchema;
   assert.deepEqual(prefs.required, ["action"]);
-  assert.deepEqual(prefs.properties.action.enum, ["get", "set", "reset"]);
+  assert.deepEqual(prefs.properties.action.enum, ["get", "set", "reset", "enable_reverse", "disable_reverse"]);
   assert.deepEqual(prefs.properties.preset.enum, ["interactive", "default_fast", "minimal"]);
   assert.match(await call("start", { prompt: "test", sandbox: "danger-full-access" }, { error: true }), /Invalid sandbox/);
   assert.equal(f.events().length, 0);
@@ -168,6 +45,8 @@ test("preferences persist across sessions, apply overrides, recompute presets an
   const first = await f.connect();
   const pref = async args => JSON.parse(await first.call("preferences", args));
   const defaults = {
+    schema_version: 2, advanced: { reasoning_summary: null, verbosity: null, web_search: null,
+      timeout_seconds: 43200, idle_timeout_seconds: 1200, on_writer_lock: "prompt", draft_workspace: "off", reverse_model: null },
     initialized: false, preset: "interactive", tier_prompt: "first_turn", receipt_card: "compact",
     confirm_before_write: true, updated_at: null, storage_path: f.preferences,
   };
@@ -267,7 +146,7 @@ test("inspect retrieves paged models with preferences, quota, filtered threads a
 test("start separates ephemeral and persistent threads, sets titles, and reports progress and usage", async t => {
   const f = fixture(t);
   const { call, notifications } = await f.connect();
-  const ephemeral = await call("start", { prompt: "Review", ephemeral: true }, { progressToken: "progress" });
+  const ephemeral = await call("start", { prompt: "Review", ephemeral: true, wait_seconds: 12 }, { progressToken: "progress" });
   assert.equal(field(ephemeral, "ephemeral"), "true");
   assert.equal(field(ephemeral, "status"), "completed");
   assert.match(ephemeral, /Turn tokens: input 100 \(cached 60\), output 40 \(reasoning 10\), total 140/);
@@ -284,7 +163,7 @@ test("start separates ephemeral and persistent threads, sets titles, and reports
   assert.match(await call("start", { prompt: "test", ephemeral: true, title: "no" }, { error: true }), /title/);
 
   const persistent = await call("start", {
-    prompt: "Edit", title: "Project review", cwd: f.dir, sandbox: "workspace-write", service_tier: "fast", effort: "high",
+    prompt: "Edit", wait_seconds: 12, title: "Project review", cwd: f.dir, sandbox: "workspace-write", service_tier: "fast", effort: "high",
   });
   const threadId = field(persistent, "thread_id");
   assert.equal(field(persistent, "status"), "completed");
@@ -307,15 +186,15 @@ test("the bridge stops before turn/start when Codex returns a more permissive sa
 test("continue resumes normally and archives only successfully superseded bridge threads", async t => {
   const f = fixture(t, { MOCK_THREAD_ID: "owned", MOCK_LOCKED_THREADS: "owned,external" });
   const client = await f.connect();
-  await client.call("start", { prompt: "Create", title: "Original title" });
+  await client.call("start", { prompt: "Create", wait_seconds: 12, title: "Original title" });
   await client.close();
   const { call } = await f.connect();
-  const resume = (thread_id, overrides, options) => call("continue", { thread_id, prompt: "Continue", ...overrides }, options);
+  const resume = (thread_id, overrides, options) => call("continue", { thread_id, prompt: "Continue", fork_on_lock: true, wait_seconds: 12, ...overrides }, options);
   const normal = await resume("unlocked");
   assert.equal(field(normal, "thread_id"), "unlocked");
   assert.doesNotMatch(normal, /forked_from/);
   assert.deepEqual(readJson(f.state).ownedThreads, ["owned"]);
-  const refused = await resume("owned", { fork_on_lock: false }, { error: true });
+  const refused = await resume("owned", { fork_on_lock: false });
   assert.match(refused, /Writer lock conflict/);
   assert.equal(f.events("thread/fork").length, 0);
 
@@ -365,10 +244,10 @@ test("cancel interrupts the running turn once and closes the child before return
   const job_id = field(snapshot, "job_id");
   const threadId = field(snapshot, "thread_id");
   const turnId = field(snapshot, "turn_id");
-  assert.match(await call("continue", { prompt: "Overlapping", thread_id: threadId }, { error: true }), /active job/);
-  const cancelled = await call("cancel", { client_request_key: "cancel" });
+  assert.match(await call("continue", { prompt: "Overlapping", thread_id: threadId }), /active job/);
+  const cancelled = await call("control", { action: "cancel", job_id });
   assert.equal(field(cancelled, "status"), "cancelled");
-  assert.equal(await call("cancel", { job_id }), cancelled);
+  assert.equal(await call("control", { action: "cancel", job_id }), cancelled);
   assert.deepEqual(f.events("turn/interrupt").map(e => e.params), [{ threadId, turnId }]);
   assertExited(f, f.events("turn/start")[0].pid);
 });
@@ -385,7 +264,7 @@ test("MCP stdin EOF also interrupts active turns and reaps the child", async t =
 test("a child that stays alive after EOF is terminated and the completed result is preserved", async t => {
   const f = fixture(t, { MOCK_DELAY_EXIT: "1" });
   const { call } = await f.connect();
-  const result = await call("start", { prompt: "Review", ephemeral: true });
+  const result = await call("start", { prompt: "Review", ephemeral: true, wait_seconds: 15 });
   assert.equal(field(result, "status"), "completed");
   assert.match(result, /required forced cleanup/);
   assert.match(result, /Mock response$/);
@@ -396,7 +275,7 @@ test("a child that stays alive after EOF is terminated and the completed result 
 test("headless mode responds to interactive command approval with decline", async t => {
   const f = fixture(t);
   const { call } = await f.connect();
-  const result = await call("start", { prompt: "[approval]", approval_policy: "on-request" });
+  const result = await call("start", { prompt: "[approval]", wait_seconds: 12, approval_policy: "on-request" });
   assert.equal(field(result, "status"), "completed");
   assert.match(result, /Headless bridge declined.*requestApproval/);
   assert.deepEqual(f.events("approval/response").map(e => e.params), [{ decision: "decline" }]);
@@ -404,8 +283,8 @@ test("headless mode responds to interactive command approval with decline", asyn
 
 test("CLI flags bypass MCP and doctor runs only a bounded read-only handshake", async t => {
   const f = fixture(t);
-  assert.equal(f.cli(["--version"]), "codex-app-bridge 1.0.0");
-  assert.equal(f.cli(["-v"]), "codex-app-bridge 1.0.0");
+  assert.equal(f.cli(["--version"]), "codex-app-bridge 2.0.0");
+  assert.equal(f.cli(["-v"]), "codex-app-bridge 2.0.0");
   const help = f.cli(["--help"]);
   assert.equal(help, f.cli(["-h"]));
   for (const option of ["--doctor --json", "--version", "CODEX_JS_PATH", "CODEX_BIN_PATH", "CODEX_BRIDGE_STATE_FILE", "CODEX_BRIDGE_PREFERENCES_FILE"]) {
@@ -472,13 +351,29 @@ test("doctor reports missing CLI and handshake errors without echoing child cred
   assert.match(missing.errors.join(" "), /CODEX_JS_PATH.*CODEX_BIN_PATH/);
 });
 
-test("release --check verifies the ZIP and includes only the eleven plugin files at its root", () => {
-  const pack = path.join(root, "scripts/pack-release.mjs");
-  const run = spawnSync(process.execPath, [pack, "--check"], { encoding: "utf8", windowsHide: true, timeout: 15000 });
+test("release check verifies an isolated archive with only the plugin runtime and documentation", t => {
+  const { dir, env } = fixture(t);
+  const runtime = [
+    "plugin.json", "mcp_config.json", "README.md", "README.zh-CN.md", "CHANGELOG.md", "LICENSE",
+    "assets/logo.svg", "assets/console.html", "catalog/reverse-models.json", "rules/AGENTS.md", "scripts/codex-app-mcp.mjs",
+    "scripts/antigravity-mcp.mjs", "scripts/lib/common.mjs", "scripts/lib/console.mjs", "scripts/lib/job-snapshots.mjs",
+    "scripts/lib/history.mjs", "scripts/lib/drafts.mjs",
+    "scripts/lib/reverse-projects.mjs", "scripts/lib/reverse-transcript.mjs", "scripts/lib/reverse-models.mjs",
+    "scripts/lib/reverse-client.mjs", "scripts/lib/registration.mjs", "sidecars/reverse/sidecar.json", "sidecars/reverse/main.mjs",
+    "examples/pm-codex-workflow.md", "examples/pm-codex-workflow.zh-CN.md",
+  ];
+  for (const name of [...runtime, "scripts/pack-release.mjs"]) {
+    fs.mkdirSync(path.dirname(path.join(dir,name)), { recursive: true });
+    fs.copyFileSync(path.join(root,name), path.join(dir,name));
+  }
+  const pack = path.join(dir, "scripts/pack-release.mjs");
+  const run = spawnSync(process.execPath, [pack, "--check"], { cwd: dir, env, encoding: "utf8", windowsHide: true, timeout: 15000 });
   assert.ifError(run.error);
   assert.equal(run.status, 0, run.stderr);
   assert.match(run.stdout, /Verified ZIP.*CRC32/);
-  const zip = fs.readFileSync(path.join(dist, "codex-app-bridge-1.0.0.zip"));
+  assert.match(run.stdout, /privacy/);
+  assert.equal(readJson(path.join(dir, "plugin.json")).version, "2.0.0");
+  const zip = fs.readFileSync(path.join(dir, "dist", "codex-app-bridge-" + readJson(path.join(dir,"plugin.json")).version + ".zip"));
   const names = [];
   let offset = 0;
   while (zip.readUInt32LE(offset) === 0x04034b50) {
@@ -487,11 +382,7 @@ test("release --check verifies the ZIP and includes only the eleven plugin files
     offset += 30 + nameLength + zip.readUInt16LE(offset + 28) + zip.readUInt32LE(offset + 18);
   }
   assert.equal(zip.readUInt32LE(offset), 0x02014b50);
-  assert.deepEqual(names.sort(), [
-    "plugin.json", "mcp_config.json", "README.md", "README.zh-CN.md", "CHANGELOG.md", "LICENSE",
-    "assets/logo.svg", "rules/AGENTS.md", "scripts/codex-app-mcp.mjs",
-    "examples/pm-codex-workflow.md", "examples/pm-codex-workflow.zh-CN.md",
-  ].sort());
+  assert.deepEqual(names.sort(), runtime.sort());
 });
 
 test("real total and idle timeouts interrupt silent turns independently", { timeout: 95000 }, async t => {

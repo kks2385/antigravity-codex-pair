@@ -27,5 +27,5 @@ jobs:
       - name: Validate plugin manifests
         run: |
           node -e "for (const file of ['plugin.json', 'mcp_config.json']) JSON.parse(require('node:fs').readFileSync(file, 'utf8'))"
-      - run: node --test tests/bridge.test.mjs
+      - run: node --test
       - run: node scripts/pack-release.mjs --check

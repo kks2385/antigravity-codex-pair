@@ -1,0 +1,7 @@
+{
+  "command": "node",
+  "args": ["main.mjs"],
+  "restart_policy": "always",
+  "display_name": "Codex Reverse Bridge",
+  "description": "Connect Codex to local Antigravity Desktop conversations."
+}

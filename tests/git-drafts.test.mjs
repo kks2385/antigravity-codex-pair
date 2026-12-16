@@ -1,0 +1,168 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import fs from "node:fs";
+import path from "node:path";
+import { fixture } from "./fixture.mjs";
+
+function repo(t, dirty = false, unborn = false) {
+  const f = fixture(t);
+  const source = path.join(f.dir,"source");
+  const cwd = path.join(source,"sub");
+  fs.mkdirSync(cwd,{recursive:true});
+  const vars = Object.fromEntries(Object.entries(f.env).filter(([key]) => !/^git_/i.test(key)));
+  const env = { ...vars, GIT_CONFIG_NOSYSTEM:"1", GIT_CONFIG_GLOBAL:path.join(f.dir,"no-global"),
+    GIT_AUTHOR_NAME:"Fixture", GIT_AUTHOR_EMAIL:"test@localhost",
+    GIT_COMMITTER_NAME:"Fixture", GIT_COMMITTER_EMAIL:"test@localhost" };
+  const git = (...args) => execFileSync("git", args, { cwd:source, env, encoding:"utf8", windowsHide:true }).trim();
+  git("init","--quiet","--template=","--initial-branch=main");
+  const code = path.join(cwd,"code.txt");
+  if (!unborn) {
+    git("config","core.autocrlf","false");
+    fs.writeFileSync(code,"A\r\n");
+    fs.writeFileSync(path.join(source,"removed"),"gone");
+    fs.writeFileSync(path.join(source,".gitignore"),"build/\n");
+    git("add","-A");
+    // Seed only this disposable repository with Git plumbing.
+    const head = git("commit-tree",git("write-tree"),"-m","fixture baseline");
+    git("update-ref","HEAD",head);
+    if (dirty) {
+      fs.writeFileSync(code,"B\r\n");
+      git("add","sub/code.txt");
+      fs.writeFileSync(code,"C\r\n");
+      fs.unlinkSync(path.join(source,"removed"));
+      fs.writeFileSync(path.join(source,"user-untracked"),"keep");
+    }
+  }
+  return { ...f, source, code, cwd, git, draft:id => path.join(f.env.PLUGIN_DATA,"drafts",id) };
+}
+async function launch(f, data, extras = {}) {
+  const job = await data("start", { sandbox:"workspace-write", cwd:f.cwd, prompt:"[edit-draft]", draft_workspace:true, ...extras });
+  assert(["starting","running"].includes(job.status), job.status);
+  const done = await data("wait", { job_id:job.job_id });
+  assert.equal(done.status,"completed");
+  assert.equal(done.job_id,job.job_id);
+  assert(done.draft_id && done.thread_id);
+  if (job.status === "running") assert.equal(job.draft_id,done.draft_id);
+  return done;
+}
+for (const dirty of [false,true]) test("Git draft integrates additions, CRLF and binary files with " + (dirty ? "dirty source" : "clean source"), async t => {
+  const f = repo(t,dirty);
+  const indexPath = path.join(f.source,".git","index");
+  const index = fs.readFileSync(indexPath);
+  const refs = f.git("show-ref");
+  const { data } = await f.connect();
+  const job = await launch(f,data);
+  const draft_id = job.draft_id, dir = f.draft(draft_id);
+  const request = (action, extra={}) => data("draft",{ draft_id, action, ...extra });
+  const [listed] = (await data("draft",{action:"list"})).drafts;
+  assert.equal(listed.draft_id, draft_id);
+  assert.equal(listed.changed_file_count, 3);
+  assert.equal(f.events("thread/start")[0].params.cwd,path.join(dir,"repo","sub"));
+  assert.equal(fs.readFileSync(f.code,"utf8"),dirty ? "C\r\n" : "A\r\n");
+  const m = JSON.parse(fs.readFileSync(path.join(dir,"metadata.json"),"utf8"));
+  assert.equal(m.manifest.find(x=>x.path==="removed").exists,!dirty);
+  if (dirty) {
+    assert.equal(fs.readFileSync(path.join(dir,"repo","user-untracked"),"utf8"),"keep");
+    assert.equal(fs.existsSync(path.join(dir,"repo","removed")),false);
+  }
+  assert.deepEqual(fs.readFileSync(indexPath),index);
+  const diff = await request("diff");
+  assert.deepEqual(diff.files,["sub/code.txt","sub/image.bin","sub/new.txt"]);
+  assert.match(diff.diff,/GIT binary patch/);
+  assert(!diff.diff.includes("user-untracked"));
+  assert.equal(fs.existsSync(diff.patchPath),true);
+  const next = await data("continue", { thread_id: job.thread_id, prompt:"Inspect", wait_seconds:10 });
+  assert.equal(next.draft_id,draft_id);
+  assert.equal(f.events("thread/resume")[0].params.cwd,path.join(dir,"repo","sub"));
+  const review = await data("review", { draft_id, target:"uncommitted", wait_seconds:10 });
+  assert.equal(review.draft_id,draft_id);
+  const applied = await request("apply",{confirm:true,snapshot:diff.snapshot});
+  assert.equal(applied.status,"cleaned",JSON.stringify(applied));
+  assert.equal(fs.existsSync(path.join(dir,"repo")),false);
+  assert.equal(fs.readFileSync(path.join(applied.recovery,"sub","code.txt"),"utf8"),dirty ? "C\r\n" : "A\r\n");
+  assert.deepEqual(fs.readFileSync(indexPath),index);
+  assert.equal(f.git("show",":sub/code.txt"),dirty ? "B":"A");
+  assert.equal(f.git("show-ref"),refs);
+  assert.equal(fs.readFileSync(f.code,"utf8"),"D\r\n");
+  assert.equal(fs.readFileSync(path.join(f.cwd,"new.txt"),"utf8"),"New file\r\n");
+  assert.deepEqual(fs.readFileSync(path.join(f.cwd,"image.bin")),Buffer.from([0,255,4,5]));
+  assert.equal(fs.existsSync(path.join(f.source,"removed")),!dirty);
+});
+
+test("overlap and stale draft refuse apply, ignored files retain draft, discard requires approval", async t => {
+  const f = repo(t,true);
+  const { data } = await f.connect();
+  const { draft_id } = await launch(f,data);
+  const dir = f.draft(draft_id);
+  fs.writeFileSync(f.code,"Human edit\n");
+  const apply = snapshot => data("draft",{action:"apply",draft_id,confirm:true,snapshot});
+  const result = await apply();
+  assert.equal(result.status,"conflict");
+  assert.deepEqual(result.conflicts,["sub/code.txt"]);
+  assert(fs.existsSync(result.patchPath));
+  assert.equal(fs.readFileSync(f.code,"utf8"),"Human edit\n");
+  assert.equal(fs.existsSync(path.join(f.cwd,"new.txt")),false);
+  fs.writeFileSync(f.code,"C\r\n");
+  fs.writeFileSync(path.join(dir,"repo","extra"),"more");
+  assert.equal((await apply(result.snapshot)).status,"stale_preview");
+  fs.mkdirSync(path.join(dir,"repo","build"));
+  fs.writeFileSync(path.join(dir,"repo","build","ignored"),"artifact");
+  const ok = await apply();
+  assert.equal(ok.status,"applied");
+  assert.equal(ok.cleanup_pending,true);
+  assert(ok.ignored.includes("build/ignored"));
+  await data("draft",{action:"discard",draft_id},{error:true});
+  await data("draft",{action:"discard",draft_id:"../source",confirm:true},{error:true});
+  assert(fs.existsSync(dir));
+  assert.equal((await data("draft",{ action:"discard",draft_id,confirm:true })).status,"discarded");
+  assert(!fs.existsSync(dir));
+  assert(fs.existsSync(f.code));
+});
+
+test("draft lease excludes concurrent manipulation and discarded thread routing fails closed", async t => {
+  const f = repo(t);
+  const { data } = await f.connect();
+  await data("preferences",{ action:"set", advanced:{ draft_workspace:"auto_on_write" } });
+  // Git preparation can outlast the foreground handshake window on a busy runner.
+  // Observe the same held turn until it owns a draft and a thread before testing the lease.
+  let job = await data("start",{ sandbox:"workspace-write", cwd:f.cwd, prompt:"[hold]" });
+  const { job_id } = job;
+  for (let i=0; job.status === "starting" && i<30; i++) {
+    job = await data("wait", { job_id, wait_seconds:1 });
+  }
+  assert.equal(job.status,"running");
+  assert.equal(job.job_id,job_id);
+  assert(job.thread_id);
+  assert(job.draft_id);
+  const discard = { action:"discard", draft_id:job.draft_id, confirm:true };
+  const other = await f.connect();
+  const busy = await other.data("draft",discard,{error:true});
+  assert.match(busy.message,/lock/);
+  await data("control",{ action:"cancel",job_id:job.job_id });
+  await other.data("draft",discard);
+  const args = { thread_id:job.thread_id, prompt:"Continue", wait_seconds:10 };
+  const failed = await data("continue",args,{error:true});
+  assert.equal(failed.status,"failed");
+  assert.equal(f.events("thread/resume").length,0);
+  assert.equal((await data("continue",{...args,draft_workspace:false})).status,"completed");
+  assert.equal(f.events("thread/resume")[0].params.cwd,f.cwd);
+});
+
+test("draft creation rejects non-Git, unborn, in-progress repository and excessive writable roots", async t => {
+  const f = repo(t);
+  const missing = repo(t,false,true);
+  const { data } = await f.connect();
+  const launch = cwd => data("start",{cwd, prompt:"[edit-draft]",sandbox:"workspace-write",draft_workspace:true},{error:true});
+  assert.equal((await launch(f.dir)).status,"failed");
+  assert.match((await launch(missing.cwd)).error,/HEAD/);
+  fs.writeFileSync(path.join(f.source,".git","MERGE_HEAD"),"unfinished");
+  assert.match((await launch(f.cwd)).error,/MERGE_HEAD/);
+  fs.unlinkSync(path.join(f.source,".git","MERGE_HEAD"));
+  f.env.MOCK_EXTRA_ROOT = f.source;
+  const other = await f.connect();
+  const failure = await other.data("start",{cwd:f.cwd,prompt:"[edit-draft]",sandbox:"workspace-write",draft_workspace:true},{error:true});
+  assert.match(failure.error,/outside the draft/);
+  assert.equal(f.events("turn/start").length,0);
+  assert.equal(fs.readFileSync(f.code,"utf8"),"A\r\n");
+});

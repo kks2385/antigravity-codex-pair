@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Codex App Bridge v1.0.0 runs ephemeral and persistent turns through Codex app-server over stdio.
+// Codex App Bridge v2.0.0 runs ephemeral and persistent turns through Codex app-server over stdio.
 
 import { spawn, execFile } from "node:child_process";
 import crypto from "node:crypto";
@@ -8,6 +8,14 @@ import path from "node:path";
 import { performance } from "node:perf_hooks";
 import readline from "node:readline";
 import { fileURLToPath } from "node:url";
+
+import { updateJsonFile, readJson, retryBusy, conversationFile, result as toolResult } from "./lib/common.mjs";
+import { registration, changeRegistration, reverseStatus } from "./lib/registration.mjs";
+import { cachedReverseModels, reverseModels } from "./lib/reverse-models.mjs";
+import { manageDraft, prepareDraft, verifyDraftSandbox, releaseDraft } from "./lib/drafts.mjs";
+import { consoleTool, supportsUI, resource, readConsole, callConsole } from "./lib/console.mjs";
+import { jobFeed } from "./lib/job-snapshots.mjs";
+import { latest, revertTurn, finishArchive } from "./lib/history.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
@@ -144,14 +152,18 @@ function resolveCodexLaunch() {
 
 function launchOptions(launch) {
   // A GUI's PATH may lack node even when an npm launcher uses #!/usr/bin/env node.
-  if (process.platform === "win32") return { windowsHide: true };
+  const env = { ...process.env, CODEX_AGY_BRIDGE_ORIGIN: "antigravity", CODEX_AGY_BRIDGE_CHAIN_ID: crypto.randomUUID() };
+  if (process.platform === "win32") return { windowsHide: true, env };
   const PATH = [process.env.PATH, path.dirname(launch.command), path.dirname(process.execPath)]
     .filter(Boolean).join(path.delimiter);
-  return { env: { ...process.env, PATH } };
+  return { env: { ...env, PATH } };
 }
 
-function spawnAppServer(launch) {
-  return spawn(launch.command, launch.args, {
+function spawnAppServer(launch, cwd) {
+  const args = [...launch.args];
+  if (registration().registered) args.push("-c", "mcp_servers.antigravity_bridge.enabled=false");
+  return spawn(launch.command, args, {
+    cwd,
     ...launchOptions(launch),
     // Give the CLI and its descendants a separate POSIX process group.
     detached: process.platform !== "win32",
@@ -160,7 +172,7 @@ function spawnAppServer(launch) {
 
 const SERVER_INFO = {
   name: "codex-app-bridge",
-  version: "1.0.0",
+  version: "2.0.0",
 };
 
 const SUPPORTED_PROTOCOL_VERSIONS = [
@@ -189,14 +201,11 @@ const INTERRUPT_WAIT_MS = 2500;
 const ARCHIVE_ITEM_TIMEOUT_MS = 2000;
 const SHUTDOWN_DEADLINE_MS = 12_000;
 const MAX_OWNED_HISTORY = 500;
-const STATE_LOCK_STALE_MS = 5000;
-const STATE_LOCK_WAIT_MS = 400;
-
 const STARTUP_TIMEOUT_MS = 120_000;
 const MAX_TASK_TIMEOUT_SECONDS = 43_200;
 const DEFAULT_TASK_TIMEOUT_SECONDS = MAX_TASK_TIMEOUT_SECONDS;
 const DEFAULT_IDLE_TIMEOUT_SECONDS = 1_200;
-const DEFAULT_WAIT_SECONDS = 120;
+const LAUNCH_WINDOW_MS = 15_000;
 const MAX_WAIT_SECONDS = 43_200;
 const ZERO_WAIT_HANDSHAKE_MS = 10_000;
 const PROGRESS_THROTTLE_MS = 30_000;
@@ -222,7 +231,33 @@ const jobTimeoutProperties = {
     description: "Seconds without turn progress before interruption. Increase for long silent steps. Defaults to 1200.",
   },
 };
+const choices = (description, ...values) => ({ type: "string", enum: values, description });
+const stringArg = description => ({ type: "string", minLength: 1, description });
+const advancedOptions = {
+  reasoning_summary: choices("Reasoning summary style.", "auto", "concise", "detailed", "none"),
+  verbosity: choices("Response detail level.", "low", "medium", "high"),
+  web_search: choices("Web search policy.", "disabled", "cached", "indexed", "live"),
+};
+const advancedSchema = {
+  ...Object.fromEntries(Object.entries(advancedOptions).map(([key, spec]) =>
+    [key, { ...spec, type: ["string", "null"], enum: [...spec.enum, null] }])),
+  ...jobTimeoutProperties,
+  on_writer_lock: choices("Default writer conflict behavior.", "prompt", "auto_fork_and_archive", "never_fork"),
+  draft_workspace: choices("Default write isolation.", "off", "auto_on_write"),
+  reverse_model: { type: ["string", "null"], minLength: 1, maxLength: 120, pattern: "^[^\\s\\u0000-\\u001f\\u007f-\\u009f]+$",
+    description: "Default Desktop model ID. Use null for automatic Desktop Pro routing." },
+};
+const advancedDefaults = {
+  reasoning_summary: null, verbosity: null, web_search: null,
+  timeout_seconds: DEFAULT_TASK_TIMEOUT_SECONDS, idle_timeout_seconds: DEFAULT_IDLE_TIMEOUT_SECONDS,
+  on_writer_lock: "prompt", draft_workspace: "off", reverse_model: null,
+};
+
 const commonProperties = {
+  ...advancedOptions,
+  draft_workspace: { type: "boolean", description: "Use a private Git draft. Requires a Git working directory." },
+  draft_id: stringArg("Use an existing managed draft."),
+
   prompt: { type: "string", description: "Instructions to send to Codex." },
   cwd: { type: "string", description: "Absolute path of an existing working directory." },
   sandbox: { type: "string", enum: [...ALLOWED_SANDBOXES], description: "Defaults to read-only. Explicitly request workspace-write for approved edits." },
@@ -236,11 +271,15 @@ const commonProperties = {
     type: "integer",
     minimum: 0,
     maximum: MAX_WAIT_SECONDS,
-    description: "Seconds to wait for this call. Omit to wait for completion and cancel the new job if the call is cancelled. With an explicit window or a retry, cancellation ends only the wait. Zero allows up to 10 seconds for the initial handshake. Job timeouts still apply.",
+    description: "Omit for a handshake within 15 seconds. Zero allows 10 seconds for startup. A positive window waits for completion up to that many seconds.",
   },
 };
 const inspectProperties = {
-  action: { type: "string", enum: ["models", "rate_limits", "threads", "thread_read"], description: "Information to retrieve without starting a turn." },
+  job_id: stringArg("Specific job for jobs."),
+  client_request_key: stringArg("Find job by request key."),
+  action: { type: "string", enum: ["models", "rate_limits", "threads", "thread_read", "jobs", "doctor", "reverse_status", "reverse_models"], description: "Information to retrieve without starting a turn." },
+  refresh: { type: "boolean", default: false, description: "Only for reverse_models. Fetch the curated bridge catalog and query the optional agy CLI on request." },
+  scan_history: { type: "boolean", default: false, description: "Only for reverse_models. Inspect up to 30 recent Desktop log tails on request." },
   cwd: commonProperties.cwd,
   search: { type: "string", description: "Filter threads by a substring of the title." },
   limit: { type: "integer", minimum: 1, maximum: 50, default: 20, description: "Maximum number of threads per page." },
@@ -255,18 +294,25 @@ const PRESETS = {
   minimal: { tier_prompt: "never", receipt_card: "off", confirm_before_write: true },
 };
 const preferenceProperties = {
-  action: { type: "string", enum: ["get", "set", "reset"], description: "Read, update, or clear local workflow preferences." },
+  advanced: { type: "object", additionalProperties: false, properties: advancedSchema, description: "Update advanced preferences. Use null for inherited model settings." },
+  confirm: { type: "boolean", description: "Require explicit user approval to change Codex reverse registration." },
+  action: { type: "string", enum: ["get", "set", "reset", "enable_reverse", "disable_reverse"], description: "Read, update, or clear local workflow preferences." },
   preset: { type: "string", enum: Object.keys(PRESETS), description: "Apply this preset before individual overrides." },
   tier_prompt: { type: "string", enum: ["first_turn", "never"], description: "When to ask for a model, speed, and reasoning effort." },
   receipt_card: { type: "string", enum: ["compact", "off"], description: "How to display usage and quota after a run." },
   confirm_before_write: { type: "boolean", description: "Ask for confirmation before dispatching write tasks." },
 };
 
+function tool(name, description, required, properties) {
+  return { name: "codex_app_" + name, description, inputSchema: { type: "object", additionalProperties: false, required, properties } };
+}
+const threadArg = stringArg("Exact persistent thread ID.");
+const { prompt: _prompt, images: _images, ...reviewProperties } = commonProperties;
 const TOOLS = [
   {
     name: "codex_app_start",
     description:
-      "Start a Codex thread and run one turn. The headless bridge declines interactive approval requests. Omit wait_seconds to wait for completion. Use ephemeral for one-off read-only checks.",
+      "Start a Codex thread and run one turn. The headless bridge declines interactive approval requests. Omit wait_seconds to return at handshake, then use codex_app_wait. Use ephemeral for one-off read-only checks.",
     inputSchema: {
       type: "object",
       additionalProperties: false,
@@ -294,7 +340,7 @@ const TOOLS = [
   {
     name: "codex_app_continue",
     description:
-      "Run another turn on a persistent thread. By default, fork with the existing context on a writer lock and try to archive the superseded thread only if the bridge owns it. Omit wait_seconds to wait for completion.",
+      "Continue a persistent thread. Return on handshake. Prompt on writer conflict unless configured otherwise.",
     inputSchema: {
       type: "object",
       additionalProperties: false,
@@ -305,11 +351,9 @@ const TOOLS = [
           description: "ID of the persistent thread to resume.",
         },
         ...commonProperties,
-        fork_on_lock: {
-          type: "boolean",
-          description:
-            "Fork on a writer lock and try to archive the original bridge-owned thread after success. Defaults to true.",
-        },
+        fork_policy: choices("Writer conflict policy. Force forks directly.", "inherit", "never", "on_lock", "force"),
+        last_turn_id: stringArg("Optional inclusive terminal fork boundary."),
+        fork_on_lock: { type: "boolean", description: "Deprecated alias for on_lock or never." },
         client_request_key: {
           type: "string",
           description: "Idempotency key for retries. Reusing a key with different execution arguments fails.",
@@ -319,13 +363,13 @@ const TOOLS = [
   },
   {
     name: "codex_app_inspect",
-    description: "Read CLI defaults, models and preferences (models), account quotas (rate_limits), paginated threads (threads), or recent messages (thread_read).",
+    description: "Read Codex models and defaults (models), quotas, threads, jobs, diagnostics, or Desktop model candidates (reverse_models). Refresh or scan history only on explicit request.",
     inputSchema: { type: "object", additionalProperties: false, required: ["action"], properties: inspectProperties },
   },
   {
     name: "codex_app_wait",
     description:
-      "Check or wait for a job by job_id, thread_id, or client_request_key, or list recent jobs with list_jobs. By default the bridge retains up to 100 finished jobs for 30 minutes.",
+      "Wait in the background until terminal state. Use inspect jobs for foreground snapshots.",
     inputSchema: {
       type: "object",
       additionalProperties: false,
@@ -348,6 +392,7 @@ const TOOLS = [
           type: "string",
           description: "Find the job with this idempotency key.",
         },
+        cancel_on_abort: { type: "boolean", description: "Allow cancellation of this waiter to stop its job. Defaults to the first terminal waiter only." },
         list_jobs: {
           type: "boolean",
           description: "Immediately list active jobs and retained results.",
@@ -356,39 +401,30 @@ const TOOLS = [
           type: "integer",
           minimum: 0,
           maximum: MAX_WAIT_SECONDS,
-          description: "Seconds to wait. Defaults to 120. Use 0 for an immediate snapshot.",
+          description: "Optional bounded wait. Omit for terminal state. Zero returns a snapshot.",
         },
       },
     },
   },
-  {
-    name: "codex_app_cancel",
-    description:
-      "Interrupt a running turn and close its child process. Specify job_id, thread_id, or client_request_key. Repeated calls return the terminal state.",
-    inputSchema: {
-      type: "object",
-      additionalProperties: false,
-      anyOf: [
-        { required: ["job_id"] },
-        { required: ["thread_id"] },
-        { required: ["client_request_key"] },
-      ],
-      properties: {
-        job_id: {
-          type: "string",
-          description: "ID of the job to cancel.",
-        },
-        thread_id: {
-          type: "string",
-          description: "Cancel the latest job for this thread.",
-        },
-        client_request_key: {
-          type: "string",
-          description: "Cancel the job with this idempotency key.",
-        },
-      },
-    },
-  },
+  tool("control", "Steer or cancel a specific execution.", ["action", "job_id"], {
+    action: choices("Control operation.", "steer", "cancel"), job_id: stringArg("Exact job ID."),
+    thread_id: threadArg, prompt: stringArg("Steering message."),
+  }),
+  tool("review", "Launch native inline review with a fresh reviewer context.", ["target"], {
+    ...reviewProperties, thread_id: threadArg, client_request_key: stringArg("Unique retry key."),
+    target: choices("Review target.", "uncommitted", "base_branch", "commit", "custom"),
+    branch: stringArg("Base branch."), sha: stringArg("Commit SHA."), title: stringArg("Commit title."),
+    instructions: stringArg("Custom review instructions."),
+  }),
+  tool("revert", "Preview or confirm removing the latest conversation turn. Files on disk stay unchanged.", ["action", "thread_id"], {
+    action: choices("History action.", "preview", "confirm"), thread_id: threadArg,
+    target_turn_id: stringArg("Turn ID from the preview, after user approval."),
+  }),
+  tool("draft", "Manage isolated workspaces. Confirm only after user approval.", ["action"], {
+    action: choices("Draft action.", "list", "diff", "apply", "discard"),
+    draft_id: stringArg("Managed draft ID."), confirm: { type: "boolean", description: "Approve apply or discard." },
+    snapshot: stringArg("Optional reviewed draft tree ID for apply."),
+  }),
   {
     name: "codex_app_preferences",
     description: "Get, set, or reset local workflow preferences without launching Codex. Set a preset or individual options.",
@@ -401,121 +437,16 @@ const allowedToolKeys = new Map(TOOLS.map(tool => [
   new Set(Object.keys(tool.inputSchema.properties)),
 ]));
 
-// Cross-process locking and atomic JSON updates.
-
-const SLEEP_ARRAY = new Int32Array(new SharedArrayBuffer(4));
-function sleepSyncMs(ms) {
-  try {
-    Atomics.wait(SLEEP_ARRAY, 0, 0, ms);
-  } catch {
-    const end = Date.now() + ms;
-    while (Date.now() < end) {
-      // Fallback for runtimes without blocking Atomics.wait.
-    }
-  }
-}
-
-function isPidAlive(pid) {
-  if (!Number.isInteger(pid) || pid <= 0) return false;
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (err) {
-    return err?.code === "EPERM";
-  }
-}
-
-function retryBusy(operation) {
-  for (let attempt = 0; ; attempt++) {
-    try {
-      return operation();
-    } catch (err) {
-      if (attempt >= 5 || !["EPERM", "EBUSY"].includes(err.code)) throw err;
-      sleepSyncMs(5 * 2 ** attempt);
-    }
-  }
-}
-
-function removeFile(file) {
-  try {
-    retryBusy(() => fs.unlinkSync(file));
-  } catch (err) {
-    if (err.code !== "ENOENT") throw err;
-  }
-}
-
-function acquireFileLock(lock, token) {
-  const deadline = Date.now() + STATE_LOCK_WAIT_MS;
-  do {
-    try {
-      const fd = fs.openSync(lock, "wx", 0o600);
-      try {
-        fs.writeFileSync(fd, token);
-      } finally {
-        fs.closeSync(fd);
-      }
-      return;
-    } catch (err) {
-      if (!["EEXIST", "EPERM", "EBUSY"].includes(err.code)) throw err;
-      try {
-        const owner = fs.readFileSync(lock, "utf8");
-        const pid = Number.parseInt(owner.split(":")[0], 10);
-        // A new lock can be empty until its owner finishes writing the token.
-        const stale = pid > 0 ? !isPidAlive(pid) : Date.now() - fs.statSync(lock).mtimeMs > STATE_LOCK_STALE_MS;
-        if (stale && fs.readFileSync(lock, "utf8") === owner) fs.unlinkSync(lock);
-      } catch {
-        // Another process may have released the lock.
-      }
-      sleepSyncMs(15);
-    }
-  } while (Date.now() < deadline);
-  throw new Error(`Timed out waiting for the lock on ${path.basename(lock)}. Retry the update.`);
-}
-
-// The callback reads under the lock. Return undefined to skip writing or null to delete.
-function updateJsonFile(file, update) {
-  fs.mkdirSync(path.dirname(file), { recursive: true });
-  const lock = file + ".lock";
-  const token = `${process.pid}:${crypto.randomUUID()}`;
-  acquireFileLock(lock, token);
-  const checkOwner = () => {
-    if (fs.readFileSync(lock, "utf8") !== token) throw new Error("Lost the file lock before saving.");
-  };
-  try {
-    const value = update();
-    if (value === undefined) return;
-    if (value === null) {
-      checkOwner();
-      removeFile(file);
-      return;
-    }
-    const tmp = `${file}.tmp-${crypto.randomUUID()}`;
-    try {
-      fs.writeFileSync(tmp, JSON.stringify(value, null, 2) + "\n", { flag: "wx", mode: 0o600 });
-      retryBusy(() => {
-        checkOwner();
-        fs.renameSync(tmp, file);
-      });
-    } catch (err) {
-      removeFile(tmp);
-      throw err;
-    }
-    return value;
-  } finally {
-    retryBusy(() => {
-      checkOwner();
-      fs.unlinkSync(lock);
-    });
-  }
-}
+// Persistent ownership, archival queue and draft associations.
 
 function loadBridgeState() {
   try {
     const state = JSON.parse(retryBusy(() => fs.readFileSync(stateFile(), "utf8")));
     if (!state || typeof state !== "object" || Array.isArray(state)) throw new Error("Invalid bridge state file.");
-    return { ...state, ownedThreads: Array.isArray(state.ownedThreads) ? state.ownedThreads : [] };
+    return { ...state, pendingArchive: Array.isArray(state.pendingArchive) ? state.pendingArchive : [],
+      draftThreads: state.draftThreads ?? {}, ownedThreads: Array.isArray(state.ownedThreads) ? state.ownedThreads : [] };
   } catch (err) {
-    if (err.code === "ENOENT") return { ownedThreads: [] };
+    if (err.code === "ENOENT") return { ownedThreads: [], pendingArchive: [], draftThreads: {} };
     throw err;
   }
 }
@@ -544,19 +475,29 @@ function recordOwnedThread(tid) {
   });
 }
 
-function isOwnedThread(tid) {
-  if (!tid) return false;
-  try {
-    return loadBridgeState().ownedThreads.includes(tid);
-  } catch (err) {
-    process.stderr.write(`[codex-app-bridge] Cannot verify thread ownership: ${err.message}\n`);
-    return false;
+const preferenceFields = Object.keys(PRESETS.interactive);
+
+function validateAdvanced(values) {
+  if (!values || typeof values !== "object" || Array.isArray(values)) throw new Error("advanced must be an object.");
+  for (const [k, v] of Object.entries(values)) {
+    const spec = Object.hasOwn(advancedSchema, k) && advancedSchema[k];
+    if (k === "reverse_model") {
+      if (v !== null && (typeof v !== "string" || v.length > spec.maxLength || !new RegExp(spec.pattern).test(v))) {
+        throw new Error("Invalid advanced setting: reverse_model must be null or 1–120 characters without spaces or control characters.");
+      }
+      continue;
+    }
+    if (!spec || (spec.enum ? !spec.enum.includes(v) :
+        !Number.isInteger(v) || v < spec.minimum || v > spec.maximum)) throw new Error("Invalid advanced setting: " + k);
   }
 }
 
-const preferenceFields = Object.keys(PRESETS.interactive);
-
 function validatePreferences(args) {
+  if (["enable_reverse", "disable_reverse"].includes(args.action)) {
+    if (args.confirm !== true || Object.keys(args).length !== 2) throw new Error("Registration changes require user approval and confirm=true.");
+    return;
+  }
+  if ("confirm" in args) throw new Error("Only registration accepts confirm.");
   if (!preferenceProperties.action.enum.includes(args.action)) {
     throw new Error("action must be get, set, or reset.");
   }
@@ -568,6 +509,7 @@ function validatePreferences(args) {
     throw new Error("set requires at least one of preset, tier_prompt, receipt_card, or confirm_before_write.");
   }
   for (const key of fields) {
+    if (key === "advanced") { validateAdvanced(args.advanced); continue; }
     const spec = preferenceProperties[key];
     if (spec.enum && !spec.enum.includes(args[key])) throw new Error(`${key} must be one of: ${spec.enum.join(", ")}.`);
     if (typeof args[key] !== spec.type) throw new Error(`${key} must be a ${spec.type}.`);
@@ -581,7 +523,7 @@ function matchingPreset(values) {
 }
 
 function defaultPreferences() {
-  return { initialized: false, preset: "interactive", ...PRESETS.interactive, updated_at: null, storage_path: preferencesFile() };
+  return { schema_version: 2, advanced: { ...advancedDefaults }, initialized: false, preset: "interactive", ...PRESETS.interactive, updated_at: null, storage_path: preferencesFile() };
 }
 
 function getPreferences() {
@@ -595,8 +537,11 @@ function getPreferences() {
         saved.preset === matchingPreset(saved) &&
         typeof saved.updated_at === "string" && Number.isFinite(Date.parse(saved.updated_at)) &&
         new Date(saved.updated_at).toISOString() === saved.updated_at) {
-      // Only return known fields, even if the file contains unrelated data.
-      return Object.fromEntries(Object.keys(defaults).map(key => [key, key === "storage_path" ? defaults[key] : saved[key]]));
+      if (saved.schema_version != null && ![1, 2].includes(saved.schema_version)) throw new Error("Unsupported preferences schema.");
+      const advanced = { ...advancedDefaults, ...saved.advanced };
+      validateAdvanced(advanced);
+      return { ...defaults, initialized: true, preset: saved.preset, advanced, updated_at: saved.updated_at,
+        ...Object.fromEntries(preferenceFields.map(key => [key, saved[key]])) };
     }
   } catch (err) {
     if (err.code === "ENOENT") return defaults;
@@ -607,19 +552,23 @@ function getPreferences() {
 
 function managePreferences(args) {
   if (args.action === "get") return getPreferences();
+  if (["enable_reverse", "disable_reverse"].includes(args.action)) return changeRegistration(args.action === "enable_reverse");
   const file = preferencesFile();
   if (file === stateFile()) throw new Error("Preferences and thread state must use separate files.");
   const saved = updateJsonFile(file, () => {
     if (args.action === "reset") return null;
-    const base = args.preset ? PRESETS[args.preset] : getPreferences();
+    const current = getPreferences();
+    const base = args.preset ? PRESETS[args.preset] : current;
     const values = Object.fromEntries(preferenceFields.map(key => [key, args[key] ?? base[key]]));
-    return { initialized: true, preset: matchingPreset(values), ...values, updated_at: new Date().toISOString() };
+    return { schema_version: 2, advanced: { ...current.advanced, ...args.advanced }, initialized: true, preset: matchingPreset(values), ...values, updated_at: new Date().toISOString() };
   });
   return saved ? { ...saved, storage_path: file } : defaultPreferences();
 }
 
 // Active jobs and MCP requests.
 
+let uiEnabled = false;
+const feed = jobFeed(localSummaries);
 let serverPhase = "uninitialized"; // uninitialized -> initializing -> ready -> shutting_down
 let stdoutBroken = false;
 
@@ -699,7 +648,7 @@ function buildRequestFingerprint(mode, args) {
   // Retries may change the wait window without changing job execution.
   return JSON.stringify({
     mode,
-    thread_id: mode === "continue" ? args.thread_id.trim() : null,
+    thread_id: args.thread_id ?? null,
     prompt: args.prompt,
     cwd: args.cwd ?? null,
     sandbox: args.sandbox,
@@ -711,7 +660,10 @@ function buildRequestFingerprint(mode, args) {
     effort: args.effort ?? null,
     developer_instructions: mode === "start" ? (args.developer_instructions ?? null) : null,
     ephemeral: mode === "start" ? Boolean(args.ephemeral === true) : null,
-    fork_on_lock: mode === "continue" ? args.fork_on_lock !== false : null,
+    fork_policy: args.fork_policy, last_turn_id: args.last_turn_id,
+    reasoning_summary: args.reasoning_summary, verbosity: args.verbosity, web_search: args.web_search,
+    draft_workspace: args.draft_workspace, isolate: args.isolate, draft_id: args.draft_id,
+    review: args.reviewTarget,
     timeout_seconds: args.timeout_seconds,
     idle_timeout_seconds: args.idle_timeout_seconds,
   });
@@ -727,6 +679,7 @@ function removeJobFromRegistry(job) {
     job.cleanupTimer = null;
   }
   jobs.delete(job.jobId);
+  feed.publish(true);
   for (const tid of job.indexedThreadIds) {
     if (threadToLatestJob.get(tid) === job.jobId) {
       threadToLatestJob.delete(tid);
@@ -761,6 +714,8 @@ function resolveJobByArgs(args) {
   if (jid) {
     job = jobs.get(jid) || null;
     if (!job) {
+      const peer = feed.list().find(row => row.job_id === jid && !row.local);
+      if (peer) throw new Error("Job belongs to another bridge process (PID " + peer.owner_pid + "). Wait, steer or cancel in the originating chat.");
       throw new Error(`No job found for job_id=${jid}. The result may have expired or the bridge may have restarted.`);
     }
   } else if (rkey) {
@@ -826,9 +781,34 @@ function validateArgs(tool, args) {
     }
   }
   if (tool === "preferences") return validatePreferences(args);
+  const requiredText = name => {
+    if (!validateOptionalNonEmptyString(args[name], name)) throw new Error(name + " is required.");
+  };
+  if (tool === "control" || tool === "draft" || tool === "revert") {
+    const schema = TOOLS.find(t => t.name === "codex_app_" + tool).inputSchema;
+    if (!schema.properties.action.enum.includes(args.action)) throw new Error("Invalid " + tool + " action.");
+    for (const key of Object.keys(args)) {
+      if (key === "confirm") {
+        if (typeof args[key] !== "boolean") throw new Error("confirm must be boolean.");
+      } else requiredText(key);
+    }
+    if (tool === "control") {
+      requiredText("job_id");
+      if (args.action === "steer") requiredText("prompt");
+      else if ("prompt" in args) throw new Error("Cancel does not take a prompt.");
+    }
+    if (tool === "draft" && args.action !== "list") requiredText("draft_id");
+    if (tool === "revert") {
+      requiredText("thread_id");
+      if (args.action === "confirm") requiredText("target_turn_id");
+    }
+    return;
+  }
   if (tool === "inspect") {
-    const options = { models: [], rate_limits: [], threads: ["cwd", "search", "limit", "cursor"], thread_read: ["thread_id", "max_chars"] };
-    if (typeof args.action !== "string" || !Object.hasOwn(options, args.action)) throw new Error("action must be models, rate_limits, threads, or thread_read.");
+    const options = { doctor: [], reverse_status: [], reverse_models: ["refresh", "scan_history"],
+      jobs: ["job_id", "thread_id", "client_request_key"], models: [], rate_limits: [],
+      threads: ["cwd", "search", "limit", "cursor"], thread_read: ["thread_id", "max_chars"] };
+    if (typeof args.action !== "string" || !Object.hasOwn(options, args.action)) throw new Error("Unknown inspect action.");
     for (const key of Object.keys(args)) {
       if (key !== "action" && !options[args.action].includes(key)) throw new Error("This action does not accept " + key);
     }
@@ -841,25 +821,29 @@ function validateArgs(tool, args) {
     if (args.cwd !== undefined && (typeof args.cwd !== "string" || !isValidWindowsAbsolutePath(args.cwd))) throw new Error("cwd must be an absolute path.");
     return;
   }
-  if (tool === "wait" || tool === "cancel") {
-    const hasJobId = validateOptionalNonEmptyString(args.job_id, "job_id");
-    const hasThreadId = validateOptionalNonEmptyString(args.thread_id, "thread_id");
-    const hasReqKey = validateOptionalNonEmptyString(args.client_request_key, "client_request_key");
-    if (tool === "wait") {
-      if (args.list_jobs !== undefined && typeof args.list_jobs !== "boolean") {
-        throw new Error("list_jobs must be a boolean.");
-      }
-      validateWaitSeconds(args.wait_seconds);
-      if (!args.list_jobs && !hasJobId && !hasThreadId && !hasReqKey) {
-        throw new Error("Provide job_id, thread_id, or client_request_key, or set list_jobs to true.");
-      }
-    } else if (!hasJobId && !hasThreadId && !hasReqKey) {
-      throw new Error("Provide job_id, thread_id, or client_request_key.");
+  if (tool === "wait") {
+    for (const k of ["job_id", "thread_id", "client_request_key"]) validateOptionalNonEmptyString(args[k], k);
+    for (const k of ["list_jobs", "cancel_on_abort"]) {
+      if (args[k] !== undefined && typeof args[k] !== "boolean") throw new Error(k + " must be a boolean.");
     }
+    validateWaitSeconds(args.wait_seconds);
     return;
   }
-
-  if (typeof args.prompt !== "string" || args.prompt.trim().length === 0) {
+  for (const [k, spec] of Object.entries(advancedOptions)) {
+    if (k in args && !spec.enum.includes(args[k])) throw new Error("Invalid " + k);
+  }
+  if ("draft_workspace" in args && typeof args.draft_workspace !== "boolean") throw new Error("draft_workspace must be boolean.");
+  validateOptionalNonEmptyString(args.draft_id, "draft_id");
+  if (args.draft_id && args.draft_workspace === false) throw new Error("Conflicting draft arguments.");
+  if (tool === "review") {
+    validateOptionalNonEmptyString(args.thread_id, "thread_id");
+    const options = { uncommitted: [], base_branch: ["branch"], commit: ["sha", "title"], custom: ["instructions"] };
+    if (typeof args.target !== "string" || !Object.hasOwn(options, args.target)) throw new Error("Invalid review target.");
+    for (const k of ["branch", "sha", "title", "instructions"]) {
+      if (options[args.target].includes(k) && k !== "title") requiredText(k);
+      else if (k in args && !options[args.target].includes(k)) throw new Error("Unexpected review field " + k);
+    }
+  } else if (typeof args.prompt !== "string" || args.prompt.trim().length === 0) {
     throw new Error("prompt must be a nonempty string.");
   }
   validateOptionalNonEmptyString(args.client_request_key, "client_request_key");
@@ -868,6 +852,9 @@ function validateArgs(tool, args) {
     if (typeof args.thread_id !== "string" || args.thread_id.trim().length === 0) {
       throw new Error("thread_id must be a nonempty string.");
     }
+    if ("fork_policy" in args && "fork_on_lock" in args) throw new Error("Supply only one fork policy.");
+    if ("fork_policy" in args && !["inherit","never","on_lock","force"].includes(args.fork_policy)) throw new Error("Invalid fork_policy.");
+    validateOptionalNonEmptyString(args.last_turn_id, "last_turn_id");
     if (args.fork_on_lock !== undefined && typeof args.fork_on_lock !== "boolean") {
       throw new Error("fork_on_lock must be a boolean.");
     }
@@ -954,10 +941,23 @@ function checkedSandboxPolicy(policy, requested) {
 }
 
 function normalizeLaunchArgs(args) {
-  return { ...args, model: args.model?.trim(), effort: args.effort?.trim(), title: args.title?.trim(),
+  const defaults = getPreferences().advanced;
+  const write = args.sandbox === "workspace-write";
+  let policy = args.fork_policy ?? (args.fork_on_lock === undefined ? "inherit" : args.fork_on_lock ? "on_lock" : "never");
+  if (policy === "inherit") policy = defaults.on_writer_lock === "auto_fork_and_archive" ? "on_lock" : "never";
+  const reviewTarget = {
+    uncommitted: { type: "uncommittedChanges" }, base_branch: { type: "baseBranch", branch: args.branch },
+    commit: { type: "commit", sha: args.sha, title: args.title ?? null },
+    custom: { type: "custom", instructions: args.instructions },
+  }[args.target];
+  return { ...args, reviewTarget, thread_id: args.thread_id?.trim(),
+    model: args.model?.trim(), effort: args.effort?.trim(), title: reviewTarget ? undefined : args.title?.trim(),
+    fork_policy: policy,
+    ...Object.fromEntries(Object.keys(advancedOptions).map(k => [k, args[k] ?? defaults[k] ?? undefined])),
     service_tier: args.service_tier === "fast" ? "priority" : args.service_tier,
-    timeout_seconds: args.timeout_seconds ?? DEFAULT_TASK_TIMEOUT_SECONDS,
-    idle_timeout_seconds: args.idle_timeout_seconds ?? DEFAULT_IDLE_TIMEOUT_SECONDS,
+    timeout_seconds: args.timeout_seconds ?? defaults.timeout_seconds,
+    idle_timeout_seconds: args.idle_timeout_seconds ?? defaults.idle_timeout_seconds,
+    isolate: args.draft_workspace ?? (write && defaults.draft_workspace === "auto_on_write"),
     sandbox: args.sandbox ?? "read-only", approval_policy: args.approval_policy ?? "never" };
 }
 
@@ -1088,7 +1088,7 @@ function isWriterLockError(error) {
   const data = error?.data;
   const tags = [error?.code, data?.type, data?.code, data?.kind, data?.codexErrorInfo];
   return tags.some(tag => ["activewriter", "writerlockconflict", "threadwriterlockconflict", "threadalreadyhasactivewriter"].includes(String(tag).replace(/[_-]/g, "").toLowerCase())) ||
-    [error?.message, error?.data?.message, typeof error === "string" ? error : ""].some(message => /already has an active writer/i.test(message ?? ""));
+    [error?.message, error?.data?.message, typeof error === "string" ? error : ""].some(message => /already has (?:an active|a live local) writer/i.test(message ?? ""));
 }
 
 function pendingRequests(child) {
@@ -1118,7 +1118,7 @@ function pendingRequests(child) {
       const timer = setTimeout(() => fail(`${method} timed out`), timeout);
       waiting.set(id, msg => {
         clearTimeout(timer);
-        if (msg.error) reject(new Error(`${method}: ${normalizeErrorText(msg.error)}`));
+        if (msg.error) reject(Object.assign(new Error(`${method}: ${normalizeErrorText(msg.error)}`), { code: msg.error.code, data: msg.error.data }));
         else resolve(msg.result);
       });
       try {
@@ -1381,17 +1381,55 @@ async function readModels(call) {
   return { defaults, models };
 }
 
+const inspectCache = new Map();
+function inspect(args) {
+  if (args.action === "jobs") {
+    if (!args.client_request_key && (args.job_id || args.thread_id)) {
+      const match = feed.list().find(row => (!args.job_id || row.job_id === args.job_id) &&
+        (!args.thread_id || row.thread_id === args.thread_id));
+      if (match && !match.local) return toolResult(match);
+    }
+    if (args.job_id || args.client_request_key || args.thread_id) return formatJobResponse(resolveJobByArgs(args));
+    return formatJobListResponse();
+  }
+  if (args.action === "reverse_status") return reverseStatus().then(data => toolResult(data));
+  if (args.action === "reverse_models") return reverseModels(args).then(data => toolResult(data));
+  if (!["doctor", "rate_limits"].includes(args.action)) return inspectCodex(args);
+  const cached = inspectCache.get(args.action);
+  if (cached && Date.now() < cached.until) return cached.promise;
+  const promise = args.action === "doctor" ? doctor().then(r => toolResult(r, formatDiagnostics(r))) : inspectCodex(args);
+  const current = { until: Infinity, promise };
+  inspectCache.set(args.action, current);
+  promise.then(response => { current.data = response.structuredContent; current.until = Date.now() + 3000; }, () => { current.until = 0; });
+  return promise;
+}
+
+async function consoleSnapshot() {
+  const cached = key => {
+    const entry = inspectCache.get(key);
+    return entry?.until > Date.now() ? entry.data ?? null : null;
+  };
+  let reverse;
+  try { reverse = registration(); }
+  catch (err) { reverse = { conflict: true, message: err.message }; }
+  const { drafts } = await manageDraft({ action: "list", fast: true });
+  return { preferences: getPreferences(), doctor: cached("doctor"), rate_limits: cached("rate_limits"),
+    reverse_status: reverse, reverse_models: cachedReverseModels(), jobs: feed.list(), drafts };
+}
+
 async function inspectCodex(args) {
   const launch = resolveCodexLaunch();
   return withAppServer(launch, async (call, notices) => {
-    let result;
+    let result, data;
     if (args.action === "models") {
       const [catalog, version] = await Promise.all([readModels(call), cliVersion(launch)]);
       const cli = [launch.command, ...launch.args.slice(0, launch.args.indexOf("app-server"))];
       result = { cli, version, ...catalog, preferences: getPreferences() };
     } else if (args.action === "rate_limits") {
-      result = formatRateLimits(await call("account/rateLimits/read"));
+      data = await call("account/rateLimits/read");
+      result = formatRateLimits(data);
     } else if (args.action === "threads") {
+      // Only expose display metadata in the console.
       const page = await call("thread/list", stripUndefined({
         cwd: args.cwd, searchTerm: args.search, limit: args.limit ?? 20,
         cursor: args.cursor, sortKey: "updated_at", currentAccountOnly: true,
@@ -1410,7 +1448,7 @@ async function inspectCodex(args) {
     const text = typeof result === "string" ? result : JSON.stringify(result, null, 2);
     const content = [{ type: "text", text }];
     if (notices.length) content.push({ type: "text", text: "notices: " + notices.join(" | ") });
-    return { content };
+    return { content, structuredContent: data ?? (typeof result === "string" ? { thread_id: args.thread_id, text } : result) };
   });
 }
 
@@ -1469,25 +1507,24 @@ function createCodexAppJob(mode, args, requestFingerprint) {
   const launchSpec = resolveCodexLaunch();
 
   const isEphemeral = mode === "start" && args.ephemeral === true;
-  const forkOnLock = mode === "continue" && args.fork_on_lock !== false;
-  const initialThreadId = mode === "continue" ? args.thread_id.trim() : null;
+  const forkOnLock = mode === "continue" && args.fork_policy === "on_lock";
+  const initialThreadId = args.thread_id ?? null;
   const clientRequestKey =
     typeof args.client_request_key === "string" && args.client_request_key.trim().length > 0
       ? args.client_request_key.trim()
       : null;
 
-  if (initialThreadId && activeThreadIds.has(initialThreadId)) {
-    const owner = activeThreadIds.get(initialThreadId);
-    if (jobs.has(owner)) {
-      throw new Error(
-        `Thread ${initialThreadId} already has an active job (job_id=${owner}). Use codex_app_wait or codex_app_cancel.`
-      );
-    }
-    throw new Error(
-      `The bridge is busy with thread ${initialThreadId} (${owner}). Retry after cleanup.`
-    );
+  const bindings = initialThreadId ? loadBridgeState().draftThreads : {};
+  const binding = Object.hasOwn(bindings, initialThreadId) ? bindings[initialThreadId] : null;
+  if (initialThreadId === "__proto__") throw new Error("Invalid thread ID.");
+  if (binding && (typeof binding.id !== "string" || !binding.sourceCwd)) throw new Error("Invalid draft binding.");
+  if (binding && args.draft_workspace !== false) {
+    if (args.draft_id && args.draft_id !== binding.id) throw new Error("Thread belongs to another draft.");
+    args.draft_id = binding.id;
   }
-
+  if (binding && args.draft_workspace === false) args.cwd ??= binding.sourceCwd;
+  if (args.isolate && !args.cwd && !args.draft_id && !initialThreadId) args.cwd = process.cwd();
+  if (args.isolate && !args.cwd && !args.draft_id) throw new Error("Specify the Git cwd to isolate this workspace.");
   const jobId = crypto.randomUUID();
   const startedAt = performance.now();
   const startupDeadline = startedAt + STARTUP_TIMEOUT_MS;
@@ -1506,7 +1543,9 @@ function createCodexAppJob(mode, args, requestFingerprint) {
     jobId,
     clientRequestKey,
     requestFingerprint,
-    mode,
+    mode, requestedTitle: args.title, draftId: args.draft_id ?? null, confirmed: false,
+    wallStart: Date.now(),
+    steer: async () => ({ status: "not_ready" }),
     status: "running", // running | completed | failed | cancelled
     phase: "startup",
     startupMethod: "initialize",
@@ -1545,6 +1584,7 @@ function createCodexAppJob(mode, args, requestFingerprint) {
   function notifyWaitersHandshake() {
     if (handshakeResolved) return;
     handshakeResolved = true;
+    if (job.status === "running") feed.publish(true);
     releaseHandshake();
     for (const waiter of Array.from(job.waiters)) {
       if (waiter.onHandshake) waiter.onHandshake();
@@ -1552,6 +1592,7 @@ function createCodexAppJob(mode, args, requestFingerprint) {
   }
 
   function notifyWaitersDone() {
+    feed.publish(true);
     for (const waiter of Array.from(job.waiters)) {
       waiter.onDone();
     }
@@ -1564,10 +1605,15 @@ function createCodexAppJob(mode, args, requestFingerprint) {
       }
     }
     job.lockedThreadIds.clear();
+    if (job.draft) {
+      try { releaseDraft(job.draft); } catch (err) { job.notices.push(err.message); }
+      job.draft = null;
+    }
   }
 
   function bindThreadId(tid) {
     if (!tid) return true;
+    if (typeof tid !== "string" || tid === "__proto__") throw new Error("Invalid thread ID.");
     const existingOwner = activeThreadIds.get(tid);
     if (existingOwner && existingOwner !== jobId) {
       void failOrAbort(
@@ -1591,872 +1637,995 @@ function createCodexAppJob(mode, args, requestFingerprint) {
     requestKeyToJob.set(clientRequestKey, jobId);
   }
   jobs.set(jobId, job);
+  feed.publish(true);
 
-  const child = spawnAppServer(launchSpec);
-
-  let settled = false;
-  let childClosed = false;
-  let exitInfo = null;
-  let lastErrorNotice = null;
-  let finalizationStarted = false;
-  let abortIntent = null;
-  let shutdownPromise = null;
-  let deadlineTimer = null;
-  let activityType = null;
-  const rpc = pendingRequests(child);
-  const threadOverrides = stripUndefined({
-    cwd: args.cwd,
-    model: args.model,
-    serviceTier: args.service_tier,
-    sandbox: args.sandbox,
-    approvalPolicy: args.approval_policy,
-    approvalsReviewer: "user",
-    config: args.effort ? { model_reasoning_effort: args.effort } : undefined,
-  });
-  const finalText = messageBucket(MAX_FINAL_BUCKET_CHARS);
-  const partialText = messageBucket(MAX_RESULT_CHARS);
-  const otherText = messageBucket(MAX_OTHER_BUCKET_CHARS);
-  const commentaryText = messageBucket(MAX_OTHER_BUCKET_CHARS);
-  const fileItemIds = new Set();
-  const itemProgressStates = new Set();
-  let turnStarted = false;
-  let peakTurnTokens = 0;
-  const finalReply = () => finalText.text() || partialText.text() || otherText.text() || commentaryText.text();
-  const bufferedEvents = [];
-  const serverNotices = job.notices;
-  let threadPolicy = null;
-  let confirmedApproval = null;
-  let appliedSettings = null;
-  let turnPending = false;
-  let completedSeen = false;
-  let inheritedTitle = null;
-  let quotaRead = null;
-  let priorUsage = null;
-  let baseline = null;
-  let configRead = null;
-  let stderrBuf = Buffer.alloc(0);
-
-  const closeResolvers = new Set();
-  function waitForChildClose(ms) {
-    if (childClosed) return Promise.resolve(true);
-    return new Promise(resolve => {
-      const onClose = () => {
-        clearTimeout(timer);
-        resolve(true);
-      };
-      const timer = setTimeout(() => {
-        closeResolvers.delete(onClose);
-        resolve(false);
-      }, ms);
-      timer.unref();
-      closeResolvers.add(onClose);
-    });
-  }
-
-  function setActivity(summary, type) {
-    const changed = type !== activityType;
-    activityType = type;
-    job.lastActivity = summary;
-    publishProgress(job, job.waiters, changed);
-  }
-
-  function recordDiagnostic(summary, receivedAt) {
-    if (job.lastDiagnosticAt !== null && receivedAt < job.lastDiagnosticAt) return;
-    job.lastDiagnosticAt = receivedAt;
-    job.lastDiagnostic = summary;
-  }
-
-  function clearDeadline() {
-    clearTimeout(deadlineTimer);
-    deadlineTimer = null;
-  }
-
-  function activityDeadline() {
-    return job.turnId ? job.lastProgressAt + idleMs : startupDeadline;
-  }
-
-  function expireIfDue(now) {
-    if (settled || abortIntent || finalizationStarted) return false;
-    const phaseDeadline = activityDeadline();
-    if (now < Math.min(totalDeadline, phaseDeadline)) return false;
-
-    let kind, reason;
-    if (totalDeadline <= phaseDeadline) {
-      kind = "total";
-      reason = `Total timeout after ${secondsSince(startedAt, now)} seconds (limit ${job.timeoutSeconds}s).`;
-    } else if (job.turnId) {
-      kind = "idle";
-      reason = `Idle timeout after ${secondsSince(job.lastProgressAt, now)} seconds without progress (limit ${job.idleTimeoutSeconds}s).`;
-    } else {
-      kind = "startup";
-      reason = `Startup timeout waiting for ${job.startupMethod} after ${secondsSince(startedAt, now)} seconds (limit ${STARTUP_TIMEOUT_MS / 1000}s).`;
-    }
-    void job.cancel(reason, "timeout", kind);
-    return true;
-  }
-
-  function scheduleDeadline() {
-    clearDeadline();
-    const now = performance.now();
-    if (settled || abortIntent || finalizationStarted || expireIfDue(now)) return;
-    // Progress updates the timestamp. Recalculate the deadline when the timer fires.
-    deadlineTimer = setTimeout(scheduleDeadline, Math.ceil(Math.min(totalDeadline, activityDeadline()) - now));
-    deadlineTimer.unref();
-  }
-
-  function recordProgress(summary, type, receivedAt) {
-    if (abortIntent || finalizationStarted || expireIfDue(performance.now())) return;
-    job.lastProgressAt = Math.max(job.lastProgressAt, receivedAt);
-    job.lastProgress = summary;
-    if (type) setActivity(summary, type);
-    else publishProgress(job);
-  }
-
-  function sendStartupRequest(payload) {
-    if (abortIntent || finalizationStarted || expireIfDue(performance.now())) return false;
-    job.startupMethod = payload.method;
-    setActivity(`Waiting for ${payload.method}`, payload.method);
-    return sendToAppServer(payload);
-  }
-
-  function sendToAppServer(payload) {
-    if (child.stdin.destroyed || !child.stdin.writable) {
-      void failOrAbort(new Error("Cannot send a request because codex app-server stdin is closed."), "failed");
-      return false;
-    }
+  // Reserve the slot and request key before cloning. Large Git operations run off the MCP event loop.
+  let stopped = false;
+  job.cancel = job.shutdown = async () => { stopped = true; job.phase = "stopping"; return donePromise; };
+  void (async () => {
     try {
-      child.stdin.write(`${JSON.stringify(payload)}\n`);
-      return true;
+      if (args.isolate || args.draft_id) {
+        job.startupMethod = "draft/prepare";
+        job.draft = await prepareDraft(args);
+        job.draftId = job.draft.id;
+        args.cwd = job.draft.cwd;
+      }
+      if (stopped || performance.now() >= totalDeadline) throw new Error(stopped ? "Cancelled during startup." : "Total timeout during startup.");
+      runChild();
     } catch (err) {
-      void failOrAbort(new Error(`Failed to write to codex app-server: ${err.message}`), "failed");
-      return false;
-    }
-  }
-
-  async function runPostTurnArchiveCleanup() {
-    if (job.ephemeral || !job.forkedFrom || job.forkedFrom === job.threadId || serverPhase === "shutting_down" || !isOwnedThread(job.forkedFrom)) return;
-    try {
-      await rpc.request("thread/archive", { threadId: job.forkedFrom }, ARCHIVE_ITEM_TIMEOUT_MS);
-      serverNotices.push("Archived the original bridge-owned thread after the fork.");
-    } catch (err) { serverNotices.push("Could not confirm archival of the original thread: " + err.message); }
-  }
-
-  async function refreshQuota() {
-    if (!job.turnId || hasQuotaFigures(job.quota) || serverPhase === "shutting_down" || childClosed) return;
-    quotaRead ??= rpc.request("account/rateLimits/read")
-      .then(result => { job.quota = mergeRateLimits(mergeRateLimits(null, result), job.quota); })
-      .catch(() => {});
-    await quotaRead;
-  }
-
-  function forceReapChild() {
-    // Pipes can outlive the child. Its PID may already have been reused after exit.
-    if (childClosed || exitInfo) return Promise.resolve();
-    return killProcessTree(child);
-  }
-
-  function shutdownChildGracefully() {
-    if (shutdownPromise) return shutdownPromise;
-    shutdownPromise = (async () => {
-      setActivity("Closing child process", "closing");
-      if (!child.stdin.destroyed) {
-        try {
-          child.stdin.end();
-        } catch {
-          // The pipe may already be closed.
-        }
-      }
-      const waitMs = serverPhase === "shutting_down"
-        ? SHUTDOWN_GRACEFUL_CLOSE_MS
-        : GRACEFUL_CLOSE_MS;
-      const exitedCleanly = await waitForChildClose(waitMs);
-      if (exitedCleanly) {
-        return { exitedCleanly: true, forceKilled: false, stillAlive: false };
-      }
-      const killRes = await forceReapChild();
-      const closedAfterKill = await waitForChildClose(FORCE_KILL_CLOSE_WAIT_MS);
-      return {
-        exitedCleanly: false,
-        forceKilled: !!killRes,
-        stillAlive: !closedAfterKill && !childClosed,
-      };
-    })();
-    return shutdownPromise;
-  }
-
-  function scheduleResultCleanup() {
-    job.finishedAt = performance.now();
-    job.cleanupTimer = setTimeout(() => {
-      removeJobFromRegistry(job);
-    }, RESULT_KEEP_ALIVE_MS);
-    job.cleanupTimer.unref();
-    pruneFinishedJobs();
-  }
-
-  function commitTerminalState(nextStatus, { outcome = null, errorMessage = null, stillAlive = false } = {}) {
-    if (settled) return;
-    settled = true;
-    clearDeadline();
-
-    if (stillAlive && !childClosed) {
-      reapingJobs.set(jobId, job);
-    } else {
       releaseThreadLocks();
+      job.status = stopped ? "cancelled" : "failed";
+      job.finishedAt = performance.now();
+      job.errorMessage = err.message;
+      job.phase = "finished";
+      job.lastActivity = stopped ? "Job cancelled" : "Startup failed";
+      job.cleanupTimer = setTimeout(() => removeJobFromRegistry(job), RESULT_KEEP_ALIVE_MS);
+      job.cleanupTimer.unref();
+      pruneFinishedJobs();
+      notifyWaitersHandshake();
+      notifyWaitersDone();
+      resolveDone(job);
+    }
+  })();
+  return job;
+
+  function runChild() {
+    const child = spawnAppServer(launchSpec, job.draft?.cwd);
+
+    let settled = false;
+    let childClosed = false;
+    let exitInfo = null;
+    let lastErrorNotice = null;
+    let finalizationStarted = false;
+    let abortIntent = null;
+    let shutdownPromise = null;
+    let deadlineTimer = null;
+    let activityType = null;
+    const rpc = pendingRequests(child);
+    const threadOverrides = stripUndefined({
+      cwd: args.cwd,
+      model: args.model,
+      serviceTier: args.service_tier,
+      sandbox: args.sandbox,
+      approvalPolicy: args.approval_policy,
+      approvalsReviewer: "user",
+      config: args.effort || args.reasoning_summary || args.verbosity || args.web_search || job.draft ? stripUndefined({
+        model_reasoning_effort: args.effort, model_reasoning_summary: args.reasoning_summary,
+        model_verbosity: args.verbosity, web_search: args.web_search,
+        ...(job.draft ? { sandbox_workspace_write: {
+          writable_roots: [job.draft.repo], exclude_slash_tmp: true, exclude_tmpdir_env_var: true, network_access: false,
+        } } : {}),
+      }) : undefined,
+    });
+    const finalText = messageBucket(MAX_FINAL_BUCKET_CHARS);
+    const partialText = messageBucket(MAX_RESULT_CHARS);
+    const otherText = messageBucket(MAX_OTHER_BUCKET_CHARS);
+    const commentaryText = messageBucket(MAX_OTHER_BUCKET_CHARS);
+    const fileItemIds = new Set();
+    const itemProgressStates = new Set();
+    let turnStarted = false;
+    let peakTurnTokens = 0;
+    let reviewText = "";
+    let forkSource;
+    let lockDeadline;
+    const finalReply = () => reviewText || finalText.text() || partialText.text() || otherText.text() || commentaryText.text();
+    const bufferedEvents = [];
+    const serverNotices = job.notices;
+    let threadPolicy = null;
+    let confirmedApproval = null;
+    let appliedSettings = null;
+    let turnPending = false;
+    let completedSeen = false;
+    let inheritedTitle = null;
+    let quotaRead = null;
+    let priorUsage = null;
+    let baseline = null;
+    let configRead = null;
+    let stderrBuf = Buffer.alloc(0);
+
+    const closeResolvers = new Set();
+    function waitForChildClose(ms) {
+      if (childClosed) return Promise.resolve(true);
+      return new Promise(resolve => {
+        const onClose = () => {
+          clearTimeout(timer);
+          resolve(true);
+        };
+        const timer = setTimeout(() => {
+          closeResolvers.delete(onClose);
+          resolve(false);
+        }, ms);
+        timer.unref();
+        closeResolvers.add(onClose);
+      });
     }
 
-    job.status = nextStatus;
-    job.phase = "finished";
-    job.timeoutKind = nextStatus === "failed" ? abortIntent?.timeoutKind ?? null : null;
-    job.outcome = outcome;
-    job.errorMessage = errorMessage;
-    job.lastActivity =
-      nextStatus === "completed"
-        ? "Turn completed"
-        : nextStatus === "cancelled"
-          ? "Job cancelled"
-          : "Job failed";
-    notifyWaitersHandshake();
-    scheduleResultCleanup();
-    notifyWaitersDone();
-    resolveDone(job);
-  }
-
-  async function finalizeTitle() {
-    const name = args.title ?? inheritedTitle;
-    if (!name || !job.threadId || job.ephemeral || childClosed || serverPhase === "shutting_down") return;
-    try {
-      await rpc.request("thread/name/set", { threadId: job.threadId, name }, 5000);
-      job.title = name;
-    } catch (err) {
-      serverNotices.push("Could not confirm the thread title: " + err.message);
+    function setActivity(summary, type) {
+      const changed = type !== activityType;
+      activityType = type;
+      job.lastActivity = summary;
+      feed.publish();
+      publishProgress(job, job.waiters, changed);
     }
-  }
 
-  async function finalizeCompletedTurn() {
-    if (finalizationStarted || settled) return;
-    finalizationStarted = true;
-    clearDeadline();
-    job.phase = "finalizing";
-    setActivity("Finalizing completed turn", "finalizing");
+    function recordDiagnostic(summary, receivedAt) {
+      if (job.lastDiagnosticAt !== null && receivedAt < job.lastDiagnosticAt) return;
+      job.lastDiagnosticAt = receivedAt;
+      job.lastDiagnostic = summary;
+    }
 
-    await Promise.all([refreshQuota(), finalizeTitle(), runPostTurnArchiveCleanup(), configRead]);
-    const closeRes = await shutdownChildGracefully();
-    const notices = serverNotices;
-    const replySnapshot = finalReply();
-    if (!closeRes.exitedCleanly) {
-      if (closeRes.stillAlive) {
-        notices.push("Turn completed. Child cleanup timed out. Thread locks remain held until the child exits.");
-      } else if (closeRes.forceKilled) {
-        notices.push("Turn completed. The child did not exit in time and required forced cleanup.");
+    function clearDeadline() {
+      clearTimeout(deadlineTimer);
+      deadlineTimer = null;
+    }
+
+    function activityDeadline() {
+      return job.turnId ? job.lastProgressAt + idleMs : startupDeadline;
+    }
+
+    function expireIfDue(now) {
+      if (settled || abortIntent || finalizationStarted) return false;
+      const phaseDeadline = activityDeadline();
+      if (now < Math.min(totalDeadline, phaseDeadline)) return false;
+
+      let kind, reason;
+      if (totalDeadline <= phaseDeadline) {
+        kind = "total";
+        reason = `Total timeout after ${secondsSince(startedAt, now)} seconds (limit ${job.timeoutSeconds}s).`;
+      } else if (job.turnId) {
+        kind = "idle";
+        reason = `Idle timeout after ${secondsSince(job.lastProgressAt, now)} seconds without progress (limit ${job.idleTimeoutSeconds}s).`;
+      } else {
+        kind = "startup";
+        reason = `Startup timeout waiting for ${job.startupMethod} after ${secondsSince(startedAt, now)} seconds (limit ${STARTUP_TIMEOUT_MS / 1000}s).`;
       }
+      void job.cancel(reason, "timeout", kind);
+      return true;
     }
-    commitTerminalState("completed", {
-      outcome: { reply: replySnapshot },
-      stillAlive: closeRes.stillAlive,
-    });
-  }
 
-  async function failOrAbort(err, requestedStatus = "failed") {
-    if (finalizationStarted || settled) return;
-    finalizationStarted = true;
-    clearDeadline();
-    job.phase = "finalizing";
-    setActivity("Finalizing and preserving results received so far", "finalizing");
-
-    const effectiveStatus = abortIntent
-      ? abortIntent.kind === "timeout"
-        ? "failed"
-        : "cancelled"
-      : requestedStatus;
-
-    await Promise.all([refreshQuota(), finalizeTitle(), configRead]);
-    const closeRes = await shutdownChildGracefully();
-    if (completedSeen) {
-      commitTerminalState("completed", { outcome: { reply: finalReply() }, stillAlive: closeRes.stillAlive });
-      return;
-    }
-    if (settled) return;
-
-    const stderrTail = stderrBuf.toString("utf8").trim();
-    let message = err instanceof Error ? err.message : err == null ? "" : normalizeErrorText(err);
-    if (abortIntent) {
-      const reason = abortIntent.kind === "timeout" ? abortIntent.reason : `Job cancelled (${abortIntent.reason})`;
-      message = message ? `${reason}\n${message}` : reason;
-    }
-    if (message.includes("already has an active writer") || stderrTail.includes("already has an active writer")) {
-      message = `Writer lock conflict on thread ${job.threadId || ""}. Switch away from this thread in Codex Desktop App or enable fork_on_lock.\nOriginal error: ${message}`;
-    }
-    if (closeRes.stillAlive) {
-      message += "\n\n[Cleanup warning] codex app-server did not exit in time. Thread locks remain held until it exits.";
-    }
-    const extra = stderrTail ? `\n\n[codex app-server stderr]\n${stderrTail}` : "";
-    commitTerminalState(effectiveStatus, {
-      errorMessage: `${message}${extra}`,
-      stillAlive: closeRes.stillAlive,
-    });
-  }
-
-  job.cancel = async (reason, kind = "cancel", timeoutKind = null) => {
-    if (settled) return donePromise;
-    if (finalizationStarted) {
-      if (kind === "cancel" && completedSeen) noteCompletedCancel();
-      return donePromise;
-    }
-    if (!abortIntent) {
-      abortIntent = { kind, reason, timeoutKind };
+    function scheduleDeadline() {
       clearDeadline();
-      job.phase = "stopping";
-      setActivity(`Stopping job (${reason})`, "stopping");
-      if (turnPending && !job.turnId && kind !== "shutdown") {
-        await waitBounded(handshake, INTERRUPT_WAIT_MS);
-        if (finalizationStarted || settled) return donePromise;
+      const now = performance.now();
+      if (settled || abortIntent || finalizationStarted || expireIfDue(now)) return;
+      // Progress updates the timestamp. Recalculate the deadline when the timer fires.
+      deadlineTimer = setTimeout(scheduleDeadline, Math.ceil(Math.min(totalDeadline, activityDeadline()) - now));
+      deadlineTimer.unref();
+    }
+
+    function recordProgress(summary, type, receivedAt) {
+      if (abortIntent || finalizationStarted || expireIfDue(performance.now())) return;
+      job.lastProgressAt = Math.max(job.lastProgressAt, receivedAt);
+      job.lastProgress = summary;
+      if (type) setActivity(summary, type);
+      else publishProgress(job);
+    }
+
+    function sendStartupRequest(payload) {
+      if (abortIntent || finalizationStarted || expireIfDue(performance.now())) return false;
+      job.startupMethod = payload.method;
+      setActivity(`Waiting for ${payload.method}`, payload.method);
+      return sendToAppServer(payload);
+    }
+
+    function sendToAppServer(payload) {
+      if (child.stdin.destroyed || !child.stdin.writable) {
+        void failOrAbort(new Error("Cannot send a request because codex app-server stdin is closed."), "failed");
+        return false;
       }
-      if (job.threadId && job.turnId && !child.stdin.destroyed && child.stdin.writable) {
-        try {
-          child.stdin.write(
-            `${JSON.stringify({
-              id: 99,
-              method: "turn/interrupt",
-              params: { threadId: job.threadId, turnId: job.turnId },
-            })}\n`
-          );
-        } catch {
-          // Continue cleanup if the child has already closed stdin.
-        }
-        await waitForChildClose(INTERRUPT_WAIT_MS);
-      }
-      await failOrAbort(null);
-    }
-    return donePromise;
-  };
-
-  job.shutdown = async reason => {
-    clearDeadline();
-    rpc.close(reason);
-    if (settled) {
-      await forceReapChild();
-      await waitForChildClose(FORCE_KILL_CLOSE_WAIT_MS);
-      return;
-    }
-
-    // Allow one interrupt window before taking over child cleanup.
-    // Reserve the remaining shutdown time for forced termination.
-    const stopping = job.cancel(reason, "shutdown");
-    if (!await waitBounded(stopping, INTERRUPT_WAIT_MS)) await shutdownChildGracefully();
-  };
-
-  child.stdin.on("error", (err) => {
-    if (!shutdownPromise && !settled) {
-      void failOrAbort(new Error(`codex app-server stdin error: ${err.message}`), "failed");
-    }
-  });
-
-  child.stderr.on("data", (chunk) => {
-    stderrBuf = appendBoundedUtf8(stderrBuf, chunk, MAX_STDERR_BYTES);
-  });
-
-  child.on("error", (err) => {
-    void failOrAbort(new Error(`Failed to start codex app-server: ${err.message}`), "failed");
-  });
-
-  child.on("exit", (code, signal) => {
-    exitInfo = { code, signal };
-  });
-
-  child.on("close", (code, signal) => {
-    childClosed = true;
-    rl.close();
-    if (reapingJobs.delete(jobId)) releaseThreadLocks();
-    for (const resolve of closeResolvers) resolve();
-    closeResolvers.clear();
-
-    if (!settled && !finalizationStarted && !abortIntent) {
-      const info = exitInfo || { code, signal };
-      const detail = lastErrorNotice ? `. Last error: ${lastErrorNotice}` : "";
-      void failOrAbort(
-        new Error(
-          `codex app-server closed before the turn finished (code=${info.code}, signal=${info.signal})${detail}`
-        ),
-        "failed"
-      );
-    }
-  });
-
-  function noteCompletedCancel() {
-    const message = COMPLETED_CANCEL_NOTICE;
-    if (!serverNotices.includes(message)) serverNotices.push(message);
-  }
-
-  function collectItem(item, fallback = false) {
-    if (!item?.id) return;
-    if (item.type === "agentMessage" && typeof item.text === "string" && item.text) {
-      const buckets = { final_answer: finalText, partial_answer: partialText, commentary: commentaryText };
-      const bucket = Object.hasOwn(buckets, item.phase) ? buckets[item.phase] : otherText;
-      if (!fallback || !bucket.has(item.id)) bucket.add(item);
-    }
-    if (item.type === "fileChange" && !fileItemIds.has(item.id)) {
-      fileItemIds.add(item.id);
-      const paths = item.status === "completed" ? job.files : job.unconfirmedFiles;
-      for (const change of item.changes ?? []) {
-        if (change.path) paths.add(change.path);
-        if (change.kind?.move_path) paths.add(change.kind.move_path);
-      }
-    }
-    if (item.type === "commandExecution" && (!fallback || !job.commands.has(item.id))) {
-      job.commands.set(item.id, item.status ?? "unknown");
-    }
-  }
-
-  function recordUsage(usage) {
-    const fields = ["inputTokens","cachedInputTokens","outputTokens","reasoningOutputTokens","totalTokens"];
-    if (!fields.every(k => Number.isFinite(usage?.last?.[k]) && Number.isFinite(usage?.total?.[k]))) return;
-    if (!baseline) {
-      job.usageExact = mode === "start" || !!priorUsage;
-      baseline = Object.fromEntries(fields.map(k => [k, mode === "start" ? 0 : priorUsage?.[k] ?? usage.total[k] - usage.last[k]]));
-    }
-    if (fields.some(k => usage.total[k] < baseline[k])) {
-      job.usageExact = false;
-      baseline = Object.fromEntries(fields.map(k => [k, usage.total[k] - usage.last[k]]));
-    }
-    job.turnUsage = Object.fromEntries(fields.map(k => [k, usage.total[k] - baseline[k]]));
-    job.usage = usage;
-    if (job.turnUsage.totalTokens <= peakTurnTokens) return false;
-    peakTurnTokens = job.turnUsage.totalTokens;
-    return true;
-  }
-
-  function applySettings(settings) {
-    if (settings.model) job.model = settings.model;
-    const tier = confirmedTier(settings);
-    if (tier !== undefined) job.serviceTier = tier;
-    if (Object.hasOwn(settings, "effort")) job.confirmedEffort = settings.effort;
-  }
-
-  async function prepareTurn(result) {
-    try {
-      job.model = result.model ?? result.thread?.model;
-      job.serviceTier = confirmedTier(result);
-      job.confirmedEffort = result.reasoningEffort;
-      if (result.approvalPolicy !== args.approval_policy ||
-          (result.approvalsReviewer != null && result.approvalsReviewer !== "user" && result.approvalPolicy !== "never")) {
-        throw new Error(`Unconfirmed or excessive approval policy: approvalPolicy=${result.approvalPolicy ?? "unknown"}.`);
-      }
-      if (result.thread?.status?.type === "active") throw new Error("This thread has an active turn. Wait for it to finish before resuming.");
-      threadPolicy = checkedSandboxPolicy(result.sandbox, args.sandbox);
-      confirmedApproval = result.approvalPolicy;
-      if (appliedSettings?.threadId === job.threadId) applySettings(appliedSettings.threadSettings);
-      if (args.effort && job.confirmedEffort !== args.effort) job.confirmedEffort = null;
-      job.title = result.thread?.name ?? null;
-      if (job.forkedFrom) {
-        try {
-          const old = await rpc.request("thread/read", {threadId: job.forkedFrom, includeTurns: false});
-          if (old.thread?.name && old.thread.name !== job.title) inheritedTitle = old.thread.name;
-        } catch (err) { serverNotices.push("Could not read the original thread title: " + err.message); }
-      }
-      if (!abortIntent && !finalizationStarted) sendTurnStart();
-    } catch (err) { await failOrAbort(err); }
-  }
-
-  function processNotification(msg, receivedAt) {
-    const { tid, turnId: evTurnId } = extractEventIds(msg.params);
-    if ((job.threadId && tid && tid !== job.threadId) ||
-        (job.turnId && evTurnId && evTurnId !== job.turnId)) {
-      recordDiagnostic(`Notification for a different thread or turn (${msg.method})`, receivedAt);
-      return;
-    }
-    const currentTurn = job.turnId && evTurnId === job.turnId && tid === job.threadId;
-
-    if (msg.method === "account/rateLimits/updated") {
-      const snapshot = msg.params?.rateLimits;
-      if (snapshot) {
-        job.quota = mergeRateLimits(job.quota, msg.params);
-      }
-      recordDiagnostic("Account rate limits updated", receivedAt);
-      return;
-    }
-    if (msg.method === "thread/settings/updated") {
-      recordDiagnostic("Thread settings updated", receivedAt);
-      if (!tid || !msg.params.threadSettings) return;
-      appliedSettings = msg.params;
-      if (tid === job.threadId && threadPolicy) applySettings(msg.params.threadSettings);
-      return;
-    }
-    if (msg.method === "thread/tokenUsage/updated") {
-      const usage = msg.params.tokenUsage;
-      if (currentTurn && recordUsage(usage)) {
-        recordProgress("Turn token usage increased", null, receivedAt);
-      } else {
-        if (!turnPending && !job.turnId && tid === job.threadId && evTurnId && usage?.total) priorUsage = usage.total;
-        recordDiagnostic("Token snapshot without new turn usage", receivedAt);
-      }
-      return;
-    }
-    if (msg.method === "model/rerouted") {
-      if (currentTurn) job.model = msg.params.toModel ?? job.model;
-      recordDiagnostic("Server rerouted the model", receivedAt);
-      return;
-    }
-    if (msg.method === "error") {
-      const errObj = msg.params?.error ?? msg.params;
-      const text = normalizeErrorText(errObj);
-      lastErrorNotice = text;
-      const summary = text.slice(0, 80);
-      if (msg.params?.willRetry === true || /\breconnect(?:ing)?\b/i.test(text)) {
-        job.retryCount += 1;
-        recordDiagnostic(`Server reconnect or retry: ${summary}`, receivedAt);
-        if (!abortIntent && !finalizationStarted) publishProgress(job);
-      } else {
-        recordDiagnostic(`Server error: ${summary}`, receivedAt);
-        if (msg.params?.willRetry === false && !serverNotices.includes(`Server error: ${text}`)) {
-          serverNotices.push(`Server error: ${text}`);
-        }
-      }
-      return;
-    }
-
-    if (!currentTurn) {
-      recordDiagnostic(msg.method, receivedAt);
-      return;
-    }
-
-    if (msg.method === "turn/started") {
-      if (!turnStarted) {
-        turnStarted = true;
-        recordProgress("Turn started", null, receivedAt);
-      }
-      return;
-    }
-
-    if (msg.method === "item/started" || msg.method === "item/completed") {
-      const item = msg.params?.item;
-      const completed = msg.method === "item/completed";
-      if (completed) collectItem(item);
-      if (typeof item?.id !== "string" || !item.id || !item.type) return;
-      const key = JSON.stringify([item.id, msg.method, item.status]);
-      if (!itemProgressStates.has(key)) {
-        itemProgressStates.add(key);
-        recordProgress(describeItemActivity(completed ? "completed" : "started", item), item.type, receivedAt);
-      }
-      return;
-    }
-
-    if (msg.method === "turn/completed") {
-      if (settled) return;
-      const turn = msg.params?.turn;
-      const status = turn?.status;
-
-      for (const item of turn?.items ?? []) collectItem(item, true);
-      if (status === "completed") {
-        completedSeen = true;
-        if (abortIntent?.kind === "cancel") noteCompletedCancel();
-        void finalizeCompletedTurn();
-        return;
-      }
-      if (finalizationStarted) return;
-      if (abortIntent) {
-        void failOrAbort(new Error(`Codex turn ended with status ${String(status)}.`));
-        return;
-      }
-
-
-      if (status === "interrupted") {
-        void failOrAbort(
-          new Error(`Codex turn interrupted (status=interrupted, thread_id=${job.threadId}, turn_id=${job.turnId})`),
-          "failed"
-        );
-        return;
-      }
-
-      if (status === "failed" || turn?.error) {
-        const errText =
-          (turn?.error ? normalizeErrorText(turn.error) : null) ||
-          lastErrorNotice ||
-          normalizeErrorText(turn);
-        void failOrAbort(
-          new Error(`Codex turn failed (thread_id=${job.threadId}, turn_id=${job.turnId}): ${errText}`),
-          "failed"
-        );
-        return;
-      }
-
-      void failOrAbort(
-        new Error(`Unknown or missing turn status from Codex (status=${String(status)}, thread_id=${job.threadId})`),
-        "failed"
-      );
-      return;
-    }
-
-    const type = PROGRESS_DELTA_TYPES.get(msg.method);
-    if (type && typeof msg.params?.delta === "string" && msg.params.delta.trim()) {
-      recordProgress(describeItemActivity("started", { type }), type, receivedAt);
-    } else {
-      recordDiagnostic(msg.method, receivedAt);
-    }
-  }
-
-  function sendTurnStart() {
-    turnPending = sendStartupRequest({
-      id: 3,
-      method: "turn/start",
-      params: stripUndefined({
-        threadId: job.threadId,
-        effort: args.effort,
-        sandboxPolicy: threadPolicy,
-        approvalPolicy: confirmedApproval,
-        input: [{ type: "text", text: args.prompt, text_elements: [] }, ...(args.images ?? []).map(path => ({ type: "localImage", path }))],
-      }),
-    });
-  }
-
-  const rl = readline.createInterface({
-    input: child.stdout,
-    crlfDelay: Infinity,
-  });
-
-  rl.on("line", (rawLine) => {
-    if (settled) return;
-    try {
-      const receivedAt = performance.now();
-      const line = rawLine.trim();
-      if (!line) return;
-
-      let msg;
       try {
-        msg = JSON.parse(line);
-      } catch {
+        child.stdin.write(`${JSON.stringify(payload)}\n`);
+        return true;
+      } catch (err) {
+        void failOrAbort(new Error(`Failed to write to codex app-server: ${err.message}`), "failed");
+        return false;
+      }
+    }
+
+    async function runPostTurnArchiveCleanup() {
+      if (job.ephemeral || serverPhase === "shutting_down" || mode === "review") return;
+      try {
+        await finishArchive(job, forkSource, (m, p) => rpc.request(m, p, ARCHIVE_ITEM_TIMEOUT_MS), {
+          load: loadBridgeState, mutate: mutateBridgeState, active: activeThreadIds,
+        });
+      } catch (err) { serverNotices.push("Archive cleanup failed: " + err.message); }
+    }
+
+    async function handleConflict(force = false) {
+      if (!force) {
+        lockDeadline ??= performance.now() + 2000;
+        if (performance.now() < lockDeadline) {
+          await new Promise(resolve => setTimeout(resolve, Math.min(500, lockDeadline - performance.now())));
+          return resume();
+        }
+      }
+      try { forkSource = await latest(rpc.request, initialThreadId); }
+      catch (err) { serverNotices.push("Original history unavailable: " + err.message); }
+      if (abortIntent || finalizationStarted) return;
+      const tip = forkSource?.tip;
+      if (tip?.status === "inProgress" && !force) {
+        return failOrAbort(new Error("The original conversation has an active turn. Wait for it to finish."), "busy");
+      }
+      job.lastTurnId = ["completed","failed","interrupted"].includes(tip?.status) ? tip.id : forkSource?.previous ?? null;
+      if (force || forkOnLock) {
+        if (args.last_turn_id && tip?.id !== args.last_turn_id) forkSource = null;
+        sendStartupRequest({ id: 4, method: "thread/fork", params: stripUndefined({
+          threadId: initialThreadId, lastTurnId: args.last_turn_id ?? (tip?.status === "completed" ? tip.id : undefined),
+          excludeTurns: true, ...threadOverrides, threadSource: "user",
+        }) });
+      } else {
+        await failOrAbort(new Error("Writer lock conflict. Retry the same conversation or fork after user approval."), "locked");
+      }
+    }
+
+    function resume() {
+      sendStartupRequest({ id: 2, method: "thread/resume", params: {
+        threadId: initialThreadId, excludeTurns: true, ...threadOverrides,
+      } });
+    }
+
+    async function refreshQuota() {
+      if (!job.turnId || hasQuotaFigures(job.quota) || serverPhase === "shutting_down" || childClosed) return;
+      quotaRead ??= rpc.request("account/rateLimits/read")
+        .then(result => { job.quota = mergeRateLimits(mergeRateLimits(null, result), job.quota); })
+        .catch(() => {});
+      await quotaRead;
+    }
+
+    function forceReapChild() {
+      // Pipes can outlive the child. Its PID may already have been reused after exit.
+      if (childClosed || exitInfo) return Promise.resolve();
+      return killProcessTree(child);
+    }
+
+    function shutdownChildGracefully() {
+      if (shutdownPromise) return shutdownPromise;
+      shutdownPromise = (async () => {
+        setActivity("Closing child process", "closing");
+        if (!child.stdin.destroyed) {
+          try {
+            child.stdin.end();
+          } catch {
+            // The pipe may already be closed.
+          }
+        }
+        const waitMs = serverPhase === "shutting_down"
+          ? SHUTDOWN_GRACEFUL_CLOSE_MS
+          : GRACEFUL_CLOSE_MS;
+        const exitedCleanly = await waitForChildClose(waitMs);
+        if (exitedCleanly) {
+          return { exitedCleanly: true, forceKilled: false, stillAlive: false };
+        }
+        const killRes = await forceReapChild();
+        const closedAfterKill = await waitForChildClose(FORCE_KILL_CLOSE_WAIT_MS);
+        return {
+          exitedCleanly: false,
+          forceKilled: !!killRes,
+          stillAlive: !closedAfterKill && !childClosed,
+        };
+      })();
+      return shutdownPromise;
+    }
+
+    function scheduleResultCleanup() {
+      job.finishedAt = performance.now();
+      job.cleanupTimer = setTimeout(() => {
+        removeJobFromRegistry(job);
+      }, RESULT_KEEP_ALIVE_MS);
+      job.cleanupTimer.unref();
+      pruneFinishedJobs();
+    }
+
+    function commitTerminalState(nextStatus, { outcome = null, errorMessage = null, stillAlive = false } = {}) {
+      if (settled) return;
+      settled = true;
+      clearDeadline();
+
+      if (stillAlive && !childClosed) {
+        reapingJobs.set(jobId, job);
+      } else {
+        releaseThreadLocks();
+      }
+
+      job.status = nextStatus;
+      job.phase = "finished";
+      job.timeoutKind = nextStatus === "failed" ? abortIntent?.timeoutKind ?? null : null;
+      job.outcome = outcome;
+      job.errorMessage = errorMessage;
+      job.lastActivity =
+        nextStatus === "completed"
+          ? "Turn completed"
+          : nextStatus === "cancelled"
+            ? "Job cancelled"
+            : "Job failed";
+      notifyWaitersHandshake();
+      scheduleResultCleanup();
+      notifyWaitersDone();
+      resolveDone(job);
+    }
+
+    async function finalizeTitle() {
+      const name = args.title ?? inheritedTitle;
+      if (!name || !job.threadId || job.ephemeral || childClosed || serverPhase === "shutting_down") return;
+      try {
+        await rpc.request("thread/name/set", { threadId: job.threadId, name }, 5000);
+        job.title = name;
+      } catch (err) {
+        serverNotices.push("Could not confirm the thread title: " + err.message);
+      }
+    }
+
+    async function finalizeCompletedTurn() {
+      if (finalizationStarted || settled) return;
+      finalizationStarted = true;
+      clearDeadline();
+      job.phase = "finalizing";
+      setActivity("Finalizing completed turn", "finalizing");
+
+      await Promise.all([refreshQuota(), finalizeTitle(), runPostTurnArchiveCleanup(), configRead]);
+      const closeRes = await shutdownChildGracefully();
+      const notices = serverNotices;
+      const replySnapshot = finalReply();
+      if (!closeRes.exitedCleanly) {
+        if (closeRes.stillAlive) {
+          notices.push("Turn completed. Child cleanup timed out. Thread locks remain held until the child exits.");
+        } else if (closeRes.forceKilled) {
+          notices.push("Turn completed. The child did not exit in time and required forced cleanup.");
+        }
+      }
+      commitTerminalState("completed", {
+        outcome: { reply: replySnapshot },
+        stillAlive: closeRes.stillAlive,
+      });
+    }
+
+    async function failOrAbort(err, requestedStatus = "failed") {
+      if (finalizationStarted || settled) return;
+      finalizationStarted = true;
+      clearDeadline();
+      job.phase = "finalizing";
+      setActivity("Finalizing and preserving results received so far", "finalizing");
+
+      const effectiveStatus = abortIntent
+        ? abortIntent.kind === "timeout"
+          ? "failed"
+          : "cancelled"
+        : requestedStatus;
+
+      await Promise.all([refreshQuota(), finalizeTitle(), configRead]);
+      const closeRes = await shutdownChildGracefully();
+      if (completedSeen) {
+        commitTerminalState("completed", { outcome: { reply: finalReply() }, stillAlive: closeRes.stillAlive });
         return;
       }
-      if (!msg || typeof msg !== "object" || Array.isArray(msg)) {
+      if (settled) return;
+
+      const stderrTail = stderrBuf.toString("utf8").trim();
+      let message = err instanceof Error ? err.message : err == null ? "" : normalizeErrorText(err);
+      if (abortIntent) {
+        const reason = abortIntent.kind === "timeout" ? abortIntent.reason : `Job cancelled (${abortIntent.reason})`;
+        message = message ? `${reason}\n${message}` : reason;
+      }
+      if (isWriterLockError(message) || isWriterLockError(stderrTail)) {
+        message = `Writer lock conflict on thread ${job.threadId || ""}. Switch away from this thread in Codex Desktop App or enable fork_on_lock.\nOriginal error: ${message}`;
+      }
+      if (closeRes.stillAlive) {
+        message += "\n\n[Cleanup warning] codex app-server did not exit in time. Thread locks remain held until it exits.";
+      }
+      const extra = stderrTail ? `\n\n[codex app-server stderr]\n${stderrTail}` : "";
+      commitTerminalState(effectiveStatus, {
+        errorMessage: `${message}${extra}`,
+        stillAlive: closeRes.stillAlive,
+      });
+    }
+
+    job.steer = async prompt => {
+      const check = () => {
+        if (abortIntent) return "cancelling";
+        if (settled || finalizationStarted || completedSeen) return "already_finished";
+        if (mode === "review") return "not_steerable";
+        if (!job.turnId || job.phase !== "running") return "not_ready";
+      };
+      if (check()) return { status: check() };
+      const expectedTurnId = job.turnId;
+      try {
+        const ack = await rpc.request("turn/steer", { threadId: job.threadId, expectedTurnId,
+          input: [{ type: "text", text: prompt, text_elements: [] }] });
+        if (ack?.turnId !== expectedTurnId) throw new Error("Unconfirmed steering target.");
+        return { status: "steered", turn_id: expectedTurnId };
+      } catch (err) {
+        return { status: check() ?? "not_steerable", message: err.message };
+      }
+    };
+
+    job.cancel = async (reason, kind = "cancel", timeoutKind = null) => {
+      if (settled) return donePromise;
+      if (finalizationStarted) {
+        if (kind === "cancel" && completedSeen) noteCompletedCancel();
+        return donePromise;
+      }
+      if (!abortIntent) {
+        abortIntent = { kind, reason, timeoutKind };
+        clearDeadline();
+        job.phase = "stopping";
+        setActivity(`Stopping job (${reason})`, "stopping");
+        if (turnPending && !job.turnId && kind !== "shutdown") {
+          await waitBounded(handshake, INTERRUPT_WAIT_MS);
+          if (finalizationStarted || settled) return donePromise;
+        }
+        if (job.threadId && job.turnId && !child.stdin.destroyed && child.stdin.writable) {
+          try {
+            child.stdin.write(
+              `${JSON.stringify({
+                id: 99,
+                method: "turn/interrupt",
+                params: { threadId: job.threadId, turnId: job.turnId },
+              })}\n`
+            );
+          } catch {
+            // Continue cleanup if the child has already closed stdin.
+          }
+          await waitForChildClose(INTERRUPT_WAIT_MS);
+        }
+        await failOrAbort(null);
+      }
+      return donePromise;
+    };
+
+    job.shutdown = async reason => {
+      clearDeadline();
+      rpc.close(reason);
+      if (settled) {
+        await forceReapChild();
+        await waitForChildClose(FORCE_KILL_CLOSE_WAIT_MS);
         return;
       }
 
-      const isResponse =
-        msg.id !== undefined &&
-        typeof msg.method !== "string" &&
-        (Object.prototype.hasOwnProperty.call(msg, "result") ||
-          Object.prototype.hasOwnProperty.call(msg, "error"));
+      // Allow one interrupt window before taking over child cleanup.
+      // Reserve the remaining shutdown time for forced termination.
+      const stopping = job.cancel(reason, "shutdown");
+      if (!await waitBounded(stopping, INTERRUPT_WAIT_MS)) await shutdownChildGracefully();
+    };
 
-      // Both peers allocate IDs. Identify server requests by method before matching responses.
-      if (msg.id !== undefined && typeof msg.method === "string") {
-        serverNotices.push(`Headless bridge declined or could not handle server request: ${msg.method}`);
-        const reply = handleServerReverseRequest(msg.method);
-        sendToAppServer({ id: msg.id, ...reply });
+    child.stdin.on("error", (err) => {
+      if (!shutdownPromise && !settled) {
+        void failOrAbort(new Error(`codex app-server stdin error: ${err.message}`), "failed");
+      }
+    });
+
+    child.stderr.on("data", (chunk) => {
+      stderrBuf = appendBoundedUtf8(stderrBuf, chunk, MAX_STDERR_BYTES);
+    });
+
+    child.on("error", (err) => {
+      void failOrAbort(new Error(`Failed to start codex app-server: ${err.message}`), "failed");
+    });
+
+    child.on("exit", (code, signal) => {
+      exitInfo = { code, signal };
+    });
+
+    child.on("close", (code, signal) => {
+      childClosed = true;
+      rl.close();
+      if (reapingJobs.delete(jobId)) {
+        releaseThreadLocks();
+        feed.publish(true);
+      }
+      for (const resolve of closeResolvers) resolve();
+      closeResolvers.clear();
+
+      if (!settled && !finalizationStarted && !abortIntent) {
+        const info = exitInfo || { code, signal };
+        const detail = lastErrorNotice ? `. Last error: ${lastErrorNotice}` : "";
+        void failOrAbort(
+          new Error(
+            `codex app-server closed before the turn finished (code=${info.code}, signal=${info.signal})${detail}`
+          ),
+          "failed"
+        );
+      }
+    });
+
+    function noteCompletedCancel() {
+      const message = COMPLETED_CANCEL_NOTICE;
+      if (!serverNotices.includes(message)) serverNotices.push(message);
+    }
+
+    function collectItem(item, fallback = false) {
+      if (item?.type === "exitedReviewMode" && typeof item.review === "string" && (!fallback || !reviewText)) {
+        reviewText = item.review.slice(0, MAX_RESULT_CHARS);
+      }
+      if (!item?.id) return;
+      if (item.type === "agentMessage" && typeof item.text === "string" && item.text) {
+        const buckets = { final_answer: finalText, partial_answer: partialText, commentary: commentaryText };
+        const bucket = Object.hasOwn(buckets, item.phase) ? buckets[item.phase] : otherText;
+        if (!fallback || !bucket.has(item.id)) bucket.add(item);
+      }
+      if (item.type === "fileChange" && !fileItemIds.has(item.id)) {
+        fileItemIds.add(item.id);
+        const paths = item.status === "completed" ? job.files : job.unconfirmedFiles;
+        for (const change of item.changes ?? []) {
+          if (change.path) paths.add(change.path);
+          if (change.kind?.move_path) paths.add(change.kind.move_path);
+        }
+      }
+      if (item.type === "commandExecution" && (!fallback || !job.commands.has(item.id))) {
+        job.commands.set(item.id, item.status ?? "unknown");
+      }
+    }
+
+    function recordUsage(usage) {
+      const fields = ["inputTokens","cachedInputTokens","outputTokens","reasoningOutputTokens","totalTokens"];
+      if (!fields.every(k => Number.isFinite(usage?.last?.[k]) && Number.isFinite(usage?.total?.[k]))) return;
+      if (!baseline) {
+        job.usageExact = mode === "start" || !!priorUsage;
+        baseline = Object.fromEntries(fields.map(k => [k, mode === "start" ? 0 : priorUsage?.[k] ?? usage.total[k] - usage.last[k]]));
+      }
+      if (fields.some(k => usage.total[k] < baseline[k])) {
+        job.usageExact = false;
+        baseline = Object.fromEntries(fields.map(k => [k, usage.total[k] - usage.last[k]]));
+      }
+      job.turnUsage = Object.fromEntries(fields.map(k => [k, usage.total[k] - baseline[k]]));
+      job.usage = usage;
+      if (job.turnUsage.totalTokens <= peakTurnTokens) return false;
+      peakTurnTokens = job.turnUsage.totalTokens;
+      return true;
+    }
+
+    function applySettings(settings) {
+      if (settings.model) job.model = settings.model;
+      const tier = confirmedTier(settings);
+      if (tier !== undefined) job.serviceTier = tier;
+      if (Object.hasOwn(settings, "effort")) job.confirmedEffort = settings.effort;
+    }
+
+    async function prepareTurn(result) {
+      try {
+        job.ephemeral ||= result.thread?.ephemeral === true;
+        job.model = result.model ?? result.thread?.model;
+        job.serviceTier = confirmedTier(result);
+        job.confirmedEffort = result.reasoningEffort;
+        if (result.approvalPolicy !== args.approval_policy ||
+            (result.approvalsReviewer != null && result.approvalsReviewer !== "user" && result.approvalPolicy !== "never")) {
+          throw new Error(`Unconfirmed or excessive approval policy: approvalPolicy=${result.approvalPolicy ?? "unknown"}.`);
+        }
+        if (result.thread?.status?.type === "active") throw new Error("This thread has an active turn. Wait for it to finish before resuming.");
+        threadPolicy = checkedSandboxPolicy(result.sandbox, args.sandbox);
+        if (job.draft) {
+          verifyDraftSandbox(job.draft, result, threadPolicy);
+          if (!job.ephemeral && !mutateBridgeState(s => {
+            s.draftThreads[job.threadId] = { id: job.draft.id, sourceCwd: job.draft.sourceCwd };
+          })) throw new Error("Could not persist the thread's draft binding.");
+        } else if (binding && args.draft_workspace === false && !mutateBridgeState(s => {
+          delete s.draftThreads[job.threadId];
+        })) throw new Error("Could not clear draft binding.");
+        job.confirmed = true;
+        if (!job.ephemeral && (!initialThreadId || job.forkedFrom)) recordOwnedThread(job.threadId);
+        feed.publish();
+        confirmedApproval = result.approvalPolicy;
+        if (appliedSettings?.threadId === job.threadId) applySettings(appliedSettings.threadSettings);
+        if (args.effort && job.confirmedEffort !== args.effort) job.confirmedEffort = null;
+        job.title = result.thread?.name ?? null;
+        if (job.forkedFrom) {
+          try {
+            const old = await rpc.request("thread/read", {threadId: job.forkedFrom, includeTurns: false});
+            if (old.thread?.name && old.thread.name !== job.title) inheritedTitle = old.thread.name;
+          } catch (err) { serverNotices.push("Could not read the original thread title: " + err.message); }
+        }
+        if (!abortIntent && !finalizationStarted) sendTurnStart();
+      } catch (err) { await failOrAbort(err); }
+    }
+
+    function processNotification(msg, receivedAt) {
+      const { tid, turnId: evTurnId } = extractEventIds(msg.params);
+      if ((job.threadId && tid && tid !== job.threadId) ||
+          (job.turnId && evTurnId && evTurnId !== job.turnId)) {
+        recordDiagnostic(`Notification for a different thread or turn (${msg.method})`, receivedAt);
+        return;
+      }
+      const currentTurn = job.turnId && evTurnId === job.turnId && tid === job.threadId;
+
+      if (msg.method === "account/rateLimits/updated") {
+        const snapshot = msg.params?.rateLimits;
+        if (snapshot) {
+          job.quota = mergeRateLimits(job.quota, msg.params);
+        }
+        recordDiagnostic("Account rate limits updated", receivedAt);
+        return;
+      }
+      if (msg.method === "thread/settings/updated") {
+        recordDiagnostic("Thread settings updated", receivedAt);
+        if (!tid || !msg.params.threadSettings) return;
+        appliedSettings = msg.params;
+        if (tid === job.threadId && threadPolicy) applySettings(msg.params.threadSettings);
+        return;
+      }
+      if (msg.method === "thread/tokenUsage/updated") {
+        const usage = msg.params.tokenUsage;
+        if (currentTurn && recordUsage(usage)) {
+          recordProgress("Turn token usage increased", null, receivedAt);
+        } else {
+          if (!turnPending && !job.turnId && tid === job.threadId && evTurnId && usage?.total) priorUsage = usage.total;
+          recordDiagnostic("Token snapshot without new turn usage", receivedAt);
+        }
+        return;
+      }
+      if (msg.method === "model/rerouted") {
+        if (currentTurn) job.model = msg.params.toModel ?? job.model;
+        recordDiagnostic("Server rerouted the model", receivedAt);
+        return;
+      }
+      if (msg.method === "error") {
+        const errObj = msg.params?.error ?? msg.params;
+        const text = normalizeErrorText(errObj);
+        lastErrorNotice = text;
+        const summary = text.slice(0, 80);
+        if (msg.params?.willRetry === true || /\breconnect(?:ing)?\b/i.test(text)) {
+          job.retryCount += 1;
+          recordDiagnostic(`Server reconnect or retry: ${summary}`, receivedAt);
+          if (!abortIntent && !finalizationStarted) publishProgress(job);
+        } else {
+          recordDiagnostic(`Server error: ${summary}`, receivedAt);
+          if (msg.params?.willRetry === false && !serverNotices.includes(`Server error: ${text}`)) {
+            serverNotices.push(`Server error: ${text}`);
+          }
+        }
         return;
       }
 
-      // Only responses without a method can resolve an outbound request.
-      if (isResponse && rpc.settle(msg)) return;
-      if (isResponse && (abortIntent || finalizationStarted) && msg.id !== 3) return;
+      if (!currentTurn) {
+        recordDiagnostic(msg.method, receivedAt);
+        return;
+      }
 
-      if (isResponse && msg.id === 1) {
-        if (msg.error) {
-          void failOrAbort(new Error(`initialize failed: ${normalizeErrorText(msg.error)}`), "failed");
+      if (msg.method === "turn/started") {
+        if (!turnStarted) {
+          turnStarted = true;
+          recordProgress("Turn started", null, receivedAt);
+        }
+        return;
+      }
+
+      if (msg.method === "item/started" || msg.method === "item/completed") {
+        const item = msg.params?.item;
+        const completed = msg.method === "item/completed";
+        if (completed) collectItem(item);
+        if (typeof item?.id !== "string" || !item.id || !item.type) return;
+        const key = JSON.stringify([item.id, msg.method, item.status]);
+        if (!itemProgressStates.has(key)) {
+          itemProgressStates.add(key);
+          recordProgress(describeItemActivity(completed ? "completed" : "started", item), item.type, receivedAt);
+        }
+        return;
+      }
+
+      if (msg.method === "turn/completed") {
+        if (settled) return;
+        const turn = msg.params?.turn;
+        const status = turn?.status;
+
+        for (const item of turn?.items ?? []) collectItem(item, true);
+        if (status === "completed") {
+          completedSeen = true;
+          if (abortIntent?.kind === "cancel") noteCompletedCancel();
+          void finalizeCompletedTurn();
           return;
         }
-        if (expireIfDue(receivedAt)) return;
-        sendToAppServer({ method: "initialized", params: {} });
+        if (finalizationStarted) return;
+        if (abortIntent) {
+          void failOrAbort(new Error(`Codex turn ended with status ${String(status)}.`));
+          return;
+        }
 
-        if (args.service_tier === undefined) {
-          configRead = rpc.request("config/read", stripUndefined({ cwd: args.cwd, includeLayers: false }))
-            .then(result => { const tier = result?.config?.service_tier; job.configTier = tier === "fast" ? "priority" : tier; })
-            .catch(() => {});
+
+        if (status === "interrupted") {
+          void failOrAbort(
+            new Error(`Codex turn interrupted (status=interrupted, thread_id=${job.threadId}, turn_id=${job.turnId})`),
+            "failed"
+          );
+          return;
         }
-        if (mode === "start") {
-          sendStartupRequest({
-            id: 2,
-            method: "thread/start",
-            params: stripUndefined({
-              ...threadOverrides,
-              developerInstructions: args.developer_instructions,
-              ephemeral: isEphemeral ? true : undefined,
-              threadSource: "user",
-            }),
-          });
-        } else {
-          sendStartupRequest({
-            id: 2,
-            method: "thread/resume",
-            params: stripUndefined({
-              threadId: job.threadId,
-              excludeTurns: true,
-              ...threadOverrides,
-            }),
-          });
+
+        if (status === "failed" || turn?.error) {
+          const errText =
+            (turn?.error ? normalizeErrorText(turn.error) : null) ||
+            lastErrorNotice ||
+            normalizeErrorText(turn);
+          void failOrAbort(
+            new Error(`Codex turn failed (thread_id=${job.threadId}, turn_id=${job.turnId}): ${errText}`),
+            "failed"
+          );
+          return;
         }
+
+        void failOrAbort(
+          new Error(`Unknown or missing turn status from Codex (status=${String(status)}, thread_id=${job.threadId})`),
+          "failed"
+        );
         return;
       }
 
-      if (isResponse && msg.id === 2) {
-        if (msg.error) {
-          if (mode === "continue" && forkOnLock && isWriterLockError(msg.error)) {
+      const type = PROGRESS_DELTA_TYPES.get(msg.method);
+      if (type && typeof msg.params?.delta === "string" && msg.params.delta.trim()) {
+        recordProgress(describeItemActivity("started", { type }), type, receivedAt);
+      } else {
+        recordDiagnostic(msg.method, receivedAt);
+      }
+    }
+
+    function sendTurnStart() {
+      if (args.reviewTarget) {
+        turnPending = sendStartupRequest({ id: 3, method: "review/start",
+          params: { threadId: job.threadId, delivery: "inline", target: args.reviewTarget } });
+        return;
+      }
+      turnPending = sendStartupRequest({
+        id: 3,
+        method: "turn/start",
+        params: stripUndefined({
+          threadId: job.threadId,
+          effort: args.effort, summary: args.reasoning_summary,
+          sandboxPolicy: threadPolicy,
+          approvalPolicy: confirmedApproval,
+          input: [{ type: "text", text: args.prompt, text_elements: [] }, ...(args.images ?? []).map(path => ({ type: "localImage", path }))],
+        }),
+      });
+    }
+
+    const rl = readline.createInterface({
+      input: child.stdout,
+      crlfDelay: Infinity,
+    });
+
+    rl.on("line", (rawLine) => {
+      if (settled) return;
+      try {
+        const receivedAt = performance.now();
+        const line = rawLine.trim();
+        if (!line) return;
+
+        let msg;
+        try {
+          msg = JSON.parse(line);
+        } catch {
+          return;
+        }
+        if (!msg || typeof msg !== "object" || Array.isArray(msg)) {
+          return;
+        }
+
+        const isResponse =
+          msg.id !== undefined &&
+          typeof msg.method !== "string" &&
+          (Object.prototype.hasOwnProperty.call(msg, "result") ||
+            Object.prototype.hasOwnProperty.call(msg, "error"));
+
+        // Both peers allocate IDs. Identify server requests by method before matching responses.
+        if (msg.id !== undefined && typeof msg.method === "string") {
+          serverNotices.push(`Headless bridge declined or could not handle server request: ${msg.method}`);
+          const reply = handleServerReverseRequest(msg.method);
+          sendToAppServer({ id: msg.id, ...reply });
+          return;
+        }
+
+        // Only responses without a method can resolve an outbound request.
+        if (isResponse && rpc.settle(msg)) return;
+        if (isResponse && (abortIntent || finalizationStarted) && msg.id !== 3) return;
+
+        if (isResponse && msg.id === 1) {
+          if (msg.error) {
+            void failOrAbort(new Error(`initialize failed: ${normalizeErrorText(msg.error)}`), "failed");
+            return;
+          }
+          if (expireIfDue(receivedAt)) return;
+          sendToAppServer({ method: "initialized", params: {} });
+
+          if (args.service_tier === undefined) {
+            configRead = rpc.request("config/read", stripUndefined({ cwd: args.cwd, includeLayers: false }))
+              .then(result => { const tier = result?.config?.service_tier; job.configTier = tier === "fast" ? "priority" : tier; })
+              .catch(() => {});
+          }
+          if (!initialThreadId) {
             sendStartupRequest({
-              id: 4,
-              method: "thread/fork",
+              id: 2,
+              method: "thread/start",
               params: stripUndefined({
-                threadId: initialThreadId,
-                excludeTurns: true,
                 ...threadOverrides,
+                developerInstructions: args.developer_instructions,
+                ephemeral: isEphemeral ? true : undefined,
                 threadSource: "user",
               }),
             });
+          } else if (mode === "continue" && args.fork_policy === "force") {
+            void handleConflict(true);
+          } else resume();
+          return;
+        }
+
+        if (isResponse && msg.id === 2) {
+          if (msg.error) {
+            if (initialThreadId && isWriterLockError(msg.error)) {
+              void handleConflict();
+              return;
+            }
+            const action = !initialThreadId ? "thread/start" : "thread/resume";
+            void failOrAbort(new Error(action + " failed: " + normalizeErrorText(msg.error)), "failed");
             return;
           }
-          const action = mode === "start" ? "thread/start" : "thread/resume";
-          void failOrAbort(new Error(`${action} failed: ${normalizeErrorText(msg.error)}`), "failed");
-          return;
-        }
-        const result = msg.result;
-        if (!result || typeof result !== "object") {
-          void failOrAbort(new Error("codex app-server returned an invalid thread response."), "failed");
-          return;
-        }
-        const resolvedTid = result.thread?.id || result.threadId;
-        if (!resolvedTid) {
-          void failOrAbort(new Error("codex app-server did not return a valid threadId."), "failed");
-          return;
-        }
-        if (mode === "continue" && resolvedTid !== initialThreadId) {
-          void failOrAbort(new Error("thread/resume returned a different thread ID."));
-          return;
-        }
-        if (!bindThreadId(resolvedTid)) return;
-        if (mode === "start" && !isEphemeral) {
-          recordOwnedThread(job.threadId);
-        }
-        prepareTurn(result);
-        return;
-      }
-
-      if (isResponse && msg.id === 4) {
-        if (msg.error) {
-          void failOrAbort(new Error(`thread/fork failed: ${normalizeErrorText(msg.error)}`), "failed");
-          return;
-        }
-        const result = msg.result;
-        if (!result || typeof result !== "object") {
-          void failOrAbort(new Error("codex app-server returned an invalid thread/fork response."), "failed");
-          return;
-        }
-        const newTid = result.thread?.id || result.threadId;
-        if (!newTid || newTid === initialThreadId) {
-          void failOrAbort(new Error("thread/fork did not return a valid new threadId."), "failed");
-          return;
-        }
-        if (!bindThreadId(newTid)) return;
-        job.forkedFrom = initialThreadId;
-
-        recordOwnedThread(job.threadId);
-        prepareTurn(result);
-        return;
-      }
-
-      if (isResponse && msg.id === 3) {
-        if (!turnPending || job.turnId) return;
-        if (msg.error) {
-          void failOrAbort(new Error(`turn/start failed: ${normalizeErrorText(msg.error)}`), "failed");
-          return;
-        }
-        const turnId = msg.result?.turn?.id ?? msg.result?.turnId;
-        if (typeof turnId !== "string" || !turnId.trim()) {
-          void failOrAbort(new Error("turn/start did not return a valid turn.id."), "failed");
-          return;
-        }
-        expireIfDue(receivedAt);
-        job.turnId = turnId;
-        if (!abortIntent && !finalizationStarted) {
-          job.phase = "running";
-          job.lastProgressAt = receivedAt;
-          job.lastProgress = "Turn start confirmed";
-          setActivity("Turn started, waiting for the model", "running");
-          scheduleDeadline();
-        }
-        notifyWaitersHandshake();
-        for (const event of bufferedEvents.splice(0, bufferedEvents.length)) {
-          processNotification(event.msg, event.receivedAt);
-        }
-        return;
-      }
-
-      if (typeof msg.method === "string") {
-        job.eventCount += 1;
-        if (turnPending && !job.turnId) {
-          const critical = ["turn/started","turn/completed","thread/tokenUsage/updated","item/completed","model/rerouted"].includes(msg.method);
-          const transient = msg.method === "item/started" || PROGRESS_DELTA_TYPES.has(msg.method);
-          if (critical || transient) {
-            const { tid } = extractEventIds(msg.params);
-            if (tid !== job.threadId) recordDiagnostic(`Notification for a different thread (${msg.method})`, receivedAt);
-            else if (critical || bufferedEvents.length < 200) bufferedEvents.push({ msg, receivedAt });
-            else job.discarded += 1;
+          const result = msg.result;
+          if (!result || typeof result !== "object") {
+            void failOrAbort(new Error("codex app-server returned an invalid thread response."), "failed");
             return;
           }
+          const resolvedTid = result.thread?.id || result.threadId;
+          if (!resolvedTid) {
+            void failOrAbort(new Error("codex app-server did not return a valid threadId."), "failed");
+            return;
+          }
+          if (initialThreadId && resolvedTid !== initialThreadId) {
+            void failOrAbort(new Error("thread/resume returned a different thread ID."));
+            return;
+          }
+          if (!bindThreadId(resolvedTid)) return;
+          prepareTurn(result);
+          return;
         }
-        processNotification(msg, receivedAt);
-      }
-    } catch (err) {
-      void failOrAbort(
-        new Error(`Failed to process a codex app-server message: ${err instanceof Error ? err.message : String(err)}`),
-        "failed"
-      );
-    }
-  });
 
-  sendStartupRequest({
-    id: 1,
-    method: "initialize",
-    params: {
-      clientInfo: {
-        name: SERVER_INFO.name,
-        title: "Antigravity Codex App Bridge",
-        version: SERVER_INFO.version,
+        if (isResponse && msg.id === 4) {
+          if (msg.error) {
+            void failOrAbort(new Error(`thread/fork failed: ${normalizeErrorText(msg.error)}`), "failed");
+            return;
+          }
+          const result = msg.result;
+          if (!result || typeof result !== "object") {
+            void failOrAbort(new Error("codex app-server returned an invalid thread/fork response."), "failed");
+            return;
+          }
+          const newTid = result.thread?.id || result.threadId;
+          if (!newTid || newTid === initialThreadId) {
+            void failOrAbort(new Error("thread/fork did not return a valid new threadId."), "failed");
+            return;
+          }
+          if (!bindThreadId(newTid)) return;
+          job.forkedFrom = initialThreadId;
+          prepareTurn(result);
+          return;
+        }
+
+        if (isResponse && msg.id === 3) {
+          if (!turnPending || job.turnId) return;
+          if (msg.error) {
+            void failOrAbort(new Error(`${args.reviewTarget ? "review/start" : "turn/start"} failed: ${normalizeErrorText(msg.error)}`), "failed");
+            return;
+          }
+          if (args.reviewTarget && msg.result?.reviewThreadId !== job.threadId) {
+            void failOrAbort(new Error("Review started in an unexpected thread."));
+            return;
+          }
+          const turnId = msg.result?.turn?.id ?? msg.result?.turnId;
+          if (typeof turnId !== "string" || !turnId.trim()) {
+            void failOrAbort(new Error("turn/start did not return a valid turn.id."), "failed");
+            return;
+          }
+          expireIfDue(receivedAt);
+          job.turnId = turnId;
+          if (!abortIntent && !finalizationStarted) {
+            job.phase = "running";
+            job.lastProgressAt = receivedAt;
+            job.lastProgress = "Turn start confirmed";
+            setActivity("Turn started, waiting for the model", "running");
+            scheduleDeadline();
+          }
+          notifyWaitersHandshake();
+          for (const event of bufferedEvents.splice(0, bufferedEvents.length)) {
+            processNotification(event.msg, event.receivedAt);
+          }
+          return;
+        }
+
+        if (typeof msg.method === "string") {
+          job.eventCount += 1;
+          if (turnPending && !job.turnId) {
+            const critical = ["turn/started","turn/completed","thread/tokenUsage/updated","item/completed","model/rerouted"].includes(msg.method);
+            const transient = msg.method === "item/started" || PROGRESS_DELTA_TYPES.has(msg.method);
+            if (critical || transient) {
+              const { tid } = extractEventIds(msg.params);
+              if (tid !== job.threadId) recordDiagnostic(`Notification for a different thread (${msg.method})`, receivedAt);
+              else if (critical || bufferedEvents.length < 200) bufferedEvents.push({ msg, receivedAt });
+              else job.discarded += 1;
+              return;
+            }
+          }
+          processNotification(msg, receivedAt);
+        }
+      } catch (err) {
+        void failOrAbort(
+          new Error(`Failed to process a codex app-server message: ${err instanceof Error ? err.message : String(err)}`),
+          "failed"
+        );
+      }
+    });
+
+    sendStartupRequest({
+      id: 1,
+      method: "initialize",
+      params: {
+        clientInfo: {
+          name: SERVER_INFO.name,
+          title: "Antigravity Codex App Bridge",
+          version: SERVER_INFO.version,
+        },
       },
-    },
-  });
-  scheduleDeadline();
-
-  return job;
+    });
+    scheduleDeadline();
+  }
 }
 
 // Job snapshots, terminal results, and wait windows.
 
-function formatJobListResponse() {
-  const now = performance.now();
-  const list = Array.from(new Set([...jobs.values(), ...reapingJobs.values()]))
-    .sort((a, b) => b.startedAt - a.startedAt);
-  if (list.length === 0) {
-    return {
-      content: [{ type: "text", text: "No active or retained jobs in this bridge session." }],
-    };
-  }
-  const lines = [`total_jobs: ${list.length}`, ""];
-  for (const job of list) {
-    const elapsedSec = secondsSince(job.startedAt, job.finishedAt ?? now);
-    const parts = [
-      `job_id=${job.jobId}`,
-      `status=${job.status}`,
-      `phase=${reapingJobs.has(job.jobId) ? "reaping (awaiting child exit)" : job.phase}`,
-      `elapsed=${elapsedSec}s`,
-    ];
-    if (job.threadId) parts.push(`thread_id=${job.threadId}`);
-    if (job.clientRequestKey) parts.push(`client_request_key=${job.clientRequestKey}`);
-    parts.push(`activity=${job.lastActivity}`);
-    lines.push(`- ${parts.join(" | ")}`);
-  }
+function jobSnapshot(job) {
+  const thread = job.confirmed || job.status === "locked" ? job.threadId : null;
   return {
-    content: [{ type: "text", text: lines.join("\n") }],
+    title: job.requestedTitle || job.title, mode: job.mode, owner_pid: process.pid, local: true,
+    status: job.status === "running" && !job.turnId ? "starting" : job.status,
+    job_id: job.jobId, thread_id: thread, turn_id: job.turnId, draft_id: job.draftId,
+    deep_link: job.confirmed && !job.ephemeral ? "codex://threads/" + encodeURIComponent(thread) : null,
+    forked_from: job.forkedFrom, archive_status: job.archiveStatus, ephemeral: job.ephemeral,
+    phase: job.phase, activity: job.lastActivity, elapsed_seconds: secondsSince(job.startedAt, job.finishedAt ?? performance.now()),
+    timeout_kind: job.timeoutKind, notices: job.notices,
+    ...(job.status === "locked" ? { turn_started: false, last_turn_id: job.lastTurnId,
+      options: ["retry_same_thread", "fork_and_continue"] } : {}),
   };
 }
 
-function formatJobResponse(job, { forCancel = false } = {}) {
+function localSummaries() {
+  return Array.from(new Set([...jobs.values(), ...reapingJobs.values()]), job => {
+    const row = jobSnapshot(job);
+    const finished = job.finishedAt !== null ? job.wallStart + (job.finishedAt - job.startedAt) : null;
+    return { ...row, phase: reapingJobs.has(job.jobId) ? "reaping" : job.phase,
+      started_at: job.wallStart, expires_at: finished === null
+        ? job.wallStart + (job.timeoutSeconds + 120) * 1000 : finished + RESULT_KEEP_ALIVE_MS };
+  });
+}
+
+function formatJobListResponse() {
+  const list = feed.list();
+  if (!list.length) return toolResult({ jobs: [] }, "No active or retained bridge jobs.");
+  const lines = ["total_jobs: " + list.length, ""];
+  for (const job of list) {
+    const parts = ["job_id=" + job.job_id, "status=" + job.status, "phase=" + job.phase,
+      "elapsed=" + job.elapsed_seconds + "s", "owner_pid=" + job.owner_pid];
+    if (job.thread_id) parts.push("thread_id=" + job.thread_id);
+    const key = job.local && jobs.get(job.job_id)?.clientRequestKey;
+    if (key) parts.push("client_request_key=" + key);
+    parts.push("activity=" + job.activity);
+    lines.push("- " + parts.join(" | "));
+  }
+  return toolResult({ jobs: list }, lines.join("\n"));
+}
+
+function formatJobResponse(job, options) {
+  const data = jobSnapshot(job);
+  if (["locked","busy"].includes(job.status)) return toolResult({ ...data, message: job.errorMessage });
+  const response = formatJobText(job, options);
+  response.structuredContent = { ...data, reply: job.outcome?.reply, error: job.errorMessage,
+    model: job.model, usage: job.usage, turn_usage: job.turnUsage, quota: job.quota };
+  const fields = ["deep_link", "draft_id", "archive_status"].filter(k => data[k]).map(k => k + ": " + data[k]);
+  if (fields.length) response.content[0].text = fields.join("\n") + "\n" + response.content[0].text;
+  return response;
+}
+
+function formatJobText(job, { forCancel = false } = {}) {
   const now = performance.now();
   const elapsedSec = secondsSince(job.startedAt, job.finishedAt ?? now);
 
   if (job.status === "running") {
     const lines = [`job_id: ${job.jobId}`];
-    if (job.threadId) lines.push(`thread_id: ${job.threadId}`);
+    if (job.confirmed) lines.push(`thread_id: ${job.threadId}`);
     if (job.turnId) lines.push(`turn_id: ${job.turnId}`);
     if (job.clientRequestKey) lines.push(`client_request_key: ${job.clientRequestKey}`);
     lines.push(
-      `status: running`,
+      `status: ${jobSnapshot(job).status}`,
       `phase: ${job.phase}`,
       `elapsed_seconds: ${elapsedSec}`,
       `timeout_seconds: ${job.timeoutSeconds}`,
@@ -2479,7 +2648,7 @@ function formatJobResponse(job, { forCancel = false } = {}) {
     if (job.forkedFrom) lines.push(`forked_from: ${job.forkedFrom}`);
     lines.push(...receiptLines(job));
     lines.push(
-      `next_action: The job is still running. Use codex_app_wait(job_id="${job.jobId}") to retrieve the result or codex_app_cancel(job_id="${job.jobId}") to stop it.`
+      `next_action: The job is still running. Use codex_app_wait(job_id="${job.jobId}") to retrieve the result or codex_app_control(action="cancel", job_id="${job.jobId}") to stop it.`
     );
     return {
       content: [{ type: "text", text: lines.join("\n") }],
@@ -2528,30 +2697,30 @@ function waitForJobWindow(
   if (job.status !== "running") {
     return Promise.resolve({ cancelledByClient: false, job });
   }
-  if (waitSeconds === 0 && (!isInitialLaunch || job.isHandshakeReady())) {
+  const handshakeOnly = isInitialLaunch && (waitSeconds == null || waitSeconds === 0);
+  if ((waitSeconds === 0 && !isInitialLaunch) || (handshakeOnly && job.isHandshakeReady())) {
     return Promise.resolve({ cancelledByClient: false, job });
   }
 
   return new Promise((resolve) => {
     let finished = false;
-    const waitMs =
-      waitSeconds === null
-        ? null
-        : waitSeconds === 0
-          ? ZERO_WAIT_HANDSHAKE_MS
-          : waitSeconds * 1000;
+    const waitMs = handshakeOnly ? (waitSeconds === 0 ? ZERO_WAIT_HANDSHAKE_MS : LAUNCH_WINDOW_MS)
+      : waitSeconds == null ? null : waitSeconds * 1000;
+    const owns = cancelJobOnAbort && !job.owner;
+    if (owns) job.owner = { id: mcpRequestId };
 
     function cleanup(cancelledByClient, abortReason = null, fromClientCancel = false) {
       if (finished) return;
       finished = true;
       if (timer) clearTimeout(timer);
       job.waiters.delete(waiter);
+      if (owns) job.owner = null;
       if (activeWaiters.get(mcpRequestId) === waiter) {
         activeWaiters.delete(mcpRequestId);
       }
       if (
         fromClientCancel &&
-        cancelJobOnAbort &&
+        owns &&
         job.status === "running"
       ) {
         void job.cancel(abortReason || "Client cancelled the background job", "cancel");
@@ -2566,7 +2735,7 @@ function waitForJobWindow(
       abortWait: (reason, fromClientCancel = false) =>
         cleanup(true, reason, fromClientCancel),
       onDone: () => cleanup(false),
-      onHandshake: waitSeconds === 0 && isInitialLaunch ? () => cleanup(false) : null,
+      onHandshake: handshakeOnly ? () => cleanup(false) : null,
     };
 
     const timer =
@@ -2586,6 +2755,7 @@ function waitForJobWindow(
 async function gracefulShutdown(reason) {
   if (serverPhase === "shutting_down") return;
   serverPhase = "shutting_down";
+  feed.close();
   mcpInput?.close();
 
   const hardExitTimer = setTimeout(() => {
@@ -2611,6 +2781,42 @@ async function gracefulShutdown(reason) {
 }
 
 // MCP dispatch.
+
+function rejectReentry(meta) {
+  const ids = [process.env.ANTIGRAVITY_CONVERSATION_ID, meta?.conversationId, meta?.conversation_id,
+    meta?.["com.google.antigravity/conversationId"], meta?.["com.google.antigravity"]?.conversationId].filter(Boolean);
+  if (!ids.length) return;
+  const records = readJson(conversationFile, { conversations: {} }).conversations;
+  if (ids.some(id => records?.[id]?.active)) throw new Error("Recursion guard: this reverse turn must reply directly to Codex.");
+}
+
+async function revert(args) {
+  const tid = args.thread_id.trim();
+  if (activeThreadIds.has(tid)) return { status: "busy", thread_id: tid };
+  activeThreadIds.set(tid, "history");
+  try {
+    return await withAppServer(resolveCodexLaunch(), call => revertTurn(call, { ...args, thread_id: tid }, id => {
+      const ok = mutateBridgeState(state => {
+        state.pendingArchive = state.pendingArchive.filter(x => x.threadId !== id && x.forkedTo !== id);
+      });
+      let changed = false;
+      if (ok) for (const job of jobs.values()) {
+        if (job.threadId === id || job.forkedFrom === id) {
+          job.outcome = null;
+          changed = true;
+          job.status = "history_changed";
+          job.lastActivity = "Conversation history changed";
+          job.errorMessage = "History changed. Retrieve current thread details using inspect.";
+        }
+      }
+      if (changed) feed.publish(true);
+      return ok;
+    }));
+  } catch (err) {
+    if (isWriterLockError(err)) return { status: "locked", thread_id: tid };
+    throw err;
+  } finally { activeThreadIds.delete(tid); }
+}
 
 async function handleIncomingMessage(msg) {
   if (!msg || typeof msg !== "object" || Array.isArray(msg)) {
@@ -2687,11 +2893,12 @@ async function handleIncomingMessage(msg) {
     const negotiated = SUPPORTED_PROTOCOL_VERSIONS.includes(reqVersion)
       ? reqVersion
       : SUPPORTED_PROTOCOL_VERSIONS[0];
+    uiEnabled = supportsUI(params.capabilities);
     serverPhase = "initializing";
     sendResult(id, {
       protocolVersion: negotiated,
       capabilities: {
-        tools: {},
+        tools: {}, resources: {},
       },
       serverInfo: SERVER_INFO,
     });
@@ -2703,8 +2910,22 @@ async function handleIncomingMessage(msg) {
     return;
   }
 
+  if (method === "resources/list") {
+    sendResult(id, { resources: [resource] });
+    return;
+  }
+  if (method === "resources/read") {
+    if (params?.uri !== resource.uri) sendError(id, -32002, "Unknown resource.");
+    else {
+      try { sendResult(id, { contents: [readConsole()] }); }
+      catch { sendError(id, -32603, "Console resource unavailable. Check the plugin installation."); }
+    }
+    return;
+  }
+
+  const catalog = uiEnabled ? [...TOOLS, consoleTool] : TOOLS;
   if (method === "tools/list") {
-    sendResult(id, { tools: TOOLS });
+    sendResult(id, { tools: catalog });
     return;
   }
 
@@ -2720,15 +2941,7 @@ async function handleIncomingMessage(msg) {
       const toolName = params?.name;
       let args = params?.arguments ?? {};
       const progressToken = normalizeProgressToken(params?._meta?.progressToken);
-      const toolMap = {
-        codex_app_start: "start",
-        codex_app_continue: "continue",
-        codex_app_inspect: "inspect",
-        codex_app_wait: "wait",
-        codex_app_cancel: "cancel",
-        codex_app_preferences: "preferences",
-      };
-      const action = Object.hasOwn(toolMap, toolName) ? toolMap[toolName] : null;
+      const action = catalog.find(t => t.name === toolName)?.name.slice("codex_app_".length);
 
       if (!action) {
         sendError(id, -32602, `Unknown tool: ${String(toolName)}`);
@@ -2736,15 +2949,25 @@ async function handleIncomingMessage(msg) {
       }
 
       try {
+        rejectReentry(params?._meta);
+        if (action === "console") {
+          sendResult(id, await callConsole(args, { listJobs: feed.list, ownedThreads: () => loadBridgeState().ownedThreads, snapshot: consoleSnapshot }));
+          return;
+        }
         validateArgs(action, args);
-
         if (action === "preferences") {
-          const text = JSON.stringify(managePreferences(args), null, 2);
-          sendResult(id, { content: [{ type: "text", text }] });
+          const data = managePreferences(args);
+          if (args.action !== "get") inspectCache.delete("doctor");
+          sendResult(id, toolResult(data));
           return;
         }
         if (action === "inspect") {
-          sendResult(id, await inspectCodex(args));
+          sendResult(id, await inspect(args));
+          return;
+        }
+        if (action === "draft" || action === "revert") {
+          const data = await (action === "draft" ? manageDraft(args) : revert(args));
+          sendResult(id, toolResult(data));
           return;
         }
         if (action === "wait") {
@@ -2753,13 +2976,15 @@ async function handleIncomingMessage(msg) {
             return;
           }
           const job = resolveJobByArgs(args);
-          const waitSeconds = args.wait_seconds ?? DEFAULT_WAIT_SECONDS;
+          const waitSeconds = args.wait_seconds ?? null;
+          if (args.cancel_on_abort === true && job.owner) throw new Error("A cancellation-owning waiter is already attached.");
           const { cancelledByClient } = await waitForJobWindow(
             id,
             job,
             waitSeconds,
             progressToken,
-            false
+            false,
+            { cancelJobOnAbort: args.cancel_on_abort ?? (waitSeconds === null) }
           );
           if (!cancelledByClient) {
             sendResult(id, formatJobResponse(job));
@@ -2767,11 +2992,15 @@ async function handleIncomingMessage(msg) {
           return;
         }
 
-        if (action === "cancel") {
-          const job = resolveJobByArgs(args);
-          if (job.status === "running") {
-            await job.cancel("Explicit codex_app_cancel request", "cancel");
+        if (action === "control") {
+          const job = resolveJobByArgs({ job_id: args.job_id });
+          if (args.thread_id && args.thread_id !== job.threadId) throw new Error("Control thread does not match the current job thread.");
+          if (args.action === "steer") {
+            const status = job.status !== "running" ? { status: "already_finished" } : await job.steer(args.prompt);
+            sendResult(id, toolResult({ ...status, job_id: job.jobId }));
+            return;
           }
+          if (job.status === "running") await job.cancel("Explicit cancellation request", "cancel");
           if (job.status === "completed" && !job.notices.includes(COMPLETED_CANCEL_NOTICE)) job.notices.push(COMPLETED_CANCEL_NOTICE);
           sendResult(id, formatJobResponse(job, { forCancel: true }));
           return;
@@ -2798,7 +3027,7 @@ async function handleIncomingMessage(msg) {
               existing,
               waitSeconds,
               progressToken,
-              false,
+              true,
               { cancelJobOnAbort: false }
             );
             if (!cancelledByClient) {
@@ -2808,20 +3037,17 @@ async function handleIncomingMessage(msg) {
           }
         }
 
+        if (args.thread_id && activeThreadIds.has(args.thread_id)) {
+          sendResult(id, toolResult({ status: "busy", thread_id: args.thread_id, job_id: activeThreadIds.get(args.thread_id),
+            message: "Thread has an active job or pending cleanup." }));
+          return;
+        }
         const active = occupiedJobs();
         if (active.length >= MAX_CONCURRENT_TASKS) {
           const runningIds = active
             .map(j => `${j.jobId}${j.threadId ? ` (thread=${j.threadId})` : ""}${reapingJobs.has(j.jobId) ? " (awaiting child exit)" : ""}`)
             .join(", ");
-          sendResult(id, {
-            isError: true,
-            content: [
-              {
-                type: "text",
-                text: `All ${MAX_CONCURRENT_TASKS} job slots are occupied: ${runningIds}. Retry after a job finishes or its child exits.`,
-              },
-            ],
-          });
+          sendResult(id, toolResult({ status: "busy", message: "All slots occupied: " + runningIds }));
           return;
         }
 
@@ -2841,15 +3067,8 @@ async function handleIncomingMessage(msg) {
           sendResult(id, formatJobResponse(job));
         }
       } catch (err) {
-        sendResult(id, {
-          isError: true,
-          content: [
-            {
-              type: "text",
-              text: err instanceof Error ? err.message : String(err),
-            },
-          ],
-        });
+        const message = err instanceof Error ? err.message : String(err);
+        sendResult(id, toolResult({ status: "failed", message }, message, true));
       }
     } finally {
       inFlightRpcIds.delete(id);
@@ -2905,6 +3124,9 @@ Usage: node scripts/codex-app-mcp.mjs [option]
   (no option)      Serve MCP requests over stdio
   --doctor         Check Node.js, preferences, Codex CLI and app-server
   --doctor --json  Print the same diagnostics as JSON
+  --enable-reverse Register the Desktop reverse MCP server
+  --disable-reverse Remove the managed reverse registration
+  --reverse-status [--json] Check registration and local sidecar
   --version, -v    Print the bridge version
   --help, -h       Show this help
 
@@ -3003,6 +3225,15 @@ if (!args.length) {
   console.log(identity);
 } else if (args.length === 1 && ["--help", "-h"].includes(args[0])) {
   console.log(usage);
+} else if ((args.length === 1 && ["--enable-reverse", "--disable-reverse"].includes(args[0])) ||
+    (args[0] === "--reverse-status" && (args.length === 1 || (args.length === 2 && args[1] === "--json")))) {
+  try {
+    const report = args[0] === "--reverse-status" ? await reverseStatus() : changeRegistration(args[0] === "--enable-reverse");
+    console.log(JSON.stringify(report, null, args.includes("--json") ? 0 : 2));
+  } catch (err) {
+    console.error(err.message);
+    process.exitCode = 1;
+  }
 } else if (args.includes("--doctor") && args.every(arg => ["--doctor", "--json"].includes(arg))) {
   const report = await doctor();
   console.log(args.includes("--json") ? JSON.stringify(report, null, 2) : formatDiagnostics(report));

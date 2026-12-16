@@ -1,0 +1,167 @@
+{
+  "schema_version": 1,
+  "revision": 1,
+  "updated_at": "2026-12-16",
+  "families": [
+    {
+      "family": "gemini-4-neon",
+      "label": "Gemini 4 Neon",
+      "aliases": ["Neon", "氖"],
+      "kind": "model",
+      "visibility": "primary",
+      "plans": ["pro", "ultra", "enterprise"],
+      "default_effort": "medium",
+      "variants": [
+        { "id": "gemini-4-neon-low", "effort": "low" },
+        { "id": "gemini-4-neon-medium", "effort": "medium" },
+        { "id": "gemini-4-neon-high", "effort": "high" },
+        { "id": "gemini-4-neon-xhigh", "effort": "xhigh" }
+      ]
+    },
+    {
+      "family": "gemini-4-carbon",
+      "label": "Gemini 4 Carbon",
+      "aliases": ["Carbon", "碳"],
+      "kind": "model",
+      "visibility": "primary",
+      "plans": ["pro", "ultra", "enterprise"],
+      "default_effort": "medium",
+      "variants": [
+        { "id": "gemini-4-carbon-low", "effort": "low" },
+        { "id": "gemini-4-carbon-medium", "effort": "medium" },
+        { "id": "gemini-4-carbon-high", "effort": "high" }
+      ]
+    },
+    {
+      "family": "gemini-4-hydrogen",
+      "label": "Gemini 4 Hydrogen",
+      "aliases": ["Hydrogen", "氢"],
+      "kind": "model",
+      "visibility": "primary",
+      "plans": ["free", "plus", "pro", "ultra", "enterprise"],
+      "default_effort": "medium",
+      "variants": [
+        { "id": "gemini-4-hydrogen-low", "effort": "low" },
+        { "id": "gemini-4-hydrogen-medium", "effort": "medium" },
+        { "id": "gemini-4-hydrogen-high", "effort": "high" },
+        { "id": "gemini-4-hydrogen-xhigh", "effort": "xhigh" }
+      ]
+    },
+    {
+      "family": "claude-opus-5-5",
+      "label": "Claude Opus 5.5",
+      "aliases": ["Opus 5.5", "Opus"],
+      "kind": "model",
+      "visibility": "primary",
+      "plans": ["pro", "ultra", "enterprise"],
+      "default_effort": "medium",
+      "variants": [
+        { "id": "claude-opus-5-5-low", "effort": "low" },
+        { "id": "claude-opus-5-5-medium", "effort": "medium" },
+        { "id": "claude-opus-5-5-high", "effort": "high" }
+      ]
+    },
+    {
+      "family": "claude-sonnet-5-5",
+      "label": "Claude Sonnet 5.5",
+      "aliases": ["Sonnet 5.5", "Sonnet"],
+      "kind": "model",
+      "visibility": "primary",
+      "plans": ["pro", "ultra", "enterprise"],
+      "default_effort": "medium",
+      "variants": [
+        { "id": "claude-sonnet-5-5-low", "effort": "low" },
+        { "id": "claude-sonnet-5-5-medium", "effort": "medium" },
+        { "id": "claude-sonnet-5-5-high", "effort": "high" }
+      ]
+    },
+    {
+      "family": "gemini-4-argon",
+      "label": "Gemini 4 Argon",
+      "aliases": ["Argon", "氩"],
+      "kind": "model",
+      "visibility": "reference",
+      "plans": ["enterprise"],
+      "default_effort": "medium",
+      "variants": [
+        { "id": "gemini-4-argon-medium", "effort": "medium" },
+        { "id": "gemini-4-argon-high", "effort": "high" }
+      ]
+    },
+    {
+      "family": "gemini-3.8-flash",
+      "label": "Gemini 3.8 Flash",
+      "aliases": ["3.8 Flash"],
+      "kind": "model",
+      "visibility": "reference",
+      "plans": ["enterprise"],
+      "default_effort": "medium",
+      "variants": [
+        { "id": "gemini-3.8-flash-medium", "effort": "medium" },
+        { "id": "gemini-3.8-flash-high", "effort": "high" }
+      ]
+    },
+    {
+      "family": "gemini-3.7-flash",
+      "label": "Gemini 3.7 Flash",
+      "aliases": ["3.7 Flash"],
+      "kind": "model",
+      "visibility": "reference",
+      "plans": ["enterprise"],
+      "default_effort": "medium",
+      "variants": [
+        { "id": "gemini-3.7-flash-medium", "effort": "medium" },
+        { "id": "gemini-3.7-flash-high", "effort": "high" }
+      ]
+    },
+    {
+      "family": "gemini-3.6-flash",
+      "label": "Gemini 3.6 Flash",
+      "aliases": ["3.6 Flash"],
+      "kind": "model",
+      "visibility": "reference",
+      "plans": ["enterprise"],
+      "default_effort": "medium",
+      "variants": [
+        { "id": "gemini-3.6-flash-medium", "effort": "medium" },
+        { "id": "gemini-3.6-flash-high", "effort": "high" }
+      ]
+    },
+    {
+      "family": "gemini-3.1-pro",
+      "label": "Gemini 3.1 Pro",
+      "aliases": ["3.1 Pro"],
+      "kind": "model",
+      "visibility": "reference",
+      "plans": ["enterprise"],
+      "default_effort": "high",
+      "variants": [
+        { "id": "gemini-3.1-pro-high", "effort": "high" }
+      ]
+    },
+    {
+      "family": "gemini-pro-orchestrator-neon",
+      "label": "Orchestrator (Neon)",
+      "aliases": ["Neon Orchestrator"],
+      "kind": "orchestrator",
+      "visibility": "reference",
+      "plans": ["pro", "ultra"],
+      "default_effort": null,
+      "variants": [
+        { "id": "gemini-pro-orchestrator-neon", "effort": null }
+      ]
+    },
+    {
+      "family": "gemini-pro-orchestrator",
+      "label": "Orchestrator (Carbon)",
+      "aliases": ["Carbon Orchestrator"],
+      "kind": "orchestrator",
+      "visibility": "reference",
+      "plans": ["pro", "ultra", "enterprise"],
+      "default_effort": null,
+      "variants": [
+        { "id": "gemini-pro-orchestrator", "effort": null }
+      ]
+    }
+  ]
+}

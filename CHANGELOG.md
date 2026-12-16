@@ -2,6 +2,32 @@
 
 All notable changes to **Codex App Bridge** (`codex-app-bridge`) are documented in this file.
 
+## [2.0.0] - 2026-12-15
+
+### Upgrading from 1.0.0
+
+- Start, continue and native review now return in the foreground at the handshake or after the startup window. Post the confirmed Desktop link immediately. Attach one background `codex_app_wait` to a still-active job and end the turn. Omitting `wait_seconds` on that waiter waits for completion.
+- Replace `codex_app_cancel` with `codex_app_control(action="cancel", job_id=…)`. Use `codex_app_inspect(action="jobs")` for foreground status. The primary unbounded waiter owns cancellation by default.
+- A writer lock prompts by default. Choose retry or fork explicitly, or set `on_writer_lock` to `auto_fork_and_archive` to restore automatic handling. Use `fork_policy` for new calls. A locked or uncertain archive can be retried after subsequent jobs if the original thread is still eligible.
+- Existing workflow choices load with v2 advanced defaults. The next preference update saves schema version 2. Isolated writes and reverse registration remain opt-in.
+
+### Added
+
+- A self-contained English and Simplified Chinese MCP App console for settings, diagnostics, quota, progress, job controls and Git drafts. UI clients receive the console in addition to the nine core tools.
+- Bounded, atomically updated job summaries across local processes. The originating process handles steering, cancellation and full results. The native opener validates persistent thread ownership.
+- Native inline review, mid-turn steering and a previewed latest-turn revert. **Revert changes conversation history only. Files on disk remain unchanged.**
+- Isolated Git drafts that capture visible local edits, compare changes against a private baseline and check for conflicting edits before applying a patch. Recovery copies and staged content are preserved during integration.
+- Optional Codex-to-Antigravity Desktop conversations via the Codex Reverse Bridge sidecar, managed Codex registration and recursion guards. Cancelling the reverse wait leaves any submitted Desktop work under Desktop control.
+- Reverse calls support standalone conversations, ordinary and Git folders, multi-root project matching, explicit project selection and a required-project option. Project inspection reports skipped entries. Replies identify the conversation scope and requested model.
+- Three workflow cards show the differences between **Choose per task**, **Standard defaults** and **Minimal defaults** before selection.
+- New Desktop conversations accept English or Chinese model names and thinking levels, explicit IDs and API aliases. Automatic selection uses Desktop Pro routing. Receipts identify the selection source, exact match, mismatch, automatic routing or missing report, along with observed models and final-step token counts.
+- The bundled Claude Opus 5.5 and Sonnet 5.5 choices match the tested Desktop list of Low, Medium (default) and High. The resolver and console retain separate support for Max (`max`) and Extra (`xhigh`) when listed for a model.
+- The sidecar recognizes semicolon-delimited unknown-model errors and preserves up to 1,200 characters of sanitized Desktop error text, including available model IDs.
+- The console and both inspect tools share a versioned family catalog. An explicit refresh checks the repository snapshot and optional CLI. Bounded history scans are opt-in. Only exact initial replies verify new models. Older confirmations become observations. Reference models stay collapsed and internal routes stay out of the picker.
+- A twice-weekly maintenance workflow checks four public Antigravity sources and maintains one review issue. The plugin uses the reviewed JSON catalog independently of this workflow.
+- Desktop follow-ups use the target project's environment and verify uncertain deliveries before continuing. The bridge recovers shortened final replies from matching full transcript steps, preserves answers across checkpoints and flags replies over 200,000 characters.
+- Offline protocol, UI, multi-process, Git integration and release archive tests. The release check validates the packaged runtime, manifests and privacy constraints.
+
 ## [1.0.0] - 2026-12-14
 
 First public open-source release (evolved from internal `codex-bridge` v1.0.0–v1.6.0).

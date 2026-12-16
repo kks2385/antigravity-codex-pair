@@ -42,6 +42,7 @@ function serve() {
   let active;
   let timer;
   let approvalId;
+  let currentCwd, reverted = false, resumeCount = 0;
   const notify = (method, params) => send({ method, params });
   const activity = (method, fields) => notify(method, { threadId: active.threadId, turnId: active.id, ...fields });
 
@@ -53,6 +54,11 @@ function serve() {
       activity("item/completed", { item });
       items.push(item);
     }
+    if (active.review) {
+      const item = { id: "review", type: "exitedReviewMode", review: "Native review result" };
+      activity("item/completed", { item });
+      items.push(item);
+    }
     const error = status === "failed" ? { message: "Mock turn failed" } : null;
     activity("turn/completed", { turn: { id: active.id, status, items, error } });
     active = null;
@@ -60,11 +66,18 @@ function serve() {
 
   function startTurn(params, reply) {
     active = { id: "turn-" + process.pid, threadId: params.threadId };
-    const prompt = params.input[0].text;
+    active.review = !!params.target;
+    const prompt = params.target ? (env.MOCK_REVIEW_PROMPT || "[slow]") : params.input[0].text;
+    if (prompt.includes("[edit-draft]")) {
+      if (!currentCwd || !currentCwd.startsWith(env.PLUGIN_DATA) || !currentCwd.includes("drafts")) throw new Error("Unexpected edit target");
+      fs.writeFileSync(currentCwd + "/code.txt", "D\r\n");
+      fs.writeFileSync(currentCwd + "/new.txt", "New file\r\n");
+      fs.writeFileSync(currentCwd + "/image.bin", Buffer.from([0, 255, 4, 5]));
+    }
     const turn = { id: active.id, status: "inProgress", items: [] };
     // Exercise notifications arriving before the response to turn/start.
     activity("turn/started", { turn });
-    reply({ turn });
+    reply({ turn, reviewThreadId: active.review ? active.threadId : undefined });
     activity("item/started", { item: { id: "answer", type: "agentMessage" } });
     activity("item/agentMessage/delta", { itemId: "answer", delta: "Working" });
     activity("thread/tokenUsage/updated", { tokenUsage: { last: tokens, total: tokens, modelContextWindow: 64000 } });
@@ -124,38 +137,57 @@ function serve() {
         const end = start + params.limit;
         return reply({ data: matches.slice(start, end), nextCursor: end < matches.length ? String(end) : null });
       }
-      case "thread/read": return reply({
-        thread: threads.find(t => t.id === params.threadId) ?? { id: params.threadId, name: "Original title", cwd: process.cwd() },
-      });
-      case "thread/turns/list": return reply({
-        data: [{ id: "past-turn", status: "completed", items: [
+      case "thread/read": return reply({ thread: {
+        ...(threads.find(t => t.id === params.threadId) ?? { id: params.threadId, name: "Original title", cwd: process.cwd() }),
+        status: { type: env.MOCK_THREAD_STATUS || "idle" }, historyMode: env.MOCK_HISTORY_MODE || "paginated",
+        ephemeral: false, updatedAt: 1800000000,
+      } });
+      case "thread/turns/list": {
+        const tip = env.MOCK_TIP_FILE && fs.existsSync(env.MOCK_TIP_FILE) ? fs.readFileSync(env.MOCK_TIP_FILE, "utf8") : "past-turn";
+        const items = [
           { type: "userMessage", content: [{ type: "text", text: "Previous question" }] },
           { type: "agentMessage", phase: "commentary", text: "Private progress" },
           { type: "agentMessage", phase: "final_answer", text: "Previous answer" },
-        ] }],
-        nextCursor: null,
-      });
+        ];
+        const data = [{ id: "previous-turn", status: "completed", items: [] }];
+        if (!reverted) data.unshift({ id: tip, status: "completed", items });
+        return reply({ data: data.slice(0,params.limit), nextCursor: null });
+      }
+      case "thread/revert":
+        reverted = true;
+        return reply({ thread: { id: params.threadId, turns: [] } });
       case "thread/start":
       case "thread/resume":
       case "thread/fork": {
         const resume = method === "thread/resume";
-        if (resume && (env.MOCK_LOCKED_THREADS ?? "").split(",").includes(params.threadId)) {
+        currentCwd = params.cwd || process.cwd();
+        if (resume && ++resumeCount <= Number(env.MOCK_UNLOCK_AFTER || 999) && (env.MOCK_LOCKED_THREADS ?? "").split(",").includes(params.threadId)) {
+          if (env.MOCK_LOCAL_WRITER) return fail("Thread already has a live local writer");
           return fail("Thread already has an active writer", { type: "thread_writer_lock_conflict" });
         }
         const tid = resume ? params.threadId : method === "thread/fork"
           ? "fork-" + params.threadId : env.MOCK_THREAD_ID ?? "thread-" + process.pid;
         const sandbox = params.sandbox === "workspace-write" ? "workspaceWrite" : "readOnly";
         return reply({
-          thread: { id: tid, name: resume ? "Original title" : null, status: { type: "idle" } },
+          cwd: currentCwd, thread: { id: tid, ephemeral: env.MOCK_EPHEMERAL === "1" || !!params.ephemeral, name: resume ? "Original title" : null, status: { type: env.MOCK_THREAD_STATUS || "idle" } },
           model: params.model ?? config.model,
           serviceTier: params.serviceTier === "default" ? null : params.serviceTier ?? config.service_tier,
           reasoningEffort: params.config?.model_reasoning_effort ?? config.model_reasoning_effort,
-          sandbox: { type: env.MOCK_SANDBOX ?? sandbox, networkAccess: false },
+          sandbox: { type: env.MOCK_SANDBOX ?? sandbox, networkAccess: false,
+            excludeSlashTmp: true, excludeTmpdirEnvVar: true, writableRoots: env.MOCK_EXTRA_ROOT ? [env.MOCK_EXTRA_ROOT] : [] },
           approvalPolicy: params.approvalPolicy, approvalsReviewer: "user",
         });
       }
-      case "thread/name/set":
-      case "thread/archive": return reply({});
+      case "thread/name/set": return reply({});
+      case "thread/archive":
+        if (env.MOCK_ARCHIVE_LOCK && fs.existsSync(env.MOCK_ARCHIVE_LOCK)) return fail("already has a live local writer");
+        return reply({});
+      case "turn/steer":
+        if (active?.id !== params.expectedTurnId || active.threadId !== params.threadId) return fail("Wrong target");
+        reply({ turnId: active.id });
+        if (params.input[0].text === "finish") complete("completed", "Steered response");
+        return;
+      case "review/start":
       case "turn/start": return startTurn(params, reply);
       case "turn/interrupt":
         if (!active || params.threadId !== active.threadId || params.turnId !== active.id) return fail("Wrong turn");
@@ -179,7 +211,8 @@ function serve() {
 if (args.length === 1 && args[0] === "--version") {
   record("--version");
   console.log("codex-cli 0.0.0-mock");
-} else if (args.join(" ") === "app-server --listen stdio://") {
+} else if (["app-server --listen stdio://","app-server --listen stdio:// -c mcp_servers.antigravity_bridge.enabled=false"].includes(args.join(" "))) {
+  if (env.MOCK_CHECK_GUARD) record("guard", { args, origin: env.CODEX_AGY_BRIDGE_ORIGIN, chain: env.CODEX_AGY_BRIDGE_CHAIN_ID });
   serve();
 } else {
   console.error("Expected --version or app-server --listen stdio://");

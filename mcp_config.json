@@ -7,10 +7,7 @@
       ],
       "timeoutSeconds": 43260,
       "tools": {
-        "codex_app_start": {
-          "background": "always"
-        },
-        "codex_app_continue": {
+        "codex_app_wait": {
           "background": "always"
         }
       }

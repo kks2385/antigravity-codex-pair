@@ -9,10 +9,14 @@ import { deflateRawSync, inflateRawSync } from "node:zlib";
 const root = fileURLToPath(new URL("../", import.meta.url));
 const files = [
   "plugin.json", "mcp_config.json", "README.md", "README.zh-CN.md", "CHANGELOG.md", "LICENSE",
-  "assets/logo.svg", "rules/AGENTS.md", "scripts/codex-app-mcp.mjs",
+  "assets/logo.svg", "assets/console.html", "catalog/reverse-models.json", "rules/AGENTS.md", "scripts/codex-app-mcp.mjs",
+  "scripts/antigravity-mcp.mjs", "scripts/lib/common.mjs", "scripts/lib/console.mjs", "scripts/lib/job-snapshots.mjs",
+  "scripts/lib/history.mjs", "scripts/lib/drafts.mjs",
+  "scripts/lib/reverse-projects.mjs", "scripts/lib/reverse-transcript.mjs", "scripts/lib/reverse-models.mjs",
+  "scripts/lib/reverse-client.mjs", "scripts/lib/registration.mjs", "sidecars/reverse/sidecar.json", "sidecars/reverse/main.mjs",
   "examples/pm-codex-workflow.md", "examples/pm-codex-workflow.zh-CN.md",
 ];
-const forbidden = /^(?:scripts\/(?:pack-release\.mjs$|\.bridge-)|(?:tests|\.github|\.git|dist)\/|\.gitignore$)/;
+const forbidden = /^(?:scripts\/(?:(?:pack-release|check-reverse-models)\.mjs$|\.bridge-)|(?:tests|\.github|\.git|dist)\/|\.gitignore$)/;
 const LOCAL = 0x04034b50;
 const CENTRAL = 0x02014b50;
 const END = 0x06054b50;
@@ -102,7 +106,12 @@ function checkZip(zip, entries) {
     assert.equal(bytes.length, zip.readUInt32LE(pos + 24), `Size mismatch: ${name}`);
     assert.equal(crc32(bytes), zip.readUInt32LE(pos + 16), `CRC mismatch: ${name}`);
     assert(bytes.equals(entries.get(name)), `Content mismatch: ${name}`);
-    if (name === "plugin.json" || name === "mcp_config.json") JSON.parse(bytes.toString("utf8"));
+    const body = bytes.toString("utf8");
+    if (name.endsWith(".json")) JSON.parse(body);
+    assert(!/[a-z]:[\\/]+users[\\/]+/i.test(body), "Local user path in " + name);
+    for (const [id] of body.matchAll(/[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}/ig)) {
+      assert(/^01900000-0000-7000-8000-00000000000[123]$/.test(id), "Unexpected UUID in " + name);
+    }
     pos += 46 + nameSize;
   }
   assert.equal(nextLocal, start, "Unexpected data before the central directory");
@@ -125,6 +134,14 @@ function main() {
   for (const part of [name, version]) {
     assert(typeof part === "string" && /^[a-z0-9][a-z0-9._+-]*$/i.test(part), "Invalid plugin name or version");
   }
+  if (check) {
+    const expected = ["scripts/lib", "examples"].flatMap(dir =>
+      fs.readdirSync(path.join(root, dir)).filter(file => file.endsWith(dir === "examples" ? ".md" : ".mjs"))
+        .map(file => dir + "/" + file));
+    for (const name of expected) assert(entries.has(name), "Missing runtime file from release list: " + name);
+    assert(entries.get("assets/console.html").includes("v" + version), "Console version mismatch");
+    assert(entries.get("scripts/codex-app-mcp.mjs").includes('version: "' + version + '"'), "Bridge version mismatch");
+  }
   const dist = path.join(root, "dist");
   fs.mkdirSync(dist, { recursive: true });
   assert(fs.lstatSync(dist).isDirectory(), "dist must be a local directory");
@@ -136,12 +153,13 @@ function main() {
     fs.writeFileSync(file, zip);
     if (check) checkZip(fs.readFileSync(file), entries);
     fs.renameSync(file, output);
+    if (check) checkZip(fs.readFileSync(output), entries);
   } finally {
     fs.rmSync(file, { force: true });
     fs.rmdirSync(temp);
   }
   console.log(`Built dist/${path.basename(output)} (${entries.size} files, ${zip.length} bytes).`);
-  if (check) console.log("Verified ZIP directory, exclusions, decompression, CRC32, source contents and both JSON manifests.");
+  if (check) console.log("Verified ZIP directory, exclusions, decompression, CRC32, source contents, JSON manifests and privacy checks.");
 }
 
 try {

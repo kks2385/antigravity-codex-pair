@@ -1,0 +1,952 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>Codex App Bridge v2.0.0</title>
+<style>
+:root {
+  color-scheme: light;
+  --canvas: #f4f6fa; --card: #fff; --ink: #182437; --sub: #52637b; --line: #dce2ea;
+  --primary: #2452bb; --tint: #e8efff; --ok: #116951; --fresh: #e1f6ef;
+  --warn: #914b04; --sand: #fff1dc; --danger: #b32634; --track: #e5eaf2;
+}
+:root.dark {
+  color-scheme: dark;
+  --canvas: #12161d; --card: #1d232d; --ink: #f2f4f9; --sub: #b4c1d3; --line: #394352;
+  --primary: #a8c6ff; --tint: #243c63; --ok: #83e3c6; --fresh: #153e36;
+  --warn: #ffc481; --sand: #4d321b; --danger: #ffa3ae; --track: #364150;
+}
+* { box-sizing: border-box }
+[hidden] { display: none !important }
+body {
+  margin: 0; color: var(--color-text-primary,var(--ink)); background: var(--color-background-secondary,var(--canvas));
+  font: 14px/1.5 var(--font-sans,system-ui,"Segoe UI",sans-serif); overflow-wrap: anywhere;
+}
+main { max-width: 860px; margin: auto; padding: clamp(10px,3.5vw,22px); display: grid; gap: 12px; grid-template-columns: minmax(0,1fr) }
+header { padding: 2px 0 4px }
+h1,h2,p,pre { margin: 0 }
+h1 { font-size: 17px; font-weight: 680; letter-spacing: -.45px }
+h2,summary { font-weight: 650; font-size: 14px; letter-spacing: -.2px }
+section,details { min-width: 0; border: 1px solid var(--color-border-tertiary,var(--line)); border-radius: 14px; padding: 15px; background: var(--color-background-primary,var(--card)) }
+section > h2,.section-title { margin-bottom: 11px }
+header > .row + .row { margin-top: 10px }
+.row,.spread { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; min-width: 0 }
+.spread { justify-content: space-between }
+.grow { flex: 1 1 100px; min-width: 0 }
+.muted,.empty,small,.caption { font-size: 12px; color: var(--color-text-secondary,var(--sub)) }
+.empty { padding: 8px 2px 2px }
+.caption { margin-top: 5px }
+.hint { font-size: 11.5px; color: var(--color-text-secondary,var(--sub)); font-weight: 400; line-height: 1.4 }
+.group-title { font-size: 12px; font-weight: 600; color: var(--color-text-secondary,var(--sub)); letter-spacing: .02em; margin: 16px 0 10px; padding-top: 14px; border-top: 1px solid var(--line) }
+.group-title:first-of-type { margin-top: 0; padding-top: 0; border-top: 0 }
+.version,code,.numeric,time { font-variant-numeric: tabular-nums }
+.version { font-size: 11px; letter-spacing: 0; font-weight: 500 }
+.mark { width: 34px; height: 34px; flex-shrink: 0 }
+button,input,select { font: inherit; color: inherit; min-width: 0; max-width: 100%; accent-color: var(--primary) }
+button,select,input:not([type=checkbox]) { background: var(--color-background-primary,var(--card)); border: 1px solid var(--color-border-secondary,var(--line)); padding: 6px 10px; border-radius: 8px; font-size: 13px; min-height: 33px }
+button,summary,select,input[type=checkbox] { cursor: pointer }
+button { font-weight: 550; line-height: 1.35 }
+button:hover:enabled { border-color: var(--primary); background: var(--tint); color: var(--primary) }
+button:disabled { cursor: default; opacity: .55 }
+button.soft { background: var(--tint); color: var(--primary); border-color: transparent }
+button.danger { color: var(--danger) }
+button.armed,button.armed:hover { background: var(--sand); color: var(--warn); border-color: currentColor }
+button:focus-visible,select:focus-visible,input:focus-visible,summary:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px }
+#language { font-size: 12px; padding: 4px 9px; border-radius: 18px; min-height: 28px }
+#refresh { margin-left: auto }
+#notice { position: sticky; top: 6px; z-index: 1; padding: 9px 12px; background: var(--fresh); color: var(--ok); border-radius: 10px; font-size: 13px; max-height: 24vh; overflow: auto }
+#notice.problem { color: var(--warn); background: var(--sand) }
+.pill { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 600; line-height: 1.4; padding: 3px 9px; border-radius: 12px; color: var(--sub); background: var(--track) }
+.pill:before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: currentColor; flex-shrink: 0 }
+.pill.good { color: var(--ok); background: var(--fresh) }
+.pill.live { color: var(--primary); background: var(--tint) }
+.pill.warn { color: var(--warn); background: var(--sand) }
+#workflow { display: grid; gap: 12px; min-width: 0 }
+.presets { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 8px }
+.presets button { display: grid; align-content: start; gap: 5px; text-align: left; padding: 10px; overflow-wrap: anywhere }
+.presets small { font-weight: 400; line-height: 1.5; color: var(--color-text-secondary,var(--sub)) }
+.presets button[aria-pressed=true] { color: var(--primary); background: var(--tint); border-color: var(--primary) }
+@media (min-width: 361px) and (max-width: 540px) {
+  .presets { grid-template-columns: repeat(2,minmax(0,1fr)) }
+  .presets button:last-child { grid-column: 1 / -1 }
+}
+label { font-size: 13px; display: grid; gap: 6px; min-width: 0 }
+.checks { column-gap: 18px }
+.checks label { display: flex; align-items: center; gap: 7px; cursor: pointer }
+input[type=checkbox] { margin: 0; width: 16px; height: 16px }
+#quota { border-top: 1px solid var(--line); margin-top: 15px; padding-top: 13px }
+.windows,.fields { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(190px,100%),1fr)); gap: 14px }
+.windows { margin-top: 10px; grid-template-columns: repeat(auto-fit,minmax(min(140px,100%),1fr)); font-size: 12px }
+progress { width: 100%; height: 7px; display: block; margin: 6px 0; appearance: none; border: none; border-radius: 5px; overflow: hidden; background: var(--track); color: var(--primary) }
+progress::-webkit-progress-bar { background: var(--track) }
+progress::-webkit-progress-value { background: currentColor; border-radius: 5px }
+progress::-moz-progress-bar { background: currentColor }
+.week { color: var(--ok) }
+.low { color: var(--warn) }
+article { padding: 13px 0; border-top: 1px solid var(--line); display: grid; gap: 8px; grid-template-columns: minmax(0,1fr) }
+article:last-child { padding-bottom: 0 }
+article strong { font-size: 13px }
+article .row button { font-size: 12px; min-height: 30px }
+article .row { gap: 6px }
+pre { font: 12px/1.5 var(--font-mono,ui-monospace,monospace); white-space: pre; overflow: auto; padding: 12px; max-height: 320px; background: var(--color-background-secondary,var(--canvas)); border-radius: 8px }
+input[readonly] { width: 100%; font-family: monospace }
+summary { list-style-position: inside }
+details[open] summary { margin-bottom: 16px }
+#timeouts { margin: 14px 0 10px }
+#timeouts input,select { width: 100% }
+.time-row { display: flex; align-items: center; gap: 8px }
+.time-row input { flex: 1 1 90px }
+.time-hint { font-size: 12px; color: var(--color-text-secondary,var(--sub)); white-space: nowrap }
+#reverse { border-top: 1px solid var(--line); margin-top: 16px; padding-top: 14px; display: grid; gap: 8px; justify-items: start }
+#reverse .fields,#reverseCustom { width: 100%; min-width: 0 }
+#reverse .fields { margin-top: 6px; gap: 8px }
+#reverseModelInfo { overflow-wrap: anywhere; min-width: 0 }
+#refreshModels { font-size: 12px; padding: 4px 9px; min-height: 28px }
+section.compact > .section-title { margin-bottom: 0 }
+@media (max-width: 360px) {
+  section,details { padding: 12px }
+  .mark { width: 28px; height: 28px }
+  h1 { font-size: 15px }
+  .presets { grid-template-columns: minmax(0,1fr) }
+}
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <div class="row">
+      <svg class="mark" viewBox="0 0 40 40" aria-hidden="true">
+        <rect width="40" height="40" rx="11" fill="#183a75"/>
+        <path d="M8 27Q20 1 32 27M9 26H31" fill="none" stroke="#eef6ff" stroke-linecap="round" stroke-width="2.7"/>
+        <circle cx="8" cy="27" r="3.4" fill="#5ce0ce"/><circle cx="32" cy="27" r="3.4" fill="#94bdff"/>
+      </svg>
+      <h1 class="grow">Codex App Bridge <span class="muted version">v2.0.0</span></h1>
+      <button id="language">中文 / EN</button>
+    </div>
+    <div class="row">
+      <span id="health" class="pill">…</span><span id="model" class="muted grow">Codex CLI</span>
+      <button id="refresh" disabled data-i="refresh">Refresh</button>
+    </div>
+  </header>
+  <div role="status" aria-live="polite" id="notice" hidden></div>
+  <section>
+    <div class="spread section-title"><h2 data-i="workflow">Workflow</h2><small id="presetNote"></small></div>
+    <div id="workflow">
+      <div class="presets" role="group" aria-label="Workflow">
+        <button id="interactive"><strong data-i="interactive">Choose per task</strong><small data-i="desc_interactive"></small></button>
+        <button id="default_fast"><strong data-i="default_fast">Standard defaults</strong><small data-i="desc_default_fast"></small></button>
+        <button id="minimal"><strong data-i="minimal">Minimal defaults</strong><small data-i="desc_minimal"></small></button>
+      </div>
+      <p id="presetDesc" class="muted" data-i="desc_custom" hidden></p>
+      <div class="row checks">
+        <label><input type="checkbox" id="confirm"><span data-i="writes"></span></label>
+        <label><input type="checkbox" id="receipt"><span data-i="receipt"></span></label>
+      </div>
+    </div>
+    <div id="quota">
+      <div class="spread"><h2 data-i="quota"></h2><span id="credits" class="muted numeric"></span></div>
+      <div id="windows" class="windows"></div>
+    </div>
+  </section>
+  <section>
+    <div class="spread section-title"><h2 data-i="tasks"></h2><small id="runningCount"></small></div>
+    <div id="jobs"></div>
+  </section>
+  <section id="draftsSection">
+    <div class="spread section-title"><h2 data-i="drafts"></h2><small id="draftCount"></small></div>
+    <div id="drafts"></div>
+  </section>
+  <details id="advanced">
+    <summary data-i="advanced"></summary>
+    <div class="group-title" data-i="groupOutput"></div>
+    <div class="fields" id="settingsOutput"></div>
+    <div class="group-title" data-i="groupCollab"></div>
+    <div class="fields" id="settingsCollab"></div>
+    <div class="fields" id="timeouts">
+      <label><span data-i="total"></span><div class="time-row"><input id="timeout_seconds" type="number" min="10" max="43200" required><span id="timeout_hint" class="time-hint numeric"></span></div></label>
+      <label><span data-i="idle"></span><div class="time-row"><input id="idle_timeout_seconds" type="number" min="60" max="7200" required><span id="idle_hint" class="time-hint numeric"></span></div></label>
+    </div>
+    <button id="saveTimeouts" data-i="save"></button>
+    <div id="reverse">
+      <h2 data-i="reverse"></h2>
+      <div id="reverseState" class="pill"></div>
+      <p id="reverseHint" class="muted"></p>
+      <div id="reverseAction"></div>
+      <div class="fields">
+        <label><span data-i="reverseDefault"></span><select id="reverseModel"></select></label>
+        <label id="effortField" hidden><span data-i="thinkingLevel"></span><select id="reverseEffort"></select></label>
+      </div>
+      <div class="row" id="reverseCustom" hidden>
+        <input id="reverseModelId" class="grow" maxlength="120" placeholder="gemini-4-neon-xhigh">
+        <button id="saveReverseModel" data-i="saveModel"></button>
+      </div>
+      <small id="reverseModelInfo" aria-live="polite"></small>
+      <div class="checks"><label><input id="showReference" type="checkbox"><span data-i="showReference"></span></label></div>
+      <div class="row">
+        <button id="refreshModels" data-i="refreshModels"></button>
+        <span class="hint" data-i="modelRefreshHint"></span>
+      </div>
+    </div>
+  </details>
+</main>
+<script>
+(() => {
+"use strict";
+const $ = id => document.getElementById(id);
+const words = {
+  refresh: ["Refresh", "刷新"], checking: ["Checking", "检查中"], ready: ["Ready", "就绪"],
+  offline: ["Check setup", "请检查配置"], workflow: ["Workflow", "工作方式"],
+  interactive: ["Choose per task", "任务选档"], default_fast: ["Standard defaults", "默认标准"],
+  minimal: ["Minimal defaults", "默认精简"], custom: ["Custom", "自定义"], saved: ["Saved", "已保存"],
+  desc_interactive: ["Choose model, speed and effort for each new task. Show usage.", "新任务先选模型、速度和推理强度，完成后显示用量。"],
+  desc_default_fast: ["Use Codex defaults and show usage.", "沿用 Codex 默认设置，显示用量摘要。"],
+  desc_minimal: ["Use Codex defaults and hide usage.", "沿用 Codex 默认设置，隐藏用量摘要。"],
+  desc_custom: ["Custom workflow options active.", "已自定义工作方式，下方选项实时生效。"],
+  writes: ["Confirm before writes", "写入前确认"], receipt: ["Compact usage receipt", "显示用量摘要"],
+  quota: ["Quota remaining", "剩余额度"], credits: ["Credits", "点数余额"],
+  unlimited: ["Unlimited", "不限"], weekly: ["Weekly", "每周"], primary: ["Primary", "主要时段"],
+  secondary: ["Secondary", "次要时段"], hours: ["5 hours", "5 小时"], reset: ["Resets", "重置时间"],
+  tasks: ["Running & recent tasks", "运行中与最近任务"], empty: ["No recent tasks", "暂无任务"],
+  drafts: ["Draft workspaces", "草稿工作区"], noDrafts: ["None", "暂无"],
+  advanced: ["Advanced settings", "高级设置"],
+  groupOutput: ["Output & search", "输出与搜索"], groupCollab: ["Collaboration & timeouts", "协作与超时"],
+  total: ["Total timeout (10–43200 s)", "总超时（10–43200 秒）"],
+  idle: ["Idle timeout (60–7200 s)", "空闲超时（60–7200 秒）"], save: ["Save timeouts", "保存超时设置"],
+  reasoning_summary: ["Reasoning summary", "推理摘要"],
+  hint_reasoning_summary: ["Controls how much reasoning is summarized.", "控制思考过程的展示粒度"],
+  verbosity: ["Response verbosity", "回复详略"],
+  hint_verbosity: ["Controls how detailed final replies are.", "控制正文回答的详细程度"],
+  web_search: ["Web search", "联网搜索"],
+  hint_web_search: ["Controls web retrieval during tasks.", "控制任务中是否启用联网检索"],
+  on_writer_lock: ["When session is busy", "会话被占用时"],
+  hint_on_writer_lock: ["Action when Codex Desktop holds the session lock.", "Codex 桌面端正占用同一会话时的处理方式"],
+  draft_workspace: ["Draft workspace", "草稿工作区"],
+  hint_draft_workspace: ["Edit in an isolated Git copy, then review and apply.", "在独立 Git 副本中修改，审核后再应用到项目"],
+  inherit: ["Inherit Codex default", "沿用 Codex 默认"],
+  auto: ["Auto", "自动"], concise: ["Concise", "简洁"], detailed: ["Detailed", "详细"], none: ["Hidden", "隐藏"],
+  low: ["Concise", "简洁"], medium: ["Balanced", "适中"], high: ["Detailed", "详细"],
+  disabled: ["Disabled", "未启用"], cached: ["Cached", "缓存"], indexed: ["Indexed", "索引"], live: ["Live", "实时"],
+  prompt: ["Ask before forking", "先询问再分支"], auto_fork_and_archive: ["Auto-fork & archive", "自动分支并归档原会话"],
+  never_fork: ["Never fork (retry later)", "不分支，等待重试"], off: ["On demand (edit in place)", "按需开启（默认直接修改）"],
+  auto_on_write: ["Auto-isolate writes in Git repos", "写入 Git 项目时自动开启"],
+  reverse: ["Reverse bridge · Codex → Antigravity Desktop", "反向调用 · Codex → Antigravity 桌面端"],
+  reverseDefault: ["Default model for new conversations", "反向默认模型"],
+  thinkingLevel: ["Thinking level", "思考等级"], chooseEffort: ["Select a thinking level to save", "请选择思考等级后保存"],
+  modelAuto: ["Automatic (no specific model)", "自动分配（未指定具体模型）"],
+  autoHint: ["Uses Desktop Pro routing, independent of the model selected in Desktop.", "使用 Desktop Pro 路由，不跟随桌面端界面当前选择。"],
+  showReference: ["Show enterprise and other reference models", "显示企业版及其他参考模型"],
+  modelPrimary: ["Common models", "常用模型"], modelVerified: ["Verified on this device", "本机已验证的新模型"],
+  modelReference: ["Reference models", "企业版参考模型"], modelOrchestrator: ["Orchestrator", "特殊执行模式 · Orchestrator"],
+  modelOther: ["Other discoveries", "其他已发现模型"], modelCustom: ["Custom model ID", "自定义模型 ID"],
+  effort_low: ["Low", "低"], effort_medium: ["Medium", "中"], effort_high: ["High", "高"], effort_xhigh: ["Extra", "超高 (Extra)"], effort_max: ["Max", "最大 (Max)"],
+  bridge_confirmed: ["Bridge verified", "桥接已验证"], desktop_observed: ["Used on this device", "本机用过"],
+  remote_catalog: ["Bridge catalog", "在线模型目录"], agy_cli: ["CLI catalog", "CLI 清单"], bundled: ["Built in", "内置参考"],
+  saveModel: ["Save", "保存"], refreshModels: ["Refresh models", "刷新模型清单"],
+  modelRefreshHint: ["Checks GitHub, the optional CLI and up to 30 recent Desktop log tails.", "从 GitHub 更新目录，查询可用的 CLI，并读取最近最多 30 份桌面端日志的末尾。"],
+  modelUpdated: ["Model list updated", "模型清单已更新"], modelPartial: ["Could not refresh", "以下来源未能刷新"],
+  modelSaved: ["Using data saved on", "沿用上次保存的清单，保存时间"], modelBundled: ["Using bundled catalog", "沿用随包目录"],
+  modelNoCache: ["No saved data", "暂无缓存"], modelCacheError: ["Could not save model data", "模型清单未能保存"],
+  modelInvalid: ["Enter a public model ID with up to 120 letters, numbers, dots, hyphens or underscores.", "请输入公开模型 ID，限 120 个字符，可用字母、数字、点、连字符和下划线。"],
+  connected: ["Ready", "已就绪"],
+  configured: ["Enable in Desktop", "待桌面端启用"],
+  guideDisabled: ["Writes a managed entry to Codex config.toml so Codex can call Antigravity Desktop.", "启用后将在 Codex config.toml 中写入受管配置，允许 Codex 调用 Antigravity 桌面端。"],
+  guideConfigured: ["Config written. Enable Codex Reverse Bridge in Automations / Sidecars.", "配置已写入。请在 Antigravity 的 Automations / Sidecars 中开启 Codex Reverse Bridge。"],
+  guideConnected: ["Desktop service connected. Codex can call Antigravity directly (restart Codex once if just enabled).", "桌面服务已连接，可在 Codex 中直接调用 Antigravity（首次启用后需重启一次 Codex）。"],
+  enable: ["Enable in Codex config.toml", "在 Codex config.toml 中启用"], disable: ["Disable", "停用"],
+  conflict: ["Conflict", "配置冲突"], configHelp: ["Review the existing antigravity_bridge entry in Codex config.toml.", "请检查 Codex config.toml 中已有的 antigravity_bridge 配置。"],
+  other: ["Use the original chat to steer or cancel.", "请回到发起任务的对话中追加指令或取消任务。"],
+  open: ["Open in Codex App", "在 Codex 中打开"], copy: ["Copy link", "复制链接"], copied: ["Copied", "已复制"],
+  steer: ["Steer", "追加指令"], send: ["Send", "发送"], sent: ["Instruction sent", "指令已发送"],
+  cancel: ["Cancel", "取消任务"], confirm: ["Confirm", "确认"], stopped: ["Request cancelled", "请求已取消"],
+  start: ["Codex task", "Codex 任务"], continue: ["Continued task", "继续任务"], review: ["Code review", "代码审查"],
+  starting: ["Starting", "启动中"], running: ["Running", "运行中"], completed: ["Completed", "已完成"],
+  failed: ["Failed", "失败"], cancelled: ["Cancelled", "已取消"], locked: ["Locked", "会话被占用"],
+  history_changed: ["History changed", "历史已更改"],
+  not_ready: ["Turn is starting", "任务正在启动"], already_finished: ["Turn finished", "本轮已结束"],
+  not_steerable: ["Cannot steer this turn", "本轮无法追加指令"],
+  stopping: ["Stopping", "正在停止"], finalizing: ["Finishing", "正在收尾"], busy: ["In use", "使用中"],
+  changed: ["Changed files", "变更文件数"], diff: ["View diff", "查看差异"], hideDiff: ["Hide diff", "收起差异"],
+  noChanges: ["No changes", "无变更"], apply: ["Apply changes", "应用变更"], discard: ["Discard", "丢弃"],
+  applied: ["Applied", "已应用"], cleaned: ["Applied and cleaned", "已应用并清理"], discarded: ["Discarded", "已丢弃"],
+  unavailable: ["Unavailable", "不可用"], truncated: ["Preview truncated. Full patch", "预览已截断，完整补丁见"],
+  stale_preview: ["Draft changed. Review the diff again.", "草稿已变更，请重新查看差异。"],
+  recovery_required: ["Recovery required", "需要恢复文件"], recovery: ["Recovery files", "恢复文件"],
+  removeRecovery: ["Delete draft and recovery files", "删除草稿及恢复文件"],
+  passive: ["Waiting for the host", "等待宿主连接"], timeout: ["Request timed out. Refresh before retrying.", "请求超时，请先刷新再重试。"],
+};
+let zh = false, manualLanguage = false, connected = false;
+const tr = key => Object.hasOwn(words, key) ? words[key][zh ? 1 : 0] : key;
+const state = { jobs: [], drafts: [], preferences: null, reverse_status: null };
+function node(tag, text, cls) {
+  const el = document.createElement(tag);
+  if (text != null) el.textContent = text;
+  if (cls) el.className = cls;
+  return el;
+}
+function pill(el, text, tone = "") {
+  el.className = "pill " + tone;
+  el.textContent = text;
+}
+let noticeTimer;
+function notice(text, error = false) {
+  clearTimeout(noticeTimer);
+  $("notice").textContent = text;
+  $("notice").className = error ? "problem" : "";
+  $("notice").hidden = !text;
+  if (text && !error) noticeTimer = setTimeout(() => { $("notice").hidden = true; }, 2800);
+}
+function report(err) { notice(String(err?.message || err), true); }
+function button(label, action, cls) {
+  const btn = node("button", label, cls);
+  btn.onclick = async () => {
+    if (btn.disabled) return;
+    btn.disabled = true;
+    try { await action(btn); } catch (err) { report(err); }
+    finally { btn.disabled = false; }
+  };
+  return btn;
+}
+function confirmed(label, action, cls = "danger", preview) {
+  let timer, token;
+  function reset() {
+    clearTimeout(timer);
+    timer = null;
+    btn.textContent = label;
+    btn.className = cls;
+  }
+  const btn = button(label, async () => {
+    if (timer) {
+      reset();
+      await action(token);
+    } else {
+      token = await preview?.();
+      btn.textContent = tr("confirm") + " · " + label;
+      btn.className = "armed";
+      timer = setTimeout(reset, 10000);
+    }
+  }, cls);
+  return btn;
+}
+
+// Only the enclosing host speaks JSON-RPC. Opaque iframes require "*" as target origin.
+const pending = new Map(), queue = [], shared = new Map();
+let sequence = 0, closed = false;
+function send(message) { window.parent.postMessage({ jsonrpc: "2.0", ...message }, "*"); }
+function pump() {
+  if (closed) return;
+  while (pending.size < 2 && queue.length) {
+    const next = queue.shift();
+    const id = ++sequence;
+    next.timer = setTimeout(() => {
+      pending.delete(id);
+      next.reject(new Error(tr("timeout")));
+      pump();
+    }, next.timeout);
+    pending.set(id, next);
+    send({ id, method: next.method, params: next.params });
+  }
+}
+function request(method, params, timeout) {
+  return new Promise((resolve, reject) => {
+    queue.push({ method, params, timeout, resolve, reject });
+    pump();
+  });
+}
+function unwrap(result) {
+  if (result?.isError) throw new Error(result.content?.[0]?.text || tr("failed"));
+  if (result?.structuredContent) return result.structuredContent;
+  const text = result?.content?.[0]?.text;
+  if (text) return JSON.parse(text);
+  throw new Error(tr("unavailable"));
+}
+async function call(tool, args) {
+  if (!connected) throw new Error(tr("passive"));
+  const result = await request("tools/call", { name: "codex_app_" + tool, arguments: args }, tool === "draft" ? 180000 : 30000);
+  return unwrap(result);
+}
+function read(key, tool, args) {
+  if (!shared.has(key)) {
+    const entry = call(tool, args).then(data => {
+      if (shared.get(key) !== entry) return;
+      if (key === "jobs") setJobs(data.jobs);
+      if (key === "drafts") setDrafts(data.drafts);
+      if (key === "preferences") showPreferences(data);
+      if (key === "reverse_status") showReverse(data);
+      if (key === "doctor") health(data);
+      if (key === "rate_limits") quota(data);
+    }).catch(err => {
+      if (key === "reverse_status") showReverse({ conflict: true });
+      if (key === "doctor") health({ ok: false });
+      report(err);
+    }).finally(() => {
+      if (shared.get(key) === entry) shared.delete(key);
+    });
+    shared.set(key, entry);
+  }
+  return shared.get(key);
+}
+const inspect = action => read(action, "inspect", { action });
+const drafts = () => read("drafts", "draft", { action: "list" });
+const active = j => j.status === "running" || j.status === "starting";
+let pollTimer, lastDraftRefresh = 0;
+function schedule() {
+  clearTimeout(pollTimer);
+  if (!connected || document.visibilityState !== "visible") return;
+  pollTimer = setTimeout(async () => {
+    if (document.visibilityState !== "visible") return;
+    await inspect("jobs");
+    if (!connected || document.visibilityState !== "visible") return;
+    if (Date.now() - lastDraftRefresh > 14000) {
+      void drafts();
+      void inspect("reverse_status");
+    }
+    schedule();
+  }, state.jobs.some(active) ? 2000 : 15000);
+}
+async function refresh() {
+  if (!connected) return;
+  $("refresh").disabled = true;
+  notice("");
+  await Promise.all([inspect("jobs"), read("preferences", "preferences", { action: "get" }),
+    drafts(), inspect("reverse_status"), inspect("doctor"), inspect("rate_limits"),
+    $("advanced").open && loadModels(false)]);
+  $("refresh").disabled = false;
+  schedule();
+}
+function health(data) {
+  state.doctor = data;
+  pill($("health"), tr(!data ? "checking" : data.ok ? "ready" : "offline"), !data ? "" : data.ok ? "good" : "warn");
+  $("model").textContent = [data?.cli?.version || "Codex CLI", data?.app_server?.defaults?.model].filter(Boolean).join(" · ");
+  $("health").title = data?.errors?.join("\n") || "";
+}
+function formatBalance(balance) {
+  if (balance == null || balance === "") return "—";
+  const num = Number(balance);
+  return Number.isFinite(num)
+    ? new Intl.NumberFormat(zh ? "zh-CN" : "en-US", { maximumFractionDigits: 2 }).format(num)
+    : String(balance);
+}
+function formatDuration(sec) {
+  const n = Number(sec);
+  if (!Number.isFinite(n) || n <= 0) return "";
+  const h = Math.floor(n / 3600), m = Math.floor((n % 3600) / 60), s = n % 60;
+  const parts = zh
+    ? [h && h + " 小时", m && m + " 分钟", s && !h && s + " 秒"]
+    : [h && h + "h", m && m + "m", s && !h && s + "s"];
+  return parts.filter(Boolean).join(zh ? " " : " ");
+}
+function updateTimeHints() {
+  $("timeout_hint").textContent = formatDuration($("timeout_seconds").value);
+  $("idle_hint").textContent = formatDuration($("idle_timeout_seconds").value);
+}
+function quota(data) {
+  state.rate_limits = data;
+  const map = data?.rateLimitsByLimitId;
+  const limit = data?.rateLimits || map?.codex || Object.values(map || {})[0];
+  const credits = limit?.credits;
+  $("credits").textContent = tr("credits") + " · " + (credits?.unlimited ? tr("unlimited") : formatBalance(credits?.balance));
+  $("windows").replaceChildren();
+  const keys = ["primary", "secondary"].filter(key => Number.isFinite(limit?.[key]?.usedPercent));
+  const list = keys.length ? keys : ["primary"];
+  for (const key of list) {
+    const w = limit?.[key], duration = w?.windowDurationMins;
+    const name = duration === 300 ? "hours" : duration === 10080 ? "weekly" : key;
+    const remaining = Number.isFinite(w?.usedPercent) ? Math.min(100, Math.max(0, 100 - w.usedPercent)) : null;
+    const box = node("div"), line = node("div", null, "spread");
+    line.append(node("span", tr(name)), node("strong", remaining === null ? "—" : Math.round(remaining) + "%", "numeric"));
+    const meter = node("progress", null, remaining !== null && remaining < 15 ? "low" : key === "secondary" ? "week" : "");
+    meter.setAttribute("aria-label", tr(name));
+    meter.max = 100;
+    meter.value = remaining ?? 0;
+    const reset = Number.isFinite(w?.resetsAt) ? new Date(w.resetsAt * 1000).toLocaleString(zh ? "zh-CN" : "en", {
+      month: "short", day: "numeric", hour: "2-digit", minute: "2-digit",
+    }) : "—";
+    box.append(line, meter, node("small", tr("reset") + " · " + reset));
+    $("windows").append(box);
+  }
+}
+
+const presets = ["interactive", "default_fast", "minimal"];
+const groups = {
+  settingsOutput: {
+    reasoning_summary: ["inherit", "auto", "concise", "detailed", "none"],
+    verbosity: ["inherit", "low", "medium", "high"],
+    web_search: ["inherit", "disabled", "cached", "indexed", "live"],
+  },
+  settingsCollab: {
+    on_writer_lock: ["prompt", "auto_fork_and_archive", "never_fork"],
+    draft_workspace: ["off", "auto_on_write"],
+  },
+};
+const choices = { ...groups.settingsOutput, ...groups.settingsCollab };
+const seconds = ["timeout_seconds", "idle_timeout_seconds"];
+let saving = false, editingTimes = false;
+function drawFields() {
+  for (const [containerId, fields] of Object.entries(groups)) {
+    const container = $(containerId);
+    container.replaceChildren();
+    for (const [key, values] of Object.entries(fields)) {
+      const field = node("label"), select = node("select");
+      field.append(node("span", tr(key)), node("span", tr("hint_" + key), "hint"));
+      select.id = key;
+      for (const value of values) {
+        const option = node("option", tr(value));
+        option.value = value;
+        select.append(option);
+      }
+      select.onchange = () => save({ advanced: { [key]: select.value === "inherit" ? null : select.value } });
+      field.append(select);
+      container.append(field);
+    }
+  }
+}
+function showPreferences(p) {
+  state.preferences = p;
+  drawModels();
+  for (const id of [...presets, "confirm", "receipt", "saveTimeouts", ...Object.keys(choices), ...seconds]) {
+    $(id).disabled = !p || saving || !connected;
+  }
+  if (!p) return;
+  $("presetNote").textContent = p.preset === "custom" ? tr("custom") : "";
+  $("presetDesc").hidden = p.preset !== "custom";
+  for (const key of presets) $(key).setAttribute("aria-pressed", String(p.preset === key));
+  $("confirm").checked = p.confirm_before_write;
+  $("receipt").checked = p.receipt_card === "compact";
+  for (const key of Object.keys(choices)) $(key).value = p.advanced[key] ?? "inherit";
+  if (!editingTimes) for (const key of seconds) $(key).value = p.advanced[key];
+  updateTimeHints();
+  if (p.warning) notice(p.warning, true);
+}
+async function save(change) {
+  if (saving) return;
+  saving = true;
+  shared.delete("preferences");
+  showPreferences(state.preferences);
+  try {
+    state.preferences = await call("preferences", { action: "set", ...change });
+    if (change.advanced?.reverse_model !== undefined) customEditing = false;
+    if (change.advanced?.timeout_seconds) editingTimes = false;
+    notice(tr("saved"));
+  } catch (err) { report(err); }
+  finally { saving = false; showPreferences(state.preferences); }
+}
+for (const preset of presets) $(preset).onclick = () => save({ preset });
+$("confirm").onchange = () => save({ confirm_before_write: $("confirm").checked });
+$("receipt").onchange = () => save({ receipt_card: $("receipt").checked ? "compact" : "off" });
+for (const id of seconds) $(id).oninput = () => { editingTimes = true; updateTimeHints(); };
+$("saveTimeouts").onclick = () => {
+  if (seconds.every(id => $(id).reportValidity())) {
+    return save({ advanced: Object.fromEntries(seconds.map(id => [id, $(id).valueAsNumber])) });
+  }
+};
+const levels = ["low", "medium", "high", "xhigh", "max"];
+let catalog = [], families = new Map(), customEditing = false, loadingModels = false, pendingFamily = null;
+function option(parent, value, text) {
+  const el = node("option", text);
+  el.value = value;
+  parent.append(el);
+}
+function modelInfo(id) {
+  const tags = catalog.find(row => row.id === id)?.sources ?? [];
+  const order = ["bridge_confirmed", "desktop_observed", "agy_cli", "remote_catalog", "bundled"];
+  $("reverseModelInfo").textContent = id == null ? tr("autoHint") :
+    [id, ...order.filter(key => tags.includes(key)).map(tr)].filter(Boolean).join(" · ");
+}
+function drawModels() {
+  const select = $("reverseModel"), effort = $("reverseEffort"), input = $("reverseModelId");
+  const current = state.preferences?.advanced?.reverse_model ?? null;
+  const disabled = saving || !connected || !state.preferences;
+  select.disabled = effort.disabled = input.disabled = $("saveReverseModel").disabled = disabled;
+  $("refreshModels").disabled = loadingModels || !connected;
+  input.setAttribute("aria-label", tr("modelCustom"));
+  select.replaceChildren();
+  option(select, "auto", tr("modelAuto"));
+  const groups = new Map();
+  function group(key) {
+    if (!groups.has(key)) {
+      const el = node("optgroup");
+      el.label = tr(key);
+      groups.set(key, el);
+      select.append(el);
+    }
+    return groups.get(key);
+  }
+  const visible = catalog.filter(m => m.visibility === "primary" || $("showReference").checked);
+  const selected = visible.find(row => row.id === current);
+  const listed = new Set();
+  for (const row of visible) {
+    const multi = families.has(row.family);
+    const key = multi ? "family:" + row.family : "id:" + row.id;
+    if (listed.has(key)) continue;
+    listed.add(key);
+    const title = row.family ? row.label : row.id;
+    const section = row.visibility === "primary" ? (row.family ? "modelPrimary" : "modelVerified") :
+      row.kind === "orchestrator" ? "modelOrchestrator" : row.family ? "modelReference" : "modelOther";
+    option(group(section), key, !multi && row.effort ? title + " · " + tr("effort_" + row.effort) : title);
+  }
+  option(select, "custom", tr("modelCustom"));
+  if (pendingFamily && !listed.has("family:" + pendingFamily)) pendingFamily = null;
+  const variants = families.get(pendingFamily ?? selected?.family);
+  select.value = customEditing ? "custom" : pendingFamily ? "family:" + pendingFamily : current === null ? "auto" :
+    variants ? "family:" + selected.family : selected ? "id:" + current : "custom";
+  $("reverseCustom").hidden = select.value !== "custom";
+  $("effortField").hidden = !variants || customEditing;
+  effort.replaceChildren();
+  if (variants && !customEditing) {
+    if (pendingFamily) option(effort, "choose", tr("chooseEffort"));
+    for (const row of variants) option(effort, row.effort, tr("effort_" + row.effort));
+    effort.value = pendingFamily ? "choose" : selected.effort;
+  }
+  if (!customEditing) input.value = select.value === "custom" ? current : "";
+  modelInfo(customEditing ? input.value : current);
+  if (pendingFamily) $("reverseModelInfo").textContent = tr("chooseEffort");
+}
+function acceptModels(data) {
+  if (!Array.isArray(data?.models)) return;
+  catalog = data.models.filter(row => ["primary","reference"].includes(row.visibility) && !/-tiered-/i.test(row.id));
+  families = new Map();
+  for (const row of catalog) {
+    if (!row.family || !levels.includes(row.effort)) continue;
+    if (!families.has(row.family)) families.set(row.family, []);
+    families.get(row.family).push(row);
+  }
+  for (const [family, rows] of families) {
+    if (rows.length < 2) families.delete(family);
+    else rows.sort((a, b) => levels.indexOf(a.effort) - levels.indexOf(b.effort));
+  }
+  drawModels();
+}
+async function loadModels(refresh) {
+  if (!connected || loadingModels) return;
+  loadingModels = $("refreshModels").disabled = true;
+  try {
+    const data = await call("inspect", { action: "reverse_models", refresh, scan_history: refresh });
+    acceptModels(data);
+    if (refresh) {
+      const failed = [];
+      for (const [key, source] of Object.entries(data.sources || {})) {
+        if (source.status !== "failed" && source.status !== "unavailable") continue;
+        const saved = source.updated_at;
+        failed.push(tr(key) + " · " + (saved ? tr("modelSaved") + " " + new Date(saved).toLocaleString(zh ? "zh-CN" : "en") :
+          tr(key === "remote_catalog" ? "modelBundled" : "modelNoCache")));
+      }
+      if (data.cache_error) failed.push(tr("modelCacheError"));
+      notice(failed.length ? tr("modelPartial") + " · " + failed.join(" / ") : tr("modelUpdated") + " · " + catalog.length, !!failed.length);
+    }
+  } catch (err) { report(err); }
+  finally { loadingModels = false; $("refreshModels").disabled = !connected; }
+}
+$("advanced").ontoggle = () => { if ($("advanced").open) return loadModels(false); };
+$("refreshModels").onclick = () => loadModels(true);
+$("showReference").onchange = drawModels;
+$("reverseModel").onchange = () => {
+  const key = $("reverseModel").value;
+  pendingFamily = null;
+  customEditing = key === "custom";
+  if (customEditing) { drawModels(); $("reverseModelId").focus(); return; }
+  if (key === "auto") return save({ advanced: { reverse_model: null } });
+  if (key.startsWith("id:")) return save({ advanced: { reverse_model: key.slice(3) } });
+  const family = key.slice(7);
+  const row = families.get(family)?.find(m => m.effort === m.default_effort);
+  if (!row) { pendingFamily = family; drawModels(); return; }
+  return save({ advanced: { reverse_model: row.id } });
+};
+$("reverseEffort").onchange = () => {
+  const row = families.get($("reverseModel").value.slice(7))?.find(m => m.effort === $("reverseEffort").value);
+  if (row) {
+    pendingFamily = null;
+    return save({ advanced: { reverse_model: row.id } });
+  }
+};
+$("reverseModelId").oninput = () => { customEditing = true; modelInfo($("reverseModelId").value); };
+$("saveReverseModel").onclick = () => {
+  const id = $("reverseModelId").value;
+  if (!/^[a-z0-9][a-z0-9._-]{0,119}$/i.test(id) || /-tiered-/i.test(id)) return notice(tr("modelInvalid"), true);
+  return save({ advanced: { reverse_model: id } });
+};
+let changingReverse = false, reverseKey;
+function showReverse(info) {
+  state.reverse_status = info;
+  const enabled = info?.registered && info.enabled;
+  const key = !info ? "checking" : info.conflict ? "conflict" : !enabled ? "disabled"
+    : info.online && info.lsConnected ? "connected" : "configured";
+  pill($("reverseState"), tr(key), key === "connected" ? "good" : ["configured","conflict"].includes(key) ? "warn" : "");
+  const hintKey = key === "connected" ? "guideConnected" : key === "configured" ? "guideConfigured" : "guideDisabled";
+  $("reverseHint").textContent = info?.conflict ? info.message || tr("configHelp") : !info ? "" : tr(hintKey);
+  const buttonKey = [enabled, !!info, info?.conflict, connected, changingReverse, zh].join("|");
+  if (reverseKey === buttonKey) return;
+  reverseKey = buttonKey;
+  $("reverseAction").replaceChildren();
+  if (!info || info.conflict || !connected || changingReverse) return;
+  $("reverseAction").append(confirmed(tr(enabled ? "disable" : "enable"), async () => {
+    changingReverse = true;
+    shared.delete("reverse_status");
+    try {
+      const registration = await call("preferences", { action: enabled ? "disable_reverse" : "enable_reverse", confirm: true });
+      showReverse(registration);
+      notice(tr("saved"));
+    } finally {
+      changingReverse = false;
+      shared.delete("reverse_status");
+      await inspect("reverse_status");
+    }
+  }, enabled ? "danger" : "soft"));
+}
+
+function linkButtons(row, job, article) {
+  if (!job.deep_link) return;
+  row.append(button(tr("open"), () => call("console", { action: "open_in_codex", job_id: job.job_id }), "soft"));
+  const fallback = node("input");
+  fallback.hidden = true;
+  fallback.readOnly = true;
+  fallback.setAttribute("aria-label", tr("copy"));
+  fallback.value = job.deep_link;
+  row.append(button(tr("copy"), async () => {
+    try {
+      await navigator.clipboard.writeText(job.deep_link);
+      notice(tr("copied"));
+    } catch {
+      fallback.hidden = false;
+      fallback.focus();
+      fallback.select();
+    }
+  }));
+  article.append(fallback);
+}
+const activities = new Map([
+  ["Starting codex app-server", "正在启动 Codex 服务"], ["Turn started, waiting for the model", "任务已启动，等待模型响应"],
+  ["Turn completed", "本轮已完成"], ["Job cancelled", "任务已取消"], ["Job failed", "任务失败"],
+  ["Startup failed", "启动失败"], ["Conversation history changed", "对话历史已更改"],
+  ["Finalizing completed turn", "正在整理结果"], ["Closing child process", "正在关闭子进程"],
+]);
+for (const [name, label] of Object.entries({ reasoning: "推理", "command execution": "执行命令",
+  "file edit": "编辑文件", response: "生成回复", "plan update": "更新计划", "tool call": "调用工具",
+  "web search": "联网搜索", "image review": "检查图片" })) {
+  activities.set("Started " + name, "正在" + label);
+  activities.set("Finished " + name, label + "已完成");
+}
+function taskCard(job) {
+  const entry = node("article"), head = node("div", null, "spread");
+  const title = node("strong", null, "grow"), status = node("span");
+  head.append(title, status);
+  const activity = node("div", null, "muted"), controls = node("div", null, "row");
+  entry.append(head, activity, controls);
+  linkButtons(controls, job, entry);
+  const job_id = job.job_id;
+  if (active(job) && !job.local) entry.append(node("small", tr("other")));
+  if (active(job) && job.local && !["finalizing", "stopping"].includes(job.phase)) {
+    if (job.turn_id && job.mode !== "review") {
+      const steer = node("div", null, "row"), input = node("input", null, "grow");
+      input.placeholder = tr("steer");
+      input.setAttribute("aria-label", tr("steer"));
+      const submit = button(tr("send"), async () => {
+        const prompt = input.value.trim();
+        if (!prompt) return;
+        const data = await call("control", { action: "steer", job_id, prompt });
+        if (data.status !== "steered") throw new Error(tr(data.status));
+        if (input.value.trim() === prompt) input.value = "";
+        notice(tr("sent"));
+      }, "soft");
+      input.onkeydown = event => {
+        if (event.key === "Enter" && !event.isComposing) submit.click();
+      };
+      steer.append(input, submit);
+      entry.append(steer);
+    }
+    controls.append(confirmed(tr("cancel"), async () => {
+      await call("control", { action: "cancel", job_id });
+      await inspect("jobs");
+    }));
+  }
+  controls.hidden = !controls.childElementCount;
+  function update(j) {
+    title.textContent = j.title || tr(j.mode) + " · " + j.job_id.slice(0, 8);
+    entry.title = j.job_id;
+    const phase = ["stopping", "finalizing"].includes(j.phase) ? j.phase : j.status;
+    pill(status, tr(phase), active(j) ? "live" : j.status === "completed" ? "good" : "warn");
+    const sec = j.elapsed_seconds;
+    const elapsed = Math.floor(sec / 60) + ":" + String(sec % 60).padStart(2, "0");
+    const description = zh ? activities.get(j.activity) || j.activity : j.activity;
+    activity.textContent = [elapsed, description].filter(Boolean).join(" · ");
+  }
+  return { entry, update };
+}
+const cards = new Map();
+function setJobs(jobs) {
+  const wasActive = state.jobs.some(active);
+  state.jobs = jobs;
+  const count = jobs.filter(active).length;
+  $("runningCount").textContent = count ? count + " · " + tr("running") : "";
+  const list = $("jobs");
+  for (const [id, card] of cards) {
+    if (!jobs.some(j => j.job_id === id)) { card.entry.remove(); cards.delete(id); }
+  }
+  if (!cards.size) list.replaceChildren();
+  if (!jobs.length) list.append(node("div", tr("empty"), "empty"));
+  jobs.forEach((job, index) => {
+    // Updating activity must preserve focus, a partially typed steer and pending confirmations.
+    const key = [job.mode, job.status, job.local, job.phase, job.turn_id, job.deep_link, zh].join("|");
+    let card = cards.get(job.job_id);
+    if (card?.key !== key) {
+      card?.entry.remove();
+      card = { ...taskCard(job), key };
+      cards.set(job.job_id, card);
+    }
+    card.update(job);
+    if (list.children[index] !== card.entry) list.insertBefore(card.entry, list.children[index] || null);
+  });
+  if (connected && wasActive && !count) void drafts();
+  schedule();
+}
+function draftCard(draft) {
+  const draft_id = draft.draft_id;
+  const entry = node("article"), title = node("div", null, "spread"), badge = node("span");
+  pill(badge, tr(draft.busy ? "busy" : draft.status), draft.busy ? "live" : draft.status === "ready" ? "good" : "");
+  title.append(node("code", draft_id, "grow"), badge);
+  const count = node("small", tr("changed") + " · " + (draft.changed_file_count ?? "—"));
+  entry.append(title, node("div", draft.source, "muted"), count);
+  if (draft.busy || draft.status === "unavailable") return entry;
+  const row = node("div", null, "row"), diff = node("pre");
+  diff.hidden = true;
+  let snapshot;
+  async function preview() {
+    const data = await call("draft", { action: "diff", draft_id });
+    snapshot = data.snapshot;
+    count.textContent = tr("changed") + " · " + data.files.length;
+    diff.textContent = (data.diff || tr("noChanges")) + (data.truncated ? "\n\n" + tr("truncated") + " · " + data.patchPath : "");
+    diff.hidden = false;
+    view.textContent = tr("hideDiff");
+    return snapshot;
+  }
+  const view = button(tr("diff"), async btn => {
+    if (diff.hidden) await preview();
+    else { diff.hidden = true; btn.textContent = tr("diff"); }
+  });
+  async function mutate(action, tree) {
+    const result = await call("draft", { action, draft_id, confirm: true, ...(tree ? { snapshot: tree } : {}) });
+    const bad = !["applied", "discarded", "cleaned"].includes(result.status);
+    const details = [tr(result.status), result.message, result.conflicts?.join(", "), result.patchPath,
+      result.recovery && tr("recovery") + " · " + result.recovery].filter(Boolean);
+    notice(details.join(" · "), bad || result.cleanup_pending);
+    if (result.status === "stale_preview") await preview();
+    shared.delete("drafts");
+    await drafts();
+  }
+  if (draft.status === "ready") {
+    row.append(view, confirmed(tr("apply"), tree => mutate("apply", tree), "soft",
+      () => !diff.hidden && snapshot ? snapshot : preview()));
+  }
+  row.append(confirmed(tr(draft.status === "ready" ? "discard" : "removeRecovery"), () => mutate("discard")));
+  entry.append(row, diff);
+  return entry;
+}
+let draftKey;
+function setDrafts(items) {
+  lastDraftRefresh = Date.now();
+  state.drafts = items;
+  const key = JSON.stringify([zh, items]);
+  if (key === draftKey) return;
+  draftKey = key;
+  $("draftCount").textContent = items.length ? String(items.length) : tr("noDrafts");
+  $("draftsSection").className = items.length ? "" : "compact";
+  $("drafts").hidden = !items.length;
+  $("drafts").replaceChildren(...items.map(draftCard));
+}
+
+function translate() {
+  document.documentElement.lang = zh ? "zh-CN" : "en";
+  $("language").textContent = zh ? "EN / 中文" : "中文 / EN";
+  document.querySelectorAll("[data-i]").forEach(el => { el.textContent = tr(el.dataset.i); });
+  drawFields();
+  showPreferences(state.preferences);
+  showReverse(state.reverse_status);
+  health(state.doctor);
+  quota(state.rate_limits);
+  setJobs(state.jobs);
+  setDrafts(state.drafts);
+}
+function context(ctx = {}) {
+  const root = document.documentElement;
+  if (ctx.theme) root.classList.toggle("dark", ctx.theme === "dark");
+  for (const [key, value] of Object.entries(ctx.styles?.variables || {})) {
+    if (/^--(?:color|font|border|spacing|shadow)-[\w-]+$/.test(key) && typeof value === "string" &&
+        !/url\s*\(|[;{}\\]/i.test(value)) root.style.setProperty(key, value);
+  }
+  if (!manualLanguage && typeof ctx.locale === "string" && zh !== /^zh/i.test(ctx.locale)) {
+    zh = !zh;
+    translate();
+  }
+}
+function acceptSnapshot(result) {
+  if (result?.isError) { report(result.content?.[0]?.text); return; }
+  const data = result?.structuredContent;
+  if (!data?.preferences || !Array.isArray(data.jobs) || !Array.isArray(data.drafts)) return;
+  if (!saving) showPreferences(data.preferences);
+  if (!loadingModels && data.reverse_models) acceptModels(data.reverse_models);
+  if (data.doctor) health(data.doctor);
+  if (data.rate_limits) quota(data.rate_limits);
+  if (!changingReverse) showReverse(data.reverse_status);
+  setJobs(data.jobs);
+  setDrafts(data.drafts);
+  if (connected) {
+    void inspect("reverse_status");
+    if (data.drafts.length) void drafts();
+  }
+}
+window.addEventListener("message", event => {
+  const m = event.data;
+  if (closed || event.source !== window.parent || !m || m.jsonrpc !== "2.0") return;
+  if (m.method) {
+    if (m.method === "ping") send({ id: m.id, result: {} });
+    else if (m.method === "ui/notifications/host-context-changed") context(m.params);
+    else if (m.method === "ui/notifications/tool-input") {
+      // Arguments describe an invocation already handled by the host. Never replay an action.
+      if (!state.preferences && !m.params?.arguments?.action) pill($("health"), tr("checking"));
+    } else if (m.method === "ui/notifications/tool-result") acceptSnapshot(m.params);
+    else if (m.method === "ui/notifications/tool-cancelled") notice(tr("stopped"), true);
+    else if (m.method === "ui/resource-teardown") {
+      connected = false;
+      closed = true;
+      clearTimeout(pollTimer);
+      for (const task of [...pending.values(), ...queue]) {
+        clearTimeout(task.timer);
+        task.reject(new Error(tr("stopped")));
+      }
+      pending.clear();
+      queue.length = 0;
+      send({ id: m.id, result: {} });
+    } else if (m.id != null) send({ id: m.id, error: { code: -32601, message: "Method not found" } });
+    return;
+  }
+  const next = pending.get(m.id);
+  if (!next) return;
+  clearTimeout(next.timer);
+  pending.delete(m.id);
+  if (m.error) next.reject(new Error(m.error.message));
+  else next.resolve(m.result);
+  pump();
+});
+document.addEventListener("visibilitychange", () => {
+  if (connected && document.visibilityState === "visible") void inspect("jobs");
+  schedule();
+});
+$("refresh").onclick = refresh;
+$("language").onclick = () => { manualLanguage = true; zh = !zh; translate(); };
+document.documentElement.classList.toggle("dark", Boolean(window.matchMedia?.("(prefers-color-scheme: dark)").matches));
+translate();
+request("ui/initialize", {
+  protocolVersion: "2026-01-26", appInfo: { name: "codex-app-bridge", version: "2.0.0" }, appCapabilities: {},
+}, 15000).then(host => {
+  context(host.hostContext);
+  connected = true;
+  send({ method: "ui/notifications/initialized", params: {} });
+  showPreferences(state.preferences);
+  showReverse(state.reverse_status);
+  return refresh();
+}).catch(report);
+})();
+</script>
+</body>
+</html>
