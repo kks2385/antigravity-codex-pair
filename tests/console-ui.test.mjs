@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import vm from "node:vm";
 import fs from "node:fs";
 import { setImmediate as tick } from "node:timers/promises";
+import { identity } from "./fixture.mjs";
 
 const html = fs.readFileSync(new URL("../assets/console.html", import.meta.url), "utf8");
 const script = new vm.Script(html.match(/<script>([\s\S]*?)<\/script>/)[1], { filename: "console.html" });
@@ -61,6 +62,7 @@ function pane() {
   script.runInNewContext({ window: { parent, addEventListener: on }, document, navigator: {}, setTimeout, clearTimeout });
   assert.equal(sent[0].method, "ui/initialize");
   assert.equal(sent[0].params.protocolVersion, "2026-01-26");
+  assert.deepEqual(sent[0].params.appInfo, identity);
   const prefs = { preset: "interactive", confirm_before_write: true, receipt_card: "compact",
     advanced: { timeout_seconds: 43200, idle_timeout_seconds: 1200, on_writer_lock: "prompt", draft_workspace: "off" } };
   const data = { get: prefs, jobs: { jobs: [] }, list: { drafts: [] }, reverse_status: { registered: false },

@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
-import { fixture, root, readJson } from "./fixture.mjs";
+import { fixture, identity, root, readJson } from "./fixture.mjs";
 const mock = path.join(root, "tests/mock-codex-app-server.mjs");
 
 function field(text, name) {
@@ -283,8 +283,9 @@ test("headless mode responds to interactive command approval with decline", asyn
 
 test("CLI flags bypass MCP and doctor runs only a bounded read-only handshake", async t => {
   const f = fixture(t);
-  assert.equal(f.cli(["--version"]), "codex-app-bridge 2.0.0");
-  assert.equal(f.cli(["-v"]), "codex-app-bridge 2.0.0");
+  for (const flag of ["--version", "-v"]) {
+    assert.equal(f.cli([flag]), `${identity.name} ${identity.version}`);
+  }
   const help = f.cli(["--help"]);
   assert.equal(help, f.cli(["-h"]));
   for (const option of ["--doctor --json", "--version", "CODEX_JS_PATH", "CODEX_BIN_PATH", "CODEX_BRIDGE_STATE_FILE", "CODEX_BRIDGE_PREFERENCES_FILE"]) {
@@ -297,6 +298,8 @@ test("CLI flags bypass MCP and doctor runs only a bounded read-only handshake", 
   assert.doesNotMatch(output, /mock-private-value/);
   const report = JSON.parse(output);
   assert.equal(report.ok, true);
+  assert.deepEqual(report.bridge, identity);
+  assert.deepEqual(f.events("initialize")[0].params.clientInfo, { ...identity, title: "Antigravity Codex Bridge" });
   assert.equal(report.node.ok, true);
   assert.equal(report.state_file, f.state);
   assert.deepEqual(report.preferences, preferences);
@@ -372,8 +375,13 @@ test("release check verifies an isolated archive with only the plugin runtime an
   assert.equal(run.status, 0, run.stderr);
   assert.match(run.stdout, /Verified ZIP.*CRC32/);
   assert.match(run.stdout, /privacy/);
-  assert.equal(readJson(path.join(dir, "plugin.json")).version, "2.0.0");
-  const zip = fs.readFileSync(path.join(dir, "dist", "codex-app-bridge-" + readJson(path.join(dir,"plugin.json")).version + ".zip"));
+  const plugin = readJson(path.join(dir, "plugin.json"));
+  assert.equal(plugin.name, identity.name);
+  assert.equal(plugin.version, identity.version);
+  assert.equal(plugin.displayName, "Antigravity Codex Bridge");
+  assert.equal(plugin.homepage, `https://github.com/kks2385/${identity.name}`);
+  assert.equal(plugin.repository.url, plugin.homepage);
+  const zip = fs.readFileSync(path.join(dir, "dist", `${plugin.name}-${plugin.version}.zip`));
   const names = [];
   let offset = 0;
   while (zip.readUInt32LE(offset) === 0x04034b50) {

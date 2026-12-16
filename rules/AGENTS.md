@@ -1,4 +1,4 @@
-# Codex App Bridge Usage Rules
+# Antigravity Codex Bridge Usage Rules
 
 Use the local `codex-app` MCP server for Codex tasks and communicate in the user's preferred language.
 

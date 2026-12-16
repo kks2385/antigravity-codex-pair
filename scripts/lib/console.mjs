@@ -4,9 +4,9 @@ import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { result } from "./common.mjs";
 
-const uri = "ui://codex-app-bridge/console.html";
+const uri = "ui://antigravity-codex-bridge/console.html";
 const mimeType = "text/html;profile=mcp-app";
-const title = "Codex App Bridge";
+const title = "Antigravity Codex Bridge";
 export const resource = { uri, name: "console.html", title, mimeType };
 export function readConsole() {
   return { uri, mimeType, text: fs.readFileSync(new URL("../../assets/console.html", import.meta.url), "utf8") };
@@ -14,7 +14,7 @@ export function readConsole() {
 
 export const consoleTool = {
   name: "codex_app_console",
-  description: "Open the Codex App Bridge console to view tasks, usage, drafts and settings. Pass {} to launch. Only use open_in_codex on a user request to open a known persistent thread.",
+  description: `Open the ${title} console to view tasks, usage, drafts and settings. Pass {} to launch. Only use open_in_codex on a user request to open a known persistent thread.`,
   inputSchema: {
     type: "object", additionalProperties: false,
     properties: {
@@ -58,7 +58,7 @@ export async function callConsole(args, { listJobs, ownedThreads, snapshot }) {
   if (!args || typeof args !== "object" || Array.isArray(args)) throw new Error("Expected console arguments.");
   const keys = Object.keys(args);
   if (!keys.length || (keys.length === 1 && args.action === "snapshot")) {
-    return result(await snapshot(), "Codex App Bridge");
+    return result(await snapshot(), title);
   }
   const byJob = Object.hasOwn(args, "job_id");
   if (args.action !== "open_in_codex" || keys.length !== 2 || !uuid(byJob ? args.job_id : args.thread_id)) {

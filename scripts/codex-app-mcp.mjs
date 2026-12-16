@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Codex App Bridge v2.0.0 runs ephemeral and persistent turns through Codex app-server over stdio.
+// Antigravity Codex Bridge v2.1.0 runs ephemeral and persistent turns through Codex app-server over stdio.
 
 import { spawn, execFile } from "node:child_process";
 import crypto from "node:crypto";
@@ -171,9 +171,10 @@ function spawnAppServer(launch, cwd) {
 }
 
 const SERVER_INFO = {
-  name: "codex-app-bridge",
-  version: "2.0.0",
+  name: "antigravity-codex-bridge",
+  version: "2.1.0",
 };
+const CLIENT_INFO = { ...SERVER_INFO, title: "Antigravity Codex Bridge" };
 
 const SUPPORTED_PROTOCOL_VERSIONS = [
   "2025-11-25",
@@ -461,7 +462,7 @@ function mutateBridgeState(mutator) {
     });
     return true;
   } catch (err) {
-    process.stderr.write(`[codex-app-bridge] Failed to save thread ownership: ${err.message}\n`);
+    process.stderr.write(`[${SERVER_INFO.name}] Failed to save thread ownership: ${err.message}\n`);
     return false;
   }
 }
@@ -1333,7 +1334,7 @@ async function withAppServer(launch, run) {
     return rpc.request(method, params, remaining);
   };
   try {
-    await call("initialize", { clientInfo: { ...SERVER_INFO, title: "Codex Bridge" } });
+    await call("initialize", { clientInfo: CLIENT_INFO });
     child.stdin.write('{"method":"initialized","params":{}}\n');
     return await run(call, notices);
   } catch (err) {
@@ -2549,13 +2550,7 @@ function createCodexAppJob(mode, args, requestFingerprint) {
     sendStartupRequest({
       id: 1,
       method: "initialize",
-      params: {
-        clientInfo: {
-          name: SERVER_INFO.name,
-          title: "Antigravity Codex App Bridge",
-          version: SERVER_INFO.version,
-        },
-      },
+      params: { clientInfo: CLIENT_INFO },
     });
     scheduleDeadline();
   }

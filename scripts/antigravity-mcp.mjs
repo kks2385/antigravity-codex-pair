@@ -55,7 +55,7 @@ async function handle({ id, method, params }) {
     ready = true;
     const v = params?.protocolVersion;
     return send({ protocolVersion: ["2025-11-25","2025-06-18","2025-03-26","2024-11-05"].includes(v) ? v : "2025-11-25",
-      capabilities: { tools: {} }, serverInfo: { name: "antigravity-bridge", version: "2.0.0" } });
+      capabilities: { tools: {} }, serverInfo: { name: "antigravity-bridge", version: "2.1.0" } });
   }
   if (method === "ping") return send({});
   if (!ready) return write(id, { error: { code: -32002, message: "Initialize first." } });

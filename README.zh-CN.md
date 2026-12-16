@@ -1,8 +1,8 @@
-# Codex App Bridge
+# Antigravity Codex Bridge
 
-[English](README.md) · [版本下载](https://github.com/kks2385/codex-app-bridge/releases) · [更新记录](CHANGELOG.md) · [MIT 许可证](LICENSE)
+[English](README.md) · [版本下载](https://github.com/kks2385/antigravity-codex-bridge/releases) · [更新记录](CHANGELOG.md) · [MIT 许可证](LICENSE)
 
-**2.0.0 版**在 Antigravity 桌面端与本机 Codex 之间建立双向协作通道：你可以在 Antigravity 中把重任务交给 Codex 并在 Codex 桌面端实时旁观，也可以在 Codex 中反向发起、续聊 Antigravity 桌面对话。两端各自保留原生对话历史，由发起方协调后续轮次。
+**2.1.0 版**在 Antigravity 桌面端与本机 Codex 之间建立双向协作通道：你可以在 Antigravity 中把重任务交给 Codex 并在 Codex 桌面端实时旁观，也可以在 Codex 中反向发起、续聊 Antigravity 桌面对话。两端各自保留原生对话历史，由发起方协调后续轮次。
 
 ## 主要功能
 
@@ -21,8 +21,8 @@
 
 环境要求：支持插件的 Antigravity 桌面端、Node.js 18 或更高版本（建议 20 以上），以及已在本机登录的 Codex CLI（`@openai/codex`）。隔离草稿需要 Git；控制台需要客户端支持 MCP Apps；从链接直接跳转线程需要 Codex 桌面应用已注册 URL 处理程序。
 
-1. 从 [GitHub Releases](https://github.com/kks2385/codex-app-bridge/releases) 下载 `codex-app-bridge-2.0.0.zip`（或自行克隆/打包）。在 `~/.gemini/config/plugins/` 下新建 `codex-app-bridge` 目录（Windows 为 `%USERPROFILE%\.gemini\config\plugins\codex-app-bridge`）。
-2. 将压缩包解压到该目录，确保 `plugin.json` 直接位于 `codex-app-bridge` 根目录。升级前请先等待运行中的任务结束，并保留插件数据目录（尤其是未应用的草稿与恢复文件）。
+1. 从 [GitHub Releases](https://github.com/kks2385/antigravity-codex-bridge/releases) 下载 `antigravity-codex-bridge-2.1.0.zip`（或自行克隆/打包）。新建 `~/.gemini/config/plugins/antigravity-codex-bridge` 目录（Windows 为 `%USERPROFILE%\.gemini\config\plugins\antigravity-codex-bridge`）。
+2. 将压缩包解压到该目录，确保 `plugin.json` 直接位于 `antigravity-codex-bridge` 根目录。升级前请先等待运行中的任务结束，并保留插件数据目录（尤其是未应用的草稿与恢复文件）。
 3. 在 Antigravity 的 **Customizations / Plugins** 中启用插件并重新加载 Antigravity，然后进入插件目录运行体检命令：
 
 ```sh
@@ -32,6 +32,8 @@ node scripts/codex-app-mcp.mjs --doctor --json
 ```
 
 如果从图形界面启动时找不到 Codex，可在宿主环境中将 `CODEX_JS_PATH` 指向 CLI 的 JavaScript 入口，或将 `CODEX_BIN_PATH` 指向可执行文件。
+
+**从 `codex-app-bridge` v2.0.0 升级**时，请先用旧版插件应用或另存未合并的草稿改动。若已启用反向桥接，先在旧插件目录运行 `node scripts/codex-app-mcp.mjs --disable-reverse` 停用旧注册。用 `antigravity-codex-bridge` 目录替换旧插件目录后，如需恢复反向桥接，请在新目录运行 `node scripts/codex-app-mcp.mjs --enable-reverse`，然后重新加载 Codex。
 
 **从 v1.0.0 升级说明**：原有工作偏好会自动保留并补齐 v2 高级设置默认值，下次保存时升级为版本 2 格式。注意三处接口变化：仅 `codex_app_wait` 在后台运行；原 `codex_app_cancel` 合并为 `codex_app_control(action="cancel")`；写锁冲突默认改为先询问再决定是否派生分支。完整变更见 [CHANGELOG.md](CHANGELOG.md)。
 
@@ -43,9 +45,9 @@ node scripts/codex-app-mcp.mjs --doctor --json
 
 - “让 Codex 审查当前未提交的代码改动，启动后立刻把线程链接发给我。”
 - “用隔离草稿模式让 Codex 重构这个模块，改完先给我看完整差异。”
-- “打开 Codex App Bridge 控制台。”
+- “打开 Antigravity Codex Bridge 控制台。”
 
-也可以从侧栏或侧面板的 **+** 菜单打开 **Codex App Bridge** 控制台。面板会先展示本地信息，再异步拉取诊断状态、默认模型、各时间窗口的剩余额度、重置时间和点数余额（服务端未上报的项显示为 `—`），点击**刷新**可手动更新：
+也可以从侧栏或侧面板的 **+** 菜单打开 **Antigravity Codex Bridge** 控制台。面板会先展示本地信息，再异步拉取诊断状态、默认模型、各时间窗口的剩余额度、重置时间和点数余额（服务端未上报的项显示为 `—`），点击**刷新**可手动更新：
 
 - **工作方式**：三张常显说明卡片直接对比——**任务选档**（新任务先选模型、速度和推理强度，完成后显示用量）、**默认标准**（沿用 Codex 默认设置，显示用量摘要）、**默认精简**（沿用 Codex 默认设置，隐藏用量摘要）。三项默认都开启**写入前确认**；单独勾选复选框后会自动匹配对应预设或显示“自定义”，切换预设时保留高级设置。
 - **运行中与最近任务**：面板可见且有活动任务时约每 2 秒自动刷新，空闲降频、隐藏暂停。支持**在 Codex 中打开**、**复制链接**（剪贴板不可用时提供可选中文本框）、普通任务中**追加指令**，以及两步确认**取消任务**。关闭面板不会中断运行中的任务；若侧栏由另一进程托管，仍可查看摘要，需要控制任务时回到发起任务的对话操作。
@@ -108,7 +110,7 @@ node scripts/codex-app-mcp.mjs --doctor --json
 
 **按需更新模型清单（无需升级插件）**：
 - 打开控制台和启动新对话均只读本地缓存，不触发联网或磁盘扫描。
-- 点击控制台 **刷新模型清单**（或调用 `inspect` 传 `refresh: true, scan_history: true`）时：请求[本仓库模型目录](https://github.com/kks2385/codex-app-bridge/blob/main/catalog/reverse-models.json)与可选 `agy --output-format json models`（各限 5 秒，失败自动保留上次有效快照或随包基线，可用 `CODEX_BRIDGE_MODELS_CATALOG_URL` 指向可信 HTTPS 副本），并读取最近最多 30 份桌面端精简日志末尾 128 KiB（仅记录模型 ID 与时间，不存正文或路径，过滤 `*-tiered-*` 内部路由变体）。
+- 点击控制台 **刷新模型清单**（或调用 `inspect` 传 `refresh: true, scan_history: true`）时：请求[本仓库模型目录](https://github.com/kks2385/antigravity-codex-bridge/blob/main/catalog/reverse-models.json)与可选 `agy --output-format json models`（各限 5 秒，失败自动保留上次有效快照或随包基线，可用 `CODEX_BRIDGE_MODELS_CATALOG_URL` 指向可信 HTTPS 副本），并读取最近最多 30 份桌面端精简日志末尾 128 KiB（仅记录模型 ID 与时间，不存正文或路径，过滤 `*-tiered-*` 内部路由变体）。
 
 ---
 
@@ -116,7 +118,7 @@ node scripts/codex-app-mcp.mjs --doctor --json
 
 ### 工具清单与权限边界
 
-不支持 UI 扩展的客户端可见 9 个正向工具；支持 MCP Apps 或 Antigravity UI 扩展的客户端额外获得 `codex_app_console`（传入 `{}` 打开 `ui://codex-app-bridge/console.html`）：
+不支持 UI 扩展的客户端可见 9 个正向工具；支持 MCP Apps 或 Antigravity UI 扩展的客户端额外获得 `codex_app_console`（传入 `{}` 打开 `ui://antigravity-codex-bridge/console.html`）：
 
 | 工具 | 用途 |
 |---|---|
@@ -166,7 +168,7 @@ node --test
 node scripts/pack-release.mjs --check
 ```
 
-- **发行包校验**：重新读取 `dist/codex-app-bridge-2.0.0.zip`，核对 26 个运行时文件清单、解压内容、CRC32、JSON 清单与隐私规则（自动排除测试、巡检脚本、打包脚本与本地状态）。
+- **发行包校验**：重新读取 `dist/antigravity-codex-bridge-2.1.0.zip`，核对 26 个运行时文件清单、解压内容、CRC32、JSON 清单与隐私规则（自动排除测试、巡检脚本、打包脚本与本地状态）。
 - **模型目录定期巡检**：仓库内置 GitHub Actions 工作流于每周一、周四 UTC 02:17（北京时间 10:17）自动巡检四个官方公开数据源（也支持手动触发），有变化时只维护同一条带固定标记的审核 Issue，由维护者核对更新 `catalog/reverse-models.json` 并递增 `revision`。源码目录可执行 `node scripts/check-reverse-models.mjs` 查看只读巡检报告。
 
 另见：[PM—Codex 协作示例](examples/pm-codex-workflow.zh-CN.md) · [代理内置规则](rules/AGENTS.md)

@@ -6,6 +6,7 @@ import { Worker, isMainThread, parentPort, workerData } from "node:worker_thread
 import { pluginData, lease, readJson, updateJsonFile, removeFile } from "./common.mjs";
 
 const root = path.join(pluginData, "drafts");
+const draftOwner = "antigravity-codex-bridge";
 const idPattern = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/;
 const cap = 50 * 1024 * 1024;
 const hash = data => crypto.createHash("sha256").update(data).digest("hex");
@@ -124,7 +125,7 @@ function location(id) {
 
 function owned(loc) {
   const m = readJson(loc.meta);
-  if (m.owner !== "codex-app-bridge" || m.id !== loc.id || !path.isAbsolute(m.source) ||
+  if (m.owner !== draftOwner || m.id !== loc.id || !path.isAbsolute(m.source) ||
       inside(root, m.source) || inside(m.source, root)) throw new Error("Draft ownership check failed.");
   return m;
 }
@@ -162,7 +163,7 @@ function create(sourceCwd) {
     // The synthetic baseline commit lives exclusively in the private object store.
     const baseline = git(repo, ["commit-tree", tree, "-p", head, "-m", "Private draft baseline"]);
     git(repo, ["update-ref", "HEAD", baseline, head]);
-    updateJsonFile(loc.meta, () => ({ owner: "codex-app-bridge", id, source, relative, head, baseline,
+    updateJsonFile(loc.meta, () => ({ owner: draftOwner, id, source, relative, head, baseline,
       ...snapshot, status: "ready", createdAt: new Date().toISOString() }));
     return loc;
   } catch (err) {

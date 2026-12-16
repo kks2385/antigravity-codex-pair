@@ -26,7 +26,7 @@ test("TOML block round-trips comments, BOM, strings and mixed line endings byte 
   const { data } = await f.connect();
   for (const content of ["", "# one\n", "# literal\r\n\r\n[other]\r\na = 12",
       '\uFEFF# comment\r\nmodel="xyz"\r\n\n[profiles."多语言"]\r\nkey = [\r\n 1, # test\r\n 2,\r\n]\r\n',
-      'msg = """\n[mcp_servers.antigravity_bridge]\n# BEGIN codex-app-bridge managed reverse MCP\n"""\n'+
+      'msg = """\n[mcp_servers.antigravity_bridge]\n# BEGIN antigravity-codex-bridge managed reverse MCP\n"""\n'+
       Array.from({length:450},(_,i)=>"# comment " + i).join("\n") + "\n[mcp_servers.other]\ncommand = 'node'\n",
     ]) {
     fs.writeFileSync(file,content);
@@ -34,6 +34,8 @@ test("TOML block round-trips comments, BOM, strings and mixed line endings byte 
     assert(JSON.parse(f.cli(["--enable-reverse"])).registered);
     const enabled = fs.readFileSync(file,"utf8");
     assert(enabled.startsWith(content));
+    assert.match(enabled.slice(content.length), /^# BEGIN antigravity-codex-bridge managed reverse MCP$/m);
+    assert.match(enabled, /^# END antigravity-codex-bridge managed reverse MCP$/m);
     assert.match(enabled,/env_vars = \["CODEX_AGY_BRIDGE_ORIGIN", "CODEX_AGY_BRIDGE_CHAIN_ID"\]/);
     assert.match(enabled,/tool_timeout_sec = 43260/);
     const status = JSON.parse(f.cli(["--reverse-status","--json"]));
@@ -59,7 +61,7 @@ test("TOML manager refuses unmanaged, malformed, duplicated and edited registrat
     '[mcp_servers]\nantigravity_bridge = { command = "custom" }',
     'mcp_servers = { antigravity_bridge = { command = "custom" } }',
     '[[bad]\n', '[foo]\nkey = [', '[foo]\nkey = "abc', 'x = 1\nx = 2\n', managed + managed,
-    managed.replace("43260","20"), '# BEGIN codex-app-bridge managed reverse MCP\n']) {
+    managed.replace("43260","20"), '# BEGIN antigravity-codex-bridge managed reverse MCP\n']) {
     fs.writeFileSync(file,content);
     assert.equal((await data("inspect", { action: "reverse_status" })).conflict, true);
     for (const action of ["enable_reverse","disable_reverse"]) {

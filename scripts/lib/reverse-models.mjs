@@ -7,7 +7,7 @@ import { desktopDataDir } from "./reverse-transcript.mjs";
 
 const cacheFile = () => path.resolve(process.env.CODEX_BRIDGE_REVERSE_MODELS_FILE || path.join(pluginData, "reverse-models.json"));
 const catalogFile = path.join(pluginData, "reverse-catalog.json");
-const catalogURL = "https://raw.githubusercontent.com/kks2385/codex-app-bridge/main/catalog/reverse-models.json";
+const catalogURL = "https://raw.githubusercontent.com/kks2385/antigravity-codex-bridge/main/catalog/reverse-models.json";
 const maxBytes = 1024 * 1024;
 const maxRows = 512;
 export const isReverseAlias = id => ["pro", "flash", "flash_lite"].includes(id);

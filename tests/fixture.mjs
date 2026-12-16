@@ -9,7 +9,7 @@ export const root = fileURLToPath(new URL("../", import.meta.url));
 const bridge = path.join(root, "scripts/codex-app-mcp.mjs");
 const mock = path.join(root, "tests/mock-codex-app-server.mjs");
 const dist = path.join(root, "dist");
-const identity = { name: "codex-app-bridge", version: "2.0.0" };
+export const identity = { name: "antigravity-codex-bridge", version: "2.1.0" };
 export const readJson = file => JSON.parse(fs.readFileSync(file, "utf8"));
 
 export function fixture(t, overrides = {}) {
@@ -51,7 +51,7 @@ export function fixture(t, overrides = {}) {
     const client = mcpClient(env, reverse);
     clients.push(client);
     const handshake = await client.rpc("initialize", { protocolVersion: "2025-06-18", capabilities, clientInfo: { name: "test", version: "1" } });
-    assert.deepEqual(handshake.serverInfo, reverse ? { name: "antigravity-bridge", version: "2.0.0" } : identity);
+    assert.deepEqual(handshake.serverInfo, reverse ? { name: "antigravity-bridge", version: identity.version } : identity);
     assert.equal(handshake.protocolVersion, "2025-06-18");
     client.capabilities = handshake.capabilities;
     client.notify("notifications/initialized");

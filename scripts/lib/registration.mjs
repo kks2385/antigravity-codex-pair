@@ -8,8 +8,9 @@ import { daemonRequest } from "./reverse-client.mjs";
 
 const configFile = path.resolve(process.env.CODEX_HOME || path.join(os.homedir(), ".codex"), "config.toml");
 const server = fileURLToPath(new URL("../antigravity-mcp.mjs", import.meta.url));
-const begin = "# BEGIN codex-app-bridge managed reverse MCP";
-const end = "# END codex-app-bridge managed reverse MCP";
+const marker = "antigravity-codex-bridge managed reverse MCP";
+const begin = "# BEGIN " + marker;
+const end = "# END " + marker;
 const added = "# Preceding line break belongs to this block";
 const target = "antigravity_bridge";
 
@@ -26,7 +27,7 @@ function parse(source) {
     const lineEnd = source.indexOf("\n", i);
     const stop = lineEnd === -1 ? source.length : lineEnd;
     const line = source.slice(i, stop).replace(/\r$/, "");
-    if (line.includes("codex-app-bridge managed reverse MCP")) {
+    if (line.includes(marker)) {
       if (![begin, end].includes(line) || (i && source[i-1] !== "\n")) bad();
       markers.push({ i, line, after: Math.min(stop + 1, source.length) });
     }

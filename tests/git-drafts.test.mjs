@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
-import { fixture } from "./fixture.mjs";
+import { fixture, identity } from "./fixture.mjs";
 
 function repo(t, dirty = false, unborn = false) {
   const f = fixture(t);
@@ -61,6 +61,7 @@ for (const dirty of [false,true]) test("Git draft integrates additions, CRLF and
   assert.equal(f.events("thread/start")[0].params.cwd,path.join(dir,"repo","sub"));
   assert.equal(fs.readFileSync(f.code,"utf8"),dirty ? "C\r\n" : "A\r\n");
   const m = JSON.parse(fs.readFileSync(path.join(dir,"metadata.json"),"utf8"));
+  assert.equal(m.owner, identity.name);
   assert.equal(m.manifest.find(x=>x.path==="removed").exists,!dirty);
   if (dirty) {
     assert.equal(fs.readFileSync(path.join(dir,"repo","user-untracked"),"utf8"),"keep");

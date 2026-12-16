@@ -3,9 +3,10 @@ import fs from "node:fs";
 import path from "node:path";
 import test from "node:test";
 import vm from "node:vm";
-import { fixture, root, readJson } from "./fixture.mjs";
+import { fixture, identity, root, readJson } from "./fixture.mjs";
 
-const uri = "ui://codex-app-bridge/console.html";
+const uri = "ui://antigravity-codex-bridge/console.html";
+const title = "Antigravity Codex Bridge";
 const mimeType = "text/html;profile=mcp-app";
 const ui = { extensions: { "io.modelcontextprotocol/ui": { mimeTypes: [mimeType] } } };
 const google = { extensions: { "com.google.antigravity/ui": {} } };
@@ -18,8 +19,10 @@ test("console resource is fixed, self-contained, parseable and identical to the 
   const { resources } = await c.rpc("resources/list");
   assert.equal(resources.length, 1);
   assert.equal(resources[0].uri, uri);
+  assert.equal(resources[0].title, title);
   assert.equal(resources[0].mimeType, mimeType);
   const html = fs.readFileSync(path.join(root, "assets/console.html"), "utf8");
+  assert(html.includes(`<title>${title} v${identity.version}</title>`));
   assert.deepEqual((await c.rpc("resources/read", { uri })).contents, [{ uri, mimeType, text: html }]);
   assert(Buffer.byteLength(html) < 10 * 1024 * 1024);
   assert.doesNotMatch(html, /https?:\/\/|<script[^>]+src|<link\b|@import|\.innerHTML|insertAdjacentHTML|\bfetch\s*\(/i);
@@ -42,9 +45,10 @@ test("UI negotiation gates both discovery and invocation and an empty launch doe
       continue;
     }
     assert.equal(tools.length, 10);
+    assert(app.description.includes(title));
     assert.deepEqual(app._meta.ui, { resourceUri: uri });
     assert.deepEqual(app._meta["com.google.antigravity/ui"].entrypoints,
-      ["aux_pane", "global"].map(type => ({ type, title: "Codex App Bridge" })));
+      ["aux_pane", "global"].map(type => ({ type, title })));
     const snapshot = await c.data("console", {});
     assert.equal(snapshot.preferences.preset, "interactive");
     assert.deepEqual(snapshot.jobs, []);

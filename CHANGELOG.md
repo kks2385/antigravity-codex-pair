@@ -1,6 +1,23 @@
 # Changelog
 
-All notable changes to **Codex App Bridge** (`codex-app-bridge`) are documented in this file.
+All notable changes to **Antigravity Codex Bridge** (`antigravity-codex-bridge`) are documented in this file.
+
+## [2.1.0] - 2026-12-16
+
+### Changed
+
+- Renamed **Codex App Bridge** to **Antigravity Codex Bridge**. The plugin and [repository](https://github.com/kks2385/antigravity-codex-bridge) now use `antigravity-codex-bridge`. The release archive is `antigravity-codex-bridge-2.1.0.zip`.
+- The plugin installs in `~/.gemini/config/plugins/antigravity-codex-bridge`. When `PLUGIN_DATA` is unset, the default data directory is `~/.gemini/antigravity/plugin_data/antigravity-codex-bridge`. New Git drafts record `antigravity-codex-bridge` as their owner.
+- The MCP App console now opens at `ui://antigravity-codex-bridge/console.html`. The `codex-app` service key and all forward and reverse tool names remain unchanged.
+- The `mcp_servers.antigravity_bridge` block in Codex now uses `# BEGIN antigravity-codex-bridge managed reverse MCP` and `# END antigravity-codex-bridge managed reverse MCP`. The model catalog workflow marks its review issue with `<!-- antigravity-codex-bridge:reverse-models -->` and `<!-- /antigravity-codex-bridge:reverse-models -->`.
+- On-demand model refreshes now read the [online catalog](https://raw.githubusercontent.com/kks2385/antigravity-codex-bridge/main/catalog/reverse-models.json) by default.
+- Reorganized the English and Simplified Chinese READMEs. Both open with eight key features, cover installation and everyday use first, and group advanced settings and technical reference material in the second half.
+
+### Upgrading from `codex-app-bridge` 2.0.0
+
+1. Let active jobs finish and back up plugin data and recovery files. Apply or save pending draft changes with the old plugin because the new version checks for the new draft owner.
+2. If you enabled the reverse bridge, run `node scripts/codex-app-mcp.mjs --disable-reverse` in the old plugin directory before replacing it.
+3. Replace the old plugin directory with `antigravity-codex-bridge`, enable the new plugin and reload Antigravity. To restore reverse access, run `node scripts/codex-app-mcp.mjs --enable-reverse` in the new directory, enable **Codex Reverse Bridge** under **Automations / Sidecars** and reload Codex.
 
 ## [2.0.0] - 2026-12-15
 

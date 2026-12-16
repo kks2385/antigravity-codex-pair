@@ -92,6 +92,8 @@ test("only one marked bot issue is created or patched, with pagination, safe tex
   assert.equal(calls.length,1);
   assert.equal(calls[0].method,"POST");
   const body = calls[0].payload.body;
+  assert(body.startsWith("<!-- antigravity-codex-bridge:reverse-models -->\n"));
+  assert(body.endsWith("\n<!-- /antigravity-codex-bridge:reverse-models -->"));
   assert.doesNotMatch(body,/@|<script>/);
   const issue = {number:15,user:bot,state:"closed",body:"retained\n"+body+"\nhuman note"};
   const paged = async (method,url,payload) => method === "GET"

@@ -1,8 +1,8 @@
-# Codex App Bridge
+# Antigravity Codex Bridge
 
-[简体中文](README.zh-CN.md) · [Releases](https://github.com/kks2385/codex-app-bridge/releases) · [Changelog](CHANGELOG.md) · [MIT](LICENSE)
+[简体中文](README.zh-CN.md) · [Releases](https://github.com/kks2385/antigravity-codex-bridge/releases) · [Changelog](CHANGELOG.md) · [MIT](LICENSE)
 
-**Version 2.0.0** connects Antigravity Desktop and local Codex in both directions: delegate heavy tasks from Antigravity to Codex and watch them live in the Codex app, or start and continue Antigravity Desktop conversations from Codex. Each product keeps its own native conversation history while the initiating side coordinates follow-up turns.
+**Version 2.1.0** connects Antigravity Desktop and local Codex in both directions: delegate heavy tasks from Antigravity to Codex and watch them live in the Codex app, or start and continue Antigravity Desktop conversations from Codex. Each product keeps its own native conversation history while the initiating side coordinates follow-up turns.
 
 ## Key features
 
@@ -21,8 +21,8 @@
 
 Requirements: Antigravity Desktop with plugin support, Node.js 18 or later (20+ recommended), and a signed-in local Codex CLI (`@openai/codex`). Git is required for isolated drafts; the console requires MCP Apps support; native deep links require a registered Codex Desktop URL handler.
 
-1. Download `codex-app-bridge-2.0.0.zip` from [GitHub Releases](https://github.com/kks2385/codex-app-bridge/releases) (or clone/build from source). Create a `codex-app-bridge` folder under `~/.gemini/config/plugins/` (`%USERPROFILE%\.gemini\config\plugins\codex-app-bridge` on Windows).
-2. Extract the archive so `plugin.json` sits directly inside `codex-app-bridge`. Before upgrading, let active jobs finish and preserve existing plugin data (especially drafts and recovery files).
+1. Download `antigravity-codex-bridge-2.1.0.zip` from [GitHub Releases](https://github.com/kks2385/antigravity-codex-bridge/releases) (or clone/build from source). Create `~/.gemini/config/plugins/antigravity-codex-bridge` (`%USERPROFILE%\.gemini\config\plugins\antigravity-codex-bridge` on Windows).
+2. Extract the archive so `plugin.json` sits directly inside `antigravity-codex-bridge`. Before upgrading, let active jobs finish and preserve existing plugin data (especially drafts and recovery files).
 3. Enable the plugin in **Customizations / Plugins**, reload Antigravity, and run the built-in health checks from the plugin directory:
 
 ```sh
@@ -32,6 +32,8 @@ node scripts/codex-app-mcp.mjs --doctor --json
 ```
 
 If a GUI launch cannot locate Codex, set `CODEX_JS_PATH` to the CLI JavaScript entry point or `CODEX_BIN_PATH` to its executable in the host environment.
+
+**Upgrading from `codex-app-bridge` v2.0.0** — Apply or save pending draft changes with the old plugin first. If you use the reverse bridge, run `node scripts/codex-app-mcp.mjs --disable-reverse` in the old plugin directory. Replace that directory with `antigravity-codex-bridge`. To restore reverse access, run `node scripts/codex-app-mcp.mjs --enable-reverse` in the new directory and reload Codex.
 
 **Upgrading from v1.0.0**: Existing workflow choices are preserved and upgraded with v2 advanced defaults on the next save. Three breaking protocol changes apply: only `codex_app_wait` runs in the background; `codex_app_cancel` is replaced by `codex_app_control(action="cancel")`; and writer-lock conflicts prompt before forking by default. See [CHANGELOG.md](CHANGELOG.md) for migration notes.
 
@@ -43,9 +45,9 @@ Once installed, prompt Antigravity directly in plain language:
 
 - “Have Codex review my uncommitted changes and send me the Desktop thread link as soon as it starts.”
 - “Ask Codex to refactor this module in an isolated Git draft and show me the full diff before applying.”
-- “Open the Codex App Bridge console.”
+- “Open the Antigravity Codex Bridge console.”
 
-You can also open **Codex App Bridge** from the sidebar or side pane **+** menu. The console renders local state immediately, then loads live diagnostics, default model, quota windows, reset times and credits asynchronously (`—` indicates an unreported value; click **Refresh** to reload):
+You can also open **Antigravity Codex Bridge** from the sidebar or side pane **+** menu. The console renders local state immediately, then loads live diagnostics, default model, quota windows, reset times and credits asynchronously (`—` indicates an unreported value; click **Refresh** to reload):
 
 - **Workflow**: Three cards display each preset’s behavior upfront — **Choose per task** (ask for model, speed and effort per new task with usage receipt), **Standard defaults** (inherit Codex defaults with receipt), and **Minimal defaults** (inherit Codex defaults without receipt). All three default to **Confirm before writes**. Adjusting checkboxes highlights the matching preset or shows **Custom**; switching presets preserves advanced settings.
 - **Running & recent tasks**: Polls every ~2 seconds while visible and active, slows when idle, and pauses when hidden. Supports **Open in Codex App**, **Copy link** (with selectable text fallback), **Steer** on ordinary running turns, and two-click **Cancel**. Closing the pane leaves jobs running; a separate sidebar process still shows job summaries, while control actions belong to the originating chat.
@@ -108,7 +110,7 @@ On the tested Desktop installation, Claude Opus 5.5 and Sonnet 5.5 accept `low`,
 
 **On-demand catalog updates (no plugin upgrade needed)**:
 - Opening the console and launching turns read local data only.
-- Clicking **Refresh models** (or calling `inspect` with `refresh: true, scan_history: true`) fetches the [repository catalog](https://github.com/kks2385/codex-app-bridge/blob/main/catalog/reverse-models.json) and queries `agy --output-format json models` if installed (5-second timeout each; failures retain the last valid snapshot or bundled baseline; override via `CODEX_BRIDGE_MODELS_CATALOG_URL`), and scans up to 128 KiB from the tail of the 30 most recent compact Desktop logs (storing only model IDs and timestamps, excluding `*-tiered-*` internal routes).
+- Clicking **Refresh models** (or calling `inspect` with `refresh: true, scan_history: true`) fetches the [repository catalog](https://github.com/kks2385/antigravity-codex-bridge/blob/main/catalog/reverse-models.json) and queries `agy --output-format json models` if installed (5-second timeout each; failures retain the last valid snapshot or bundled baseline; override via `CODEX_BRIDGE_MODELS_CATALOG_URL`), and scans up to 128 KiB from the tail of the 30 most recent compact Desktop logs (storing only model IDs and timestamps, excluding `*-tiered-*` internal routes).
 
 ---
 
@@ -116,7 +118,7 @@ On the tested Desktop installation, Claude Opus 5.5 and Sonnet 5.5 accept `low`,
 
 ### Tools and permissions
 
-Non-UI clients receive nine forward tools; clients advertising MCP Apps or Antigravity UI support also receive `codex_app_console` (`{}` opens `ui://codex-app-bridge/console.html`):
+Non-UI clients receive nine forward tools; clients advertising MCP Apps or Antigravity UI support also receive `codex_app_console` (`{}` opens `ui://antigravity-codex-bridge/console.html`):
 
 | Tool | Purpose |
 |---|---|
@@ -166,7 +168,7 @@ node --test
 node scripts/pack-release.mjs --check
 ```
 
-- **Release check**: Re-reads `dist/codex-app-bridge-2.0.0.zip` to verify all 26 runtime files, decompression, CRC32, JSON manifests and privacy constraints (excluding tests, build/patrol scripts, CI and local state).
+- **Release check**: Re-reads `dist/antigravity-codex-bridge-2.1.0.zip` to verify all 26 runtime files, decompression, CRC32, JSON manifests and privacy constraints (excluding tests, build/patrol scripts, CI and local state).
 - **Scheduled model patrol**: A repository GitHub Actions workflow checks four public Antigravity sources every Monday and Thursday at 02:17 UTC (plus manual runs) and maintains a single marked review issue. Maintainers review changes, update `catalog/reverse-models.json` and increment `revision`. Run `node scripts/check-reverse-models.mjs` locally for a read-only report.
 
 See also: [PM–Codex workflow example](examples/pm-codex-workflow.md) · [Agent usage rules](rules/AGENTS.md)
