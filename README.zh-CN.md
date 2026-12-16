@@ -2,17 +2,28 @@
 
 [English](README.md) · [版本下载](https://github.com/kks2385/codex-app-bridge/releases) · [更新记录](CHANGELOG.md) · [MIT 许可证](LICENSE)
 
-**2.0.0 版**支持在 Antigravity 桌面端和本机 Codex 之间双向委派任务。你可以在 Antigravity 中发起任务，随即打开对应的 Codex 持久线程，并在控制台查看进度。也可以从 Codex 发起 Antigravity 桌面对话，在同一对话中继续讨论。两端分别保存自己的对话历史，由发起任务的一方安排后续轮次。
+**2.0.0 版**在 Antigravity 桌面端与本机 Codex 之间建立双向协作通道：你可以在 Antigravity 中把重任务交给 Codex 并在 Codex 桌面端实时旁观，也可以在 Codex 中反向发起、续聊 Antigravity 桌面对话。两端各自保留原生对话历史，由发起方协调后续轮次。
 
-插件只使用 Node.js 内置模块。正向调用通过标准输入输出连接 Codex `app-server`。反向调用使用 Antigravity 桌面端的边车服务和随附的 `agentapi`。本仓库无需安装 npm 依赖或构建前端。
+## 主要功能
+
+- **双向桌面协同与防回环**：支持 Antigravity → Codex 正向委派（直连官方 `codex app-server` 协议）以及可选的 Codex → Antigravity 桌面端反向调用；内置防递归护栏，正向子进程自动隐藏反向工具，两边独立对话互不干扰。
+- **启动即得直达链接与长任务后台等待**：任务在前台快速握手并立刻返回 `codex://threads/…` 桌面链接，不必等任务结束就能跳转查看进度；仅等待结果步骤在后台运行，支持最长 12 小时总超时、可调空闲超时、实时进度通知，以及临时/持久线程分流（一次性只读查询不污染 Codex 侧栏）。
+- **内置中英双语控制台（MCP App）**：在侧栏查看 Codex 状态与默认模型、周额度与点数余额、运行中任务及草稿工作区；三张常显说明卡片切换工作方式（**任务选档 / 默认标准 / 默认精简**），并支持运行中追加指令、两步确认取消和一键打开或复制链接。
+- **精细选档、图片附件与结构化回执**：支持按任务指定模型、速度档位（标准 / 快速 / 极速）和推理强度，支持最多 8 张本地图片附件；完成后输出清晰回执，区分本轮、末次调用与线程累计令牌、缓存命中率、剩余额度与点数余额。
+- **隔离 Git 草稿工作区与安全护栏**：默认只读沙箱且要求写入前确认；可选在独立 Git 副本中改代码（自动带入本地未提交改动与未忽略新文件），应用前可查看完整差异、检查冲突并保存恢复副本，不改动原暂存区，也不擅自新增提交。
+- **原生代码审查、追加指令与仅撤回历史**：支持独立上下文的原生审查（未提交改动、基准分支、指定 Commit、自定义要求）、任务运行中追加指令纠偏、写锁冲突先询问再决定重试或派生分支，以及两步预览确认撤回最近一轮对话（**只改对话历史，磁盘文件保持原样**）。
+- **自更新反向模型目录与自然语言选模型**：反向调用支持中英文自然语言指定模型和思考等级（如 `Neon 超高`、`Claude Opus 5.5 高`），自动匹配普通文件夹、Git 仓库、多根目录项目或独立对话，并自动补回精简日志中截短的长回复；模型清单独立于插件版本按需刷新，默认隐藏企业版参考模型。
+- **跨平台零依赖与一键体检**：仅使用 Node.js 内置模块，无需安装 npm 依赖或构建前端；自动发现 Windows / macOS / Linux 下常见 Node 版本管理器与 Homebrew 中的 Codex CLI，内置 `--doctor` 诊断命令。
+
+---
 
 ## 安装与升级
 
-需要支持插件的 Antigravity 桌面端、Node.js 18 或更高版本（建议 20 以上），以及已在本机登录的 Codex CLI（`@openai/codex`）。隔离草稿需要 Git。控制台需要客户端支持 MCP Apps。要从链接打开线程，还需由 Codex 桌面应用注册相应的 URL 处理程序。
+环境要求：支持插件的 Antigravity 桌面端、Node.js 18 或更高版本（建议 20 以上），以及已在本机登录的 Codex CLI（`@openai/codex`）。隔离草稿需要 Git；控制台需要客户端支持 MCP Apps；从链接直接跳转线程需要 Codex 桌面应用已注册 URL 处理程序。
 
-1. 从 [GitHub Releases](https://github.com/kks2385/codex-app-bridge/releases) 下载 `codex-app-bridge-2.0.0.zip`，或根据文末说明自行打包。在 `~/.gemini/config/plugins/` 下新建 `codex-app-bridge` 目录。Windows 对应的父目录为 `%USERPROFILE%\.gemini\config\plugins\`。
-2. 将压缩包内容解压到该目录，确保 `plugin.json` 直接位于 `codex-app-bridge` 下。也可以将[项目仓库](https://github.com/kks2385/codex-app-bridge)克隆到该目录。升级前请先等待运行中的任务结束，保留插件数据，尤其是草稿和恢复文件。
-3. 在 Antigravity 的 **Customizations / Plugins** 中启用插件，重新加载 Antigravity，然后进入插件目录执行以下命令。
+1. 从 [GitHub Releases](https://github.com/kks2385/codex-app-bridge/releases) 下载 `codex-app-bridge-2.0.0.zip`（或自行克隆/打包）。在 `~/.gemini/config/plugins/` 下新建 `codex-app-bridge` 目录（Windows 为 `%USERPROFILE%\.gemini\config\plugins\codex-app-bridge`）。
+2. 将压缩包解压到该目录，确保 `plugin.json` 直接位于 `codex-app-bridge` 根目录。升级前请先等待运行中的任务结束，并保留插件数据目录（尤其是未应用的草稿与恢复文件）。
+3. 在 Antigravity 的 **Customizations / Plugins** 中启用插件并重新加载 Antigravity，然后进入插件目录运行体检命令：
 
 ```sh
 node scripts/codex-app-mcp.mjs --version
@@ -20,113 +31,113 @@ node scripts/codex-app-mcp.mjs --doctor
 node scripts/codex-app-mcp.mjs --doctor --json
 ```
 
-诊断程序检查 CLI 路径、应用服务器连接、默认设置和模型列表。如果从图形界面启动时找不到 Codex，可在宿主环境中将 `CODEX_JS_PATH` 指向 CLI 的 JavaScript 入口，或将 `CODEX_BIN_PATH` 指向可执行文件。
+如果从图形界面启动时找不到 Codex，可在宿主环境中将 `CODEX_JS_PATH` 指向 CLI 的 JavaScript 入口，或将 `CODEX_BIN_PATH` 指向可执行文件。
 
-**从 v1 升级时**，桥接服务会沿用原来的工作偏好，补齐高级设置默认值，在下次保存时写入版本 2 的配置格式。现在只有 `codex_app_wait` 在后台运行。取消任务使用 `codex_app_control(action="cancel")`。遇到写锁时，默认先询问用户是否创建分支。自定义过规则的用户可查阅[升级说明](CHANGELOG.md)。
+**从 v1.0.0 升级说明**：原有工作偏好会自动保留并补齐 v2 高级设置默认值，下次保存时升级为版本 2 格式。注意三处接口变化：仅 `codex_app_wait` 在后台运行；原 `codex_app_cancel` 合并为 `codex_app_control(action="cancel")`；写锁冲突默认改为先询问再决定是否派生分支。完整变更见 [CHANGELOG.md](CHANGELOG.md)。
 
-## 首次使用和控制台
+---
 
-可以直接告诉 Antigravity：“请让 Codex 审查我尚未提交的修改，启动后立即把线程链接发给我。”一次性的只读查询可以使用临时线程。临时线程没有桌面链接。
+## 快速上手与控制台
 
-从侧栏或侧面板的 **+** 菜单选择 **Codex App Bridge**，也可以在对话中说“打开 Codex App Bridge 控制台”。面板先显示本地信息，再异步查询诊断结果、默认模型、各时间窗口的剩余额度、重置时间和点数余额。服务端未提供的数据以短横线显示。点击**刷新**可重新查询。
+安装完成后，可以直接在 Antigravity 对话里自然地提需求：
 
-- **任务选档**在每项新任务开始时询问模型、速度和推理强度，完成后显示用量摘要。**默认标准**沿用 Codex 本机设置并显示摘要，**默认精简**沿用同一设置并隐藏摘要。三种预设都要求写入前确认。单独调整复选框后，控制台会高亮匹配的预设，未匹配时显示“自定义”。
-- **运行中和最近的任务**在面板可见且有任务运行时约每两秒刷新一次。空闲时降低频率，隐藏时暂停。点击**在 Codex 中打开**可查看已确认的持久线程。若剪贴板受限，点击**复制链接**后可手动复制选中的地址。
-- 普通任务运行时可以**追加指令**。取消任务需要再点一次确认。关闭面板不会中断任务。若侧栏由另一个进程提供服务，它仍能显示任务摘要。需要追加指令或取消时，请回到发起任务的对话。
-- **高级设置**默认折叠，可调整推理摘要、输出详略、联网搜索、写锁处理方式、草稿隔离、超时和反向桥接。选择“沿用 Codex 默认值”可清除对应的模型选项。切换工作预设时会保留高级设置。
+- “让 Codex 审查当前未提交的代码改动，启动后立刻把线程链接发给我。”
+- “用隔离草稿模式让 Codex 重构这个模块，改完先给我看完整差异。”
+- “打开 Codex App Bridge 控制台。”
 
-## 任务如何运行
+也可以从侧栏或侧面板的 **+** 菜单打开 **Codex App Bridge** 控制台。面板会先展示本地信息，再异步拉取诊断状态、默认模型、各时间窗口的剩余额度、重置时间和点数余额（服务端未上报的项显示为 `—`），点击**刷新**可手动更新：
 
-发起任务时，代理在前台调用启动工具，省略 `wait_seconds`。工具在收到启动确认后返回，最长先等待 15 秒。确认持久线程后，代理立即在对话中发出 `deep_link`，例如[在 Codex 中打开](codex://threads/01900000-0000-7000-8000-000000000001)。这里使用的是示例 ID。
+- **工作方式**：三张常显说明卡片直接对比——**任务选档**（新任务先选模型、速度和推理强度，完成后显示用量）、**默认标准**（沿用 Codex 默认设置，显示用量摘要）、**默认精简**（沿用 Codex 默认设置，隐藏用量摘要）。三项默认都开启**写入前确认**；单独勾选复选框后会自动匹配对应预设或显示“自定义”，切换预设时保留高级设置。
+- **运行中与最近任务**：面板可见且有活动任务时约每 2 秒自动刷新，空闲降频、隐藏暂停。支持**在 Codex 中打开**、**复制链接**（剪贴板不可用时提供可选中文本框）、普通任务中**追加指令**，以及两步确认**取消任务**。关闭面板不会中断运行中的任务；若侧栏由另一进程托管，仍可查看摘要，需要控制任务时回到发起任务的对话操作。
+- **草稿工作区**：汇总当前隔离草稿及变更文件数，支持查看完整差异、两步确认应用变更或丢弃草稿。
+- **高级设置**（默认折叠）：按分组调整**输出与搜索**（推理摘要、回复详略、联网搜索，选“沿用 Codex 默认”可清除覆盖）、**协作与超时**（会话被占用时策略、草稿工作区策略、总超时与空闲超时），以及**反向调用**开关和反向默认模型。
 
-若任务仍在启动或运行，代理只调用一次 `codex_app_wait(job_id=…)`，省略等待时长，随后结束本轮对话。宿主在后台任务完成后送回结果。启动较慢时可能先返回 `starting`，此时可以在前台查询任务进度。不要为了获取链接重复启动。对于同一次请求的传输重试，可在原进程中使用相同的 `client_request_key` 和相同的执行参数找回任务。
-
-默认由第一个不限等待时长的请求负责取消。宿主取消该请求时，桥接服务会中断相应任务。只想观察进度时，可使用 `inspect` 或设置 `cancel_on_abort=false`。显式指定 `wait_seconds` 可限制等待时长，设为零则立即返回快照。宿主仍可能将该工具安排在后台。任务总超时默认为 43,200 秒，可设为 10 至 43,200 秒。空闲超时默认为 1,200 秒，可设为 60 至 7,200 秒。追加指令不会延长总时限。
-
-### 桌面端占用线程时如何处理
-
-返回 `locked` 表示本轮尚未启动。切换标签页后，桌面应用仍可能持有写锁。可以选择**重试原对话**，使用 `fork_policy="never"`，或选择**创建分支并继续**，使用 `"force"`，并在有 `last_turn_id` 时传入该值。创建分支后使用新链接。分支任务成功后，桥接服务会尝试归档由它创建的原线程。若归档暂时受阻，后续任务结束时会检查原线程是否空闲、历史是否保持不变，再决定是否重试。打开控制台或刷新进度不会触发归档。
-
-偏好设置支持 `prompt`、`never_fork` 和 `auto_fork_and_archive`。单次调用可指定 `inherit`、`never`、`on_lock` 或 `force`。旧参数 `fork_on_lock` 仍可单独使用。返回 `busy` 表示已有操作或清理工作占用相关资源。
-
-## 工具与权限
-
-命令行等不支持图形界面的客户端可见九个正向工具。支持 MCP Apps 或 Antigravity UI 扩展的客户端还能使用 `codex_app_console`，传入 `{}` 即可打开面板。内置资源地址为 `ui://codex-app-bridge/console.html`。
-
-| 工具 | 用途 |
-| --- | --- |
-| `codex_app_start` | 通过 `prompt` 发起任务，可指定工作目录和标题。 |
-| `codex_app_continue` | 在指定 `thread_id` 上继续，沿用已绑定的草稿。 |
-| `codex_app_wait` | 根据 `job_id` 等待并获取最终结果。 |
-| `codex_app_control` | 用 `steer` 追加指令，或用 `cancel` 取消任务。 |
-| `codex_app_review` | 在新线程、已有线程或草稿中发起原生代码审查。 |
-| `codex_app_revert` | 预览并确认撤回最近一轮对话。 |
-| `codex_app_draft` | 列出草稿、查看差异、应用或丢弃变更。 |
-| `codex_app_inspect` | 查询 `jobs`、`doctor`、`reverse_status`、`reverse_models`、`models`、`rate_limits`、`threads` 或 `thread_read`。 |
-| `codex_app_preferences` | 读取、设置、重置偏好，启用或停用反向桥接配置。 |
-
-默认使用 `sandbox="read-only"` 和 `approval_policy="never"`。桥接服务会拒绝需要交互审批的请求。允许写入时必须显式传入 `sandbox="workspace-write"`。关闭工作流程中的写入确认不会改变沙箱权限。用量摘要会根据可用数据分别列出本轮、最近一次调用和线程累计的令牌用量，并显示额度和点数余额。
-
-原生审查支持 `uncommitted`、带 `branch` 的 `base_branch`、带 `sha` 和可选 `title` 的 `commit`，以及带 `instructions` 的 `custom`。审查使用独立上下文。需要结合之前的讨论时，请使用普通的继续对话功能。
-
-**撤回对话只改变对话历史，磁盘上的文件保持原样。** 对支持分页的空闲持久线程先执行预览，取得用户明确同意后，再传入预览返回的 `target_turn_id` 确认。如果最近一轮已经改变，需要重新预览。
+---
 
 ## 隔离 Git 草稿
 
-默认关闭自动隔离。可为单次任务指定 `draft_workspace=true`，或开启 `auto_on_write`。请求隔离后，仓库条件不满足时会停止启动。仓库须已有提交，索引正常，且没有正在进行的合并、变基等操作。暂不支持稀疏检出、子模块、链接和特殊文件。可见文件快照总量上限为 50 MiB。
+默认关闭自动隔离，适合在改动范围较大或想先审再落盘时按需开启（单次任务请求 `draft_workspace=true`，或在控制台设为“写入 Git 项目时自动开启”）。
 
-1. 桥接服务在 `PLUGIN_DATA/drafts/<draft_id>/repo` 中创建独立的 Git 仓库。初始基线保留当前工作目录中可见的内容，包括已暂存和未暂存的修改、已跟踪文件的删除，以及未被忽略的新增文件。若任务从子目录发起，草稿中沿用相应的相对位置。请留意快照中是否含敏感文件。
-2. 在原线程中继续，或提供对应的 `draft_id`。应用前查看**完整草稿差异**，其中包括新增文件和草稿仓库内已经提交的修改。只审查未提交的变更可能漏掉这些提交。
-3. 点击**应用变更**查看差异，再次点击确认。桥接服务复核草稿快照和源目录中相关文件的原始内容，保存恢复副本，然后把补丁应用到工作目录。源仓库的暂存区保持原样，当前分支不会新增提交。
-4. 如果源文件已被其他人修改，请保留草稿和补丁，检查冲突。草稿本身发生变化时要重新预览。如果出现恢复提示，请先检查恢复路径。存在被忽略的产物或额外提交时，可能需要手动清理。确认**丢弃**会删除该草稿目录及其中的恢复文件。仍需使用的副本应先另行保留。
+1. **创建独立副本**：桥接在 `PLUGIN_DATA/drafts/<draft_id>/repo` 中建立独立 Git 仓库，基线完整保留你当前工作区中可见的内容（含已暂存和未暂存修改、已跟踪删除以及未被忽略的新增文件），并保持子目录相对路径。请注意不要把敏感文件留在被快照的目录中。
+2. **持续迭代与查看完整差异**：后续在同一线程继续或复用 `draft_id` 时都在该草稿内完成。应用前先查看**完整草稿差异**——它包含新增文件和草稿仓库内部产生的提交（仅查未提交变更可能漏掉草稿内提交）。
+3. **冲突校验与安全应用**：确认**应用变更**前，桥接会复核草稿快照和源目录受影响文件的原始字节，先保存恢复副本，再将补丁应用到源工作目录。源仓库暂存区保持原样，不会在当前分支自动产生提交。
+4. **冲突处理与清理**：若源工作区已被其他人改动，草稿与补丁会完整保留供你核对处理；若出现恢复路径提示，请先核查恢复文件。确认**丢弃**会删除草稿目录及其中恢复文件，仍需使用的副本请先另行保留。
 
-## 可选的反向桥接
+*适用前提*：仓库需已有提交、索引正常且无进行中的合并/变基等操作；暂不支持稀疏检出、子模块、符号链接及特殊文件；可见快照总量上限为 50 MiB。请求隔离但仓库条件不满足时会直接停止，不会静默改为直接写入。
 
-1. 在**高级设置**中确认**在 Codex config.toml 中启用**。桥接服务会在 `CODEX_HOME/config.toml`（默认 `~/.codex/config.toml`）中添加带标记的 `mcp_servers.antigravity_bridge` 配置块，并保留其他内容。若已有同名配置或托管配置块被修改，请先检查冲突。
-2. 在 Antigravity 桌面端打开 **Automations / Sidecars**（`sidecar://dashboard`），启用 **Codex Reverse Bridge**。重新加载 Codex 客户端以读取 MCP 配置。
-3. 通过 `antigravity_start` 发起对话，只需填写 `prompt`。用返回的 `job_id` 调用 `antigravity_wait` 获取回复。后续用同一 `conversation_id` 调用 `antigravity_continue`。
+---
 
-| 使用场景 | 工作区选择方式 |
+## 反向调用 Antigravity 桌面端（可选）
+
+只使用 Antigravity → Codex 正向功能时，无需启用本功能。
+
+### 启用步骤
+
+1. 在控制台 **高级设置 → 反向调用** 中确认 **在 Codex config.toml 中启用**，桥接会在 `CODEX_HOME/config.toml`（默认 `~/.codex/config.toml`）中写入受管 `mcp_servers.antigravity_bridge` 配置块并保留其余内容（若已有同名配置会先报冲突）。
+2. 在 Antigravity 桌面端打开 **Automations / Sidecars**（`sidecar://dashboard`），开启 **Codex Reverse Bridge**。
+3. 重载 Codex 客户端后，即可在 Codex 中通过 `antigravity_start` / `antigravity_wait` / `antigravity_continue` 与 Antigravity 桌面端协作。
+
+### 工作区匹配方式
+
+| 使用场景 | 处理方式 |
 |---|---|
-| 通用讨论或写作 | 省略 `cwd` 和 `project_id`，请求创建无项目的独立对话。 |
-| 从指定目录发起 | 用 `cwd` 传入已有目录的绝对路径。桥接会检查每个项目的普通文件夹和 Git 文件夹，优先选择包含该目录且层级最深的项目根目录。没有匹配项或项目登记目录不存在时，桥接会请求创建独立对话，并通过 `notices` 说明原因。 |
-| 必须访问项目文件 | 设置 `require_project: true`。如果无法确定项目，桥接会在发送提示词之前停止。独立对话没有绑定项目工作区。 |
-| 指定项目 | 用 `antigravity_inspect(action="projects")` 查询项目，可用 `cwd` 筛选，再把 `project_id` 传给启动工具。列表排除内部边车项目，并统计跳过的文件和资源。项目 ID 不存在、路径冲突或多个项目同级匹配时，需纠正参数或明确选择项目。 |
+| 通用讨论或写作 | 省略 `cwd` 和 `project_id`，创建无项目的独立对话。 |
+| 从指定目录发起 | 传入已有目录绝对路径 `cwd`，自动匹配包含该目录且层级最深的已登记项目根目录（支持普通文件夹、Git 文件夹与多根目录项目）；无匹配时退回独立对话并在 `notices` 说明。 |
+| 必须读写项目文件 | 设置 `require_project: true`，无法匹配项目时在发送提示词前停止。 |
+| 显式指定项目 | 先用 `antigravity_inspect(action="projects")`（可按 `cwd` 筛选）查出项目，再传 `project_id` 启动；列表自动排除内部边车项目并统计跳过项。 |
 
-可通过 `conversation_scope`、`project_id`、`project_matched` 和 `project_resolution` 核对本次对话的项目归属。
+### 自然语言选模型与目录刷新
 
-`antigravity_inspect` 还支持 `status` 和 `conversations`。如果精简日志截短了最终正文，桥接会从完整日志中查找同一轮的对应步骤。回复超过 200,000 个字符时，返回 `reply_truncated: true`。若上一条消息是否送达尚不确定，下次续聊会先核查桌面端状态和上轮日志。无法确认结束时返回 `busy`，不会自动重发上一条消息。
+在 **高级设置 → 反向调用** 中可设定新对话的默认模型：
 
-`antigravity_control(action="cancel")` 只停止等待。要中断已经提交到桌面端的任务，请在 Antigravity 中停止该任务。
+- 选择 **自动分配（未指定具体模型）** 会保存 `null`，桥接向 Desktop 发送 `pro` 路由（由服务端分配，不跟随桌面端界面当前选项）。
+- 常用模型默认展示 **Gemini 4 Neon / Carbon / Hydrogen** 以及 **Claude Opus 5.5 / Sonnet 5.5**；只有新对话首轮请求具体 ID 且最终回复精确命中时，新模型才会获得“桥接已验证”标记。
+- 企业版模型、Orchestrator 及其他发现项默认折叠，勾选 **显示企业版及其他参考模型** 即可在本地展开（实际访问权限取决于账号套餐与管理员设置，见 [Antigravity 模型说明](https://antigravity.google/docs/models.md) 与 [企业版型号及档位](https://antigravity.google/docs/business/models/)）。
 
-### 选择反向调用模型
+在 Codex 中发起任务时，可以直接用中英文自然语言指定模型和思考等级（仅解析 `model` 与 `effort` 参数，不会从任务正文猜选）：
 
-在**高级设置 → 反向调用**中为新对话设置默认模型。选择**自动分配（未指定具体模型）**会保存 `advanced.reverse_model: null`，桥接向 Desktop 发送 `pro`，由服务端分配实际模型，不跟随桌面端界面当前选择。单次调用的 `model` 优先。续聊沿用原对话，不会重新设置模型。
-
-常用模型包括 Gemini 4 Neon、Carbon、Hydrogen 和 Claude Opus 5.5、Sonnet 5.5。新对话首次请求具体 ID 并且最终回复报告相同 ID 时，桥接才标记“桥接已验证”。勾选**显示企业版及其他参考模型**即可在本地展开企业版型号、Orchestrator 和其他已发现的模型。目录只能提供候选，实际权限取决于账号、套餐和管理设置。详见 [Antigravity 模型说明](https://antigravity.google/docs/models.md)和[企业版型号及档位](https://antigravity.google/docs/business/models/)。
-
-| `antigravity_start` 参数 | 发给 Desktop 的模型 |
+| `antigravity_start` 参数示例 | 发给 Desktop 的模型 |
 |---|---|
 | `"model": "Neon 超高"` 或 `"model": "Neon", "effort": "extra"` | `gemini-4-neon-xhigh` |
-| `"model": "Carbon 高"` | `gemini-4-carbon-high`。Carbon 当前只列出低、中、高三档。 |
-| `"model": "Claude Opus 5.5"` | `claude-opus-5-5-medium`。使用目录默认档时会写入 `notices`。 |
+| `"model": "Carbon 高"` | `gemini-4-carbon-high`（Carbon 当前支持低、中、高三档） |
+| `"model": "Claude Opus 5.5"` | `claude-opus-5-5-medium`（未指定等级时用目录默认档并写入 `notices`） |
 | `"model": "Sonnet", "effort": "高"` | `claude-sonnet-5-5-high` |
-| 只传 `"effort": "低"` | 在已保存的系列中切换为低档。自动分配时需同时指定系列。 |
+| 仅传 `"effort": "低"` | 在控制台已选模型系列内切换为低档（自动分配时需同时指定系列） |
 
-本次实测中，Desktop 为 Claude Opus 5.5 和 Sonnet 5.5 列出的可用档位均为低、中、高。随包目录提供这三档，默认选中档。解析器和控制台仍支持最大档 `max`，与超高档 `xhigh` 分开处理。只有目录中列出 `max` 的系列才会显示该选项。
+本次桌面端实测中，Claude Opus 5.5 与 Sonnet 5.5 开放低、中、高三档，随包目录同步提供这三档（默认中档）；解析器与控制台同时保留独立的 `max`（最大档）支持，与 `xhigh`（超高档）分开处理，目录列出 `max` 的未来系列可直接显示与解析。遇到歧义（如仅传 `"Gemini 4"`）会返回 `ambiguous_model` 候选列表而不乱猜；未知新模型可直接传完整 ID（省略 `effort`）透传。若 Desktop 明确拒绝某模型或档位，桥接可附带 `suggested_models` 建议，不会自动改选或重发。
 
-请把模型要求放在 `model` 和 `effort` 字段里，桥接不会从任务正文猜选。遇到歧义会返回 `ambiguous_model` 和候选名称。未知系列请刷新清单或直接传完整 ID，省略 `effort`。API 也接受单独传入 `pro`、`flash` 或 `flash_lite`。若 Desktop 明确拒绝某个模型或档位，桥接可返回 `suggested_models`，不会自动改选或重发。
+**按需更新模型清单（无需升级插件）**：
+- 打开控制台和启动新对话均只读本地缓存，不触发联网或磁盘扫描。
+- 点击控制台 **刷新模型清单**（或调用 `inspect` 传 `refresh: true, scan_history: true`）时：请求[本仓库模型目录](https://github.com/kks2385/codex-app-bridge/blob/main/catalog/reverse-models.json)与可选 `agy --output-format json models`（各限 5 秒，失败自动保留上次有效快照或随包基线，可用 `CODEX_BRIDGE_MODELS_CATALOG_URL` 指向可信 HTTPS 副本），并读取最近最多 30 份桌面端精简日志末尾 128 KiB（仅记录模型 ID 与时间，不存正文或路径，过滤 `*-tiered-*` 内部路由变体）。
 
-`antigravity_wait` 保留 `model_requested`、最终步骤的 `model_reported` 和本轮去重的 `models_observed`。用 `model_source` 区分本次指定、控制台默认和自动分配，用 `effort_source` 区分本次指定、控制台和目录默认档。续聊中的来源指创建对话时的选择。按 `model_match_status` 判断是否一致，`exact` 和 `mismatch` 对应 `model_match` 的真和假，`auto_routed` 与 `unreported` 对应 `null`。回执保留原始路由 ID。即使正文从完整日志补回，`usage` 仍只包含最终步骤报告的 `input_tokens`、`cache_read_tokens` 和 `output_tokens`。
+---
 
-### 更新模型清单
+## 进阶与技术参考
 
-- `antigravity_inspect(action="models")` 默认返回常用和本机精确验证的新模型。加 `include_reference: true` 查看参考项。控制台通过 `codex_app_inspect(action="reverse_models")` 读取完整分组，边车离线时也能使用。打开控制台和发起任务只读本地目录。
-- `refresh: true` 请求[仓库模型目录](https://github.com/kks2385/codex-app-bridge/blob/main/catalog/reverse-models.json)，若安装了 CLI，还会执行 `agy --output-format json models`，分别限时 5 秒。远端完整快照通过校验后保存在 `reverse-catalog.json`。桥接按修订号选用最新有效版本。GitHub Raw 不可达时会保留上次快照，没有快照时使用随包目录。维护者可用 `CODEX_BRIDGE_MODELS_CATALOG_URL` 指向可信的 HTTPS 副本。
-- `scan_history: true` 读取最近最多 30 份桌面端精简日志，每份只读末尾 128 KiB。历史证据只保存模型 ID 和时间，存入 `reverse-models.json`。旧版确认记录按使用历史处理。内部路由变体不进入下拉或自然语言候选。
-- 控制台的**刷新模型清单**同时执行这两项操作。CLI 账号可能与桌面端不同。反向对话始终由 Desktop 执行。
+### 工具清单与权限边界
 
-也可以在已安装的插件目录中执行以下命令。启用和停用命令会修改托管配置块。边车服务需在桌面端单独停用。
+不支持 UI 扩展的客户端可见 9 个正向工具；支持 MCP Apps 或 Antigravity UI 扩展的客户端额外获得 `codex_app_console`（传入 `{}` 打开 `ui://codex-app-bridge/console.html`）：
+
+| 工具 | 用途 |
+|---|---|
+| `codex_app_start` | 发起新 Codex 任务（支持 `prompt`、`cwd`、`title`、`ephemeral`、`images` 等）。 |
+| `codex_app_continue` | 续聊指定 `thread_id`，自动继承其草稿绑定。 |
+| `codex_app_wait` | 后台等待 `job_id` 直至结束并回收完整结果。 |
+| `codex_app_control` | 向运行中普通任务发 `steer` 追加指令，或 `cancel` 取消任务。 |
+| `codex_app_review` | 在独立上下文中发起原生代码审查（`uncommitted`、`base_branch`、`commit`、`custom`）。 |
+| `codex_app_revert` | 两步预览（`preview`）并确认（`confirm` + `target_turn_id`）撤回最近一轮对话。**只改对话历史，磁盘文件不变。** |
+| `codex_app_draft` | 管理隔离草稿（`list`、`diff`、`apply`、`discard`）。 |
+| `codex_app_inspect` | 前台查询 `jobs`、`doctor`、`reverse_status`、`reverse_models`、`models`、`rate_limits`、`threads`、`thread_read`。 |
+| `codex_app_preferences` | 读写或重置本地偏好，启用或停用反向桥接注册。 |
+
+默认权限固定为 `sandbox="read-only"` 与 `approval_policy="never"`，无头桥接会拒绝交互式审批请求；允许修改文件必须显式传入 `sandbox="workspace-write"`（关闭界面上的“写入前确认”不会放宽沙箱权限）。
+
+### 运行机制与协议细节
+
+- **前台握手 + 后台等待**：`start`、`continue`、`review` 省略 `wait_seconds` 时在前台握手返回（最多等待 15 秒）；确认持久线程后代理立即输出 `deep_link`，例如 [在 Codex 中打开](codex://threads/01900000-0000-7000-8000-000000000001)（此处为合成示例 ID）。若任务仍在运行，代理仅调用一次不限时的 `codex_app_wait(job_id=…)` 并结束本轮。首个不限时 waiter 默认拥有取消权；只想旁观可使用 `inspect` 或 `cancel_on_abort=false`。同进程重试可用相同 `client_request_key` 与相同执行参数找回原任务。默认总超时 43,200 秒（可设 10–43,200 秒）、空闲超时 1,200 秒（可设 60–7,200 秒），追加指令不延长总时限。
+- **写锁冲突与延迟归档**：返回 `locked` 表示本轮尚未启动（桌面端切换标签后仍可能短时占锁）。默认先询问用户选择**重试原对话**（`fork_policy="never"`）或**创建分支并继续**（`fork_policy="force"` 并带 `last_turn_id`）；也可在偏好中设为 `auto_fork_and_archive` 或 `never_fork`（旧参数 `fork_on_lock` 仍可单独兼容）。派生成功后会自动尝试归档由桥接创建的原线程；若暂时受阻，在后续任务结束且原线程空闲未变时自动重试（打开控制台不触发归档）。返回 `busy` 表示已有活动任务或清理流程占用该线程。
+- **反向回执与续聊细节**：`antigravity_wait` 返回工作区归属字段（`conversation_scope`、`project_id`、`project_matched`、`project_resolution`）以及模型回执字段（`model_requested`、`model_reported`、`models_observed`、`model_source`、`effort_source`、`model_match`、`model_match_status`：`exact / mismatch / auto_routed / unreported`）。即使长回复正文从完整日志补回，`usage` 仍仅统计最终回复步骤的有效 `input_tokens`、`cache_read_tokens` 和 `output_tokens`；正文超 200,000 字符时返回 `reply_truncated: true`。上一条续聊送达不确定时，下次续聊会先核对桌面端状态与日志，无法确认完成时返回 `busy` 而绝不自动重发。`antigravity_control(action="cancel")` 仅停止桥接等待，已在桌面端运行的任务需在 Antigravity 内手动停止。
+- **反向注册命令行（可选）**：在已安装插件目录中也可直接执行以下命令（停用边车服务需在桌面端单独操作）：
 
 ```sh
 node scripts/codex-app-mcp.mjs --reverse-status --json
@@ -134,23 +145,28 @@ node scripts/codex-app-mcp.mjs --enable-reverse
 node scripts/codex-app-mcp.mjs --disable-reverse
 ```
 
-边车服务仅监听本机回环地址，使用随机令牌验证请求，并读取对应的桌面对话记录。无需单独安装 `agy`。收到带有 `[Codex Reverse Delegation]` 标记的任务时，代理应直接作答。正向调用启动的 Codex 子进程会停用反向工具。用户独立发起的对话可同时运行。
+边车服务仅监听本机回环地址并校验随机 Bearer 令牌，无需单独安装 `agy`。API 层仍兼容单独传入 `pro`、`flash` 或 `flash_lite`。
 
-## 本地数据和故障排查
+---
 
-请妥善保管 `PLUGIN_DATA` 目录，其中包含偏好设置、线程归属记录、草稿、反向对话元数据，以及含本地令牌的连接文件。`jobs-snapshot.json` 在进程之间共享数量有限的任务摘要，包括标题、当前活动、任务 ID 和所属进程号。摘要中不保存任务提示词、回复正文或请求键。任务结束后，原进程通常保留结果 30 分钟。重启后可用 `thread_read` 查看持久对话历史。控制任务和获取完整结果需要原进程仍在运行。
+## 本地数据与故障排查
 
-若找不到控制台，请检查插件是否启用、客户端是否支持 MCP Apps。如果无法打开线程，可复制链接并检查 Codex 桌面应用的 URL 注册情况。反向连接失败时，请检查边车服务、项目注册和桌面端安装情况。只使用正向功能时可不启用反向桥接。
+- **妥善保管 `PLUGIN_DATA`**：存放偏好设置、线程归属、`reverse-catalog.json`、`reverse-models.json`、草稿仓库与恢复副本、反向会话元数据以及含本机令牌的连接文件。跨进程共享的 `jobs-snapshot.json` 仅保留有限摘要（标题、活动状态、任务 ID、所属进程号），不保存提示词、回复正文或请求键。
+- **结果保留与重启恢复**：已结束任务在原进程中默认保留 30 分钟；桥接重启后可用 `codex_app_inspect(action="thread_read")` 找回持久线程历史，追加指令与取消需要原进程仍在运行。
+- **常见问题**：找不到控制台请检查插件是否启用及客户端是否支持 MCP Apps；链接无法拉起桌面端请复制链接并检查 Codex Desktop 的 URL 处理程序注册；反向连接失败请核对 **Codex Reverse Bridge** 边车状态与项目登记目录。
 
-## 开发与验证
+---
 
-在源码目录中使用 Node.js 和 Git 执行以下命令。测试使用临时仓库、模拟的 Codex 和桌面服务，并用测试程序替代系统链接处理程序。发行包包含运行脚本、边车服务、控制台、示例、文档和许可证，排除测试、打包脚本和本地状态。
+## 开发、验证与目录巡检
+
+在源码目录使用 Node.js 与 Git 运行全量离线测试与发行包校验（使用临时仓库、模拟 Codex/Desktop 服务与链接桩程序）：
 
 ```sh
 node --test
 node scripts/pack-release.mjs --check
 ```
 
-仓库工作流每周一、周四 UTC 02:17 巡检四个公开来源，也可手动触发。巡检只维护一条带固定标记的 Issue，由维护者审核后更新目录并递增 `revision`。在源码目录执行 `node scripts/check-reverse-models.mjs` 只读取公开资料并输出报告。发行包不包含巡检脚本和工作流。
+- **发行包校验**：重新读取 `dist/codex-app-bridge-2.0.0.zip`，核对 26 个运行时文件清单、解压内容、CRC32、JSON 清单与隐私规则（自动排除测试、巡检脚本、打包脚本与本地状态）。
+- **模型目录定期巡检**：仓库内置 GitHub Actions 工作流于每周一、周四 UTC 02:17（北京时间 10:17）自动巡检四个官方公开数据源（也支持手动触发），有变化时只维护同一条带固定标记的审核 Issue，由维护者核对更新 `catalog/reverse-models.json` 并递增 `revision`。源码目录可执行 `node scripts/check-reverse-models.mjs` 查看只读巡检报告。
 
-打包检查会重新读取 `dist/codex-app-bridge-2.0.0.zip`，核对文件清单、内容、CRC32、配置文件和隐私信息。另见[协作示例](examples/pm-codex-workflow.zh-CN.md)和[代理规则](rules/AGENTS.md)。
+另见：[PM—Codex 协作示例](examples/pm-codex-workflow.zh-CN.md) · [代理内置规则](rules/AGENTS.md)
