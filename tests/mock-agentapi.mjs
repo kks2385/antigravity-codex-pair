@@ -10,4 +10,8 @@ const response = await fetch("http://" + process.env.ANTIGRAVITY_LS_ADDRESS + "/
   method: "POST", headers: { "x-antigravity-csrf-token": process.env.ANTIGRAVITY_CSRF_TOKEN },
   body: JSON.stringify({ conversationId, prompt, project: process.env.ANTIGRAVITY_PROJECT_ID ?? null }), redirect: "error",
 });
-assert(response.ok);
+if (!response.ok) {
+  // Error text after launch cannot prove a spawn failure and must stay out of MCP results.
+  console.error("mock agentapi ENOENT after launch", prompt);
+  process.exitCode = 1;
+}

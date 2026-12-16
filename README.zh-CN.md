@@ -2,7 +2,7 @@
 
 [English](README.md) · [版本下载](https://github.com/kks2385/antigravity-codex-bridge/releases) · [更新记录](CHANGELOG.md) · [MIT 许可证](LICENSE)
 
-**2.1.0 版**在 Antigravity 桌面端与本机 Codex 之间建立双向协作通道：你可以在 Antigravity 中把重任务交给 Codex 并在 Codex 桌面端实时旁观，也可以在 Codex 中反向发起、续聊 Antigravity 桌面对话。两端各自保留原生对话历史，由发起方协调后续轮次。
+**2.1.1 版**在 Antigravity 桌面端与本机 Codex 之间建立双向协作通道：你可以在 Antigravity 中把重任务交给 Codex 并在 Codex 桌面端实时旁观，也可以在 Codex 中反向发起、续聊 Antigravity 桌面对话。两端各自保留原生对话历史，由发起方协调后续轮次。
 
 ## 主要功能
 
@@ -21,7 +21,7 @@
 
 环境要求：支持插件的 Antigravity 桌面端、Node.js 18 或更高版本（建议 20 以上），以及已在本机登录的 Codex CLI（`@openai/codex`）。隔离草稿需要 Git；控制台需要客户端支持 MCP Apps；从链接直接跳转线程需要 Codex 桌面应用已注册 URL 处理程序。
 
-1. 从 [GitHub Releases](https://github.com/kks2385/antigravity-codex-bridge/releases) 下载 `antigravity-codex-bridge-2.1.0.zip`（或自行克隆/打包）。新建 `~/.gemini/config/plugins/antigravity-codex-bridge` 目录（Windows 为 `%USERPROFILE%\.gemini\config\plugins\antigravity-codex-bridge`）。
+1. 从 [GitHub Releases](https://github.com/kks2385/antigravity-codex-bridge/releases) 下载 `antigravity-codex-bridge-2.1.1.zip`（或自行克隆/打包）。新建 `~/.gemini/config/plugins/antigravity-codex-bridge` 目录（Windows 为 `%USERPROFILE%\.gemini\config\plugins\antigravity-codex-bridge`）。
 2. 将压缩包解压到该目录，确保 `plugin.json` 直接位于 `antigravity-codex-bridge` 根目录。升级前请先等待运行中的任务结束，并保留插件数据目录（尤其是未应用的草稿与恢复文件）。
 3. 在 Antigravity 的 **Customizations / Plugins** 中启用插件并重新加载 Antigravity，然后进入插件目录运行体检命令：
 
@@ -78,6 +78,40 @@ node scripts/codex-app-mcp.mjs --doctor --json
 1. 在控制台 **高级设置 → 反向调用** 中确认 **在 Codex config.toml 中启用**，桥接会在 `CODEX_HOME/config.toml`（默认 `~/.codex/config.toml`）中写入受管 `mcp_servers.antigravity_bridge` 配置块并保留其余内容（若已有同名配置会先报冲突）。
 2. 在 Antigravity 桌面端打开 **Automations / Sidecars**（`sidecar://dashboard`），开启 **Codex Reverse Bridge**。
 3. 重载 Codex 客户端后，即可在 Codex 中通过 `antigravity_start` / `antigravity_wait` / `antigravity_continue` 与 Antigravity 桌面端协作。
+
+### 在同一个桌面对话中连续提问
+
+同一任务的追问、修改和复核，默认保留 **`conversation_id`**，调用 `antigravity_continue`。每次调用 `antigravity_start` 都会新建独立对话。只有开始新话题，或用户明确要求切换模型或项目且原对话无法满足时，才需要新建。
+
+桥接为每轮成功提交的消息分配一个新的 **`job_id`**，供 `antigravity_wait` 和 `antigravity_control` 使用。下表示例中的 `C1` 和 `J1` 至 `J3` 代表桥接实际返回的 ID。每轮收到回复后，再发送下一条消息。
+
+| 轮次 | 发送消息 | 等待回复 |
+|---|---|---|
+| 第一轮 | `antigravity_start(title="版本发布计划", prompt="拟一份版本发布计划。")` 返回 `C1` 和 `J1` | `antigravity_wait(job_id="J1")` |
+| 第二轮 | `antigravity_continue(conversation_id="C1", prompt="补充回滚步骤。")` 返回 `C1` 和 `J2` | `antigravity_wait(job_id="J2")` |
+| 第三轮 | `antigravity_continue(conversation_id="C1", prompt="概括修订后的计划。")` 返回 `C1` 和 `J3` | `antigravity_wait(job_id="J3")` |
+
+续聊沿用原对话的模型和项目设置。需要查看同一项目中的其他目录或文件时，在 `prompt` 中写明具体要求。若 `continue` 提示误传了新建对话专用的参数，本次消息尚未发送。确认原设置仍能满足要求后，去掉这些参数，用原对话 ID 重试。
+
+### 找回对话与处理异常
+
+忘记对话 ID 时，先调用 `antigravity_inspect(action="conversations")`。列表按最近活动时间降序排列，可结合标题、项目、子目录 `relative_dir` 和时间辨认原对话。有多个可能的目标时，请用户确认。新建时建议提供不含敏感信息的简短标题。桥接将标题整理为单行，最多保留 120 个字符。未指定时默认使用 `Codex delegation`，不会截取提示词作为标题。旧记录的标题可能为空。若某条记录显示 `scope_unavailable`，请在桌面端核实该对话所属的项目。
+
+重试前先查看返回的 `next_action`。任务仍为 `running` 时，可以用原 `job_id` 继续等待。取消等待后，已提交的任务仍可能在桌面端运行。
+
+| 错误码 | 处理方式 |
+|---|---|
+| `conversation_busy` | 当 `can_wait` 为真时，将 `active_job_id` 作为 `job_id` 传给 `antigravity_wait`。否则查看桌面端，等原对话空闲后再续聊。 |
+| `unknown_conversation` | 用 `inspect` 找回桥接创建的对话 ID，核对是否误用了任务 ID，或切换了插件数据目录。 |
+| `unknown_job` | 边车重启或任务过期会使任务 ID 失效，原对话可能仍在。查询对话列表，并在桌面端核实上一轮的结果。 |
+| `agentapi_unavailable` | 发送程序未能启动。检查可执行文件和权限，修复后在原对话中重试。 |
+| `delivery_uncertain` | 在桌面端检查原对话，避免自动重发或另开对话。下次续聊时，桥接会先核实上一轮是否结束。 |
+
+### 可选的 Codex 规则
+
+如需在项目中明确约定委派方式，可以将以下内容加入项目规则。启用反向桥接不会修改用户的 Codex 规则。
+
+> 同一任务默认保留 `conversation_id`，用 `antigravity_continue` 续聊，并用每轮新的 `job_id` 等待回复。找不到对话 ID 时，先调用 `antigravity_inspect(action="conversations")`，无法唯一确定时请用户确认。仅在开始独立话题，或用户明确要求切换模型或项目且必须新建时，使用 `antigravity_start`。遇到忙碌、失败或送达不确定时，先核实原对话，禁止通过新建对话绕过异常。
 
 ### 工作区匹配方式
 
@@ -168,7 +202,7 @@ node --test
 node scripts/pack-release.mjs --check
 ```
 
-- **发行包校验**：重新读取 `dist/antigravity-codex-bridge-2.1.0.zip`，核对 26 个运行时文件清单、解压内容、CRC32、JSON 清单与隐私规则（自动排除测试、巡检脚本、打包脚本与本地状态）。
+- **发行包校验**：重新读取 `dist/antigravity-codex-bridge-2.1.1.zip`，核对 26 个运行时文件清单、解压内容、CRC32、JSON 清单与隐私规则（自动排除测试、巡检脚本、打包脚本与本地状态）。
 - **模型目录定期巡检**：仓库内置 GitHub Actions 工作流于每周一、周四 UTC 02:17（北京时间 10:17）自动巡检四个官方公开数据源（也支持手动触发），有变化时只维护同一条带固定标记的审核 Issue，由维护者核对更新 `catalog/reverse-models.json` 并递增 `revision`。源码目录可执行 `node scripts/check-reverse-models.mjs` 查看只读巡检报告。
 
 另见：[PM—Codex 协作示例](examples/pm-codex-workflow.zh-CN.md) · [代理内置规则](rules/AGENTS.md)

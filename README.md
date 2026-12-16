@@ -2,7 +2,7 @@
 
 [简体中文](README.zh-CN.md) · [Releases](https://github.com/kks2385/antigravity-codex-bridge/releases) · [Changelog](CHANGELOG.md) · [MIT](LICENSE)
 
-**Version 2.1.0** connects Antigravity Desktop and local Codex in both directions: delegate heavy tasks from Antigravity to Codex and watch them live in the Codex app, or start and continue Antigravity Desktop conversations from Codex. Each product keeps its own native conversation history while the initiating side coordinates follow-up turns.
+**Version 2.1.1** connects Antigravity Desktop and local Codex in both directions: delegate heavy tasks from Antigravity to Codex and watch them live in the Codex app, or start and continue Antigravity Desktop conversations from Codex. Each product keeps its own native conversation history while the initiating side coordinates follow-up turns.
 
 ## Key features
 
@@ -21,7 +21,7 @@
 
 Requirements: Antigravity Desktop with plugin support, Node.js 18 or later (20+ recommended), and a signed-in local Codex CLI (`@openai/codex`). Git is required for isolated drafts; the console requires MCP Apps support; native deep links require a registered Codex Desktop URL handler.
 
-1. Download `antigravity-codex-bridge-2.1.0.zip` from [GitHub Releases](https://github.com/kks2385/antigravity-codex-bridge/releases) (or clone/build from source). Create `~/.gemini/config/plugins/antigravity-codex-bridge` (`%USERPROFILE%\.gemini\config\plugins\antigravity-codex-bridge` on Windows).
+1. Download `antigravity-codex-bridge-2.1.1.zip` from [GitHub Releases](https://github.com/kks2385/antigravity-codex-bridge/releases) (or clone/build from source). Create `~/.gemini/config/plugins/antigravity-codex-bridge` (`%USERPROFILE%\.gemini\config\plugins\antigravity-codex-bridge` on Windows).
 2. Extract the archive so `plugin.json` sits directly inside `antigravity-codex-bridge`. Before upgrading, let active jobs finish and preserve existing plugin data (especially drafts and recovery files).
 3. Enable the plugin in **Customizations / Plugins**, reload Antigravity, and run the built-in health checks from the plugin directory:
 
@@ -78,6 +78,40 @@ Skip this section if you only use forward Antigravity → Codex tasks.
 1. In the console under **Advanced settings → Reverse bridge**, confirm **Enable in Codex config.toml**. This adds a managed `mcp_servers.antigravity_bridge` block in `CODEX_HOME/config.toml` (default `~/.codex/config.toml`) while preserving surrounding config and reporting any conflict.
 2. In Antigravity Desktop, open **Automations / Sidecars** (`sidecar://dashboard`) and enable **Codex Reverse Bridge**.
 3. Reload Codex, then use `antigravity_start`, `antigravity_wait` and `antigravity_continue` from Codex.
+
+### Continue a Desktop conversation
+
+For follow-ups on the same task, keep the **`conversation_id`** and call `antigravity_continue`. Each `antigravity_start` creates an independent Desktop chat. Use it for a new topic or when the user explicitly requests a model or project change the original chat cannot support.
+
+Each submitted turn has a new **`job_id`** for `antigravity_wait` and `antigravity_control`. In this example, `C1` and `J1` through `J3` stand for the IDs returned by the bridge. Wait for each reply before sending the next message.
+
+| Turn | Submit the message | Wait for the reply |
+|---|---|---|
+| 1 | `antigravity_start(title="Release plan", prompt="Draft a release plan.")` returns `C1` and `J1` | `antigravity_wait(job_id="J1")` |
+| 2 | `antigravity_continue(conversation_id="C1", prompt="Add rollback steps.")` returns `C1` and `J2` | `antigravity_wait(job_id="J2")` |
+| 3 | `antigravity_continue(conversation_id="C1", prompt="Summarize the revised plan.")` returns `C1` and `J3` | `antigravity_wait(job_id="J3")` |
+
+Follow-ups retain the chat's model and project settings. Mention other files or folders in the same project in `prompt`. If `continue` rejects creation-only fields, the message has not been sent. Remove the fields and retry with the same ID if the original settings still meet the request.
+
+### Find a chat or recover a turn
+
+When an ID is missing, call `antigravity_inspect(action="conversations")`. The bridge lists chats by latest activity. Check the title, project, `relative_dir` when present, and time. Ask the user if several chats match. Give new chats a short, non-sensitive title. The bridge stores up to 120 characters on one line, defaults to `Codex delegation` and never copies the prompt into the title. Older entries may have a null title. If a row reports `scope_unavailable`, verify that chat's project in Desktop.
+
+Read `next_action` before retrying. A `running` job can be checked again with the same `job_id`. Cancelling the wait leaves submitted Desktop work under Desktop control.
+
+| Error code | What to do |
+|---|---|
+| `conversation_busy` | When `can_wait` is true, pass `active_job_id` to `antigravity_wait` as `job_id`. Otherwise check Desktop and wait for the original chat to become idle. |
+| `unknown_conversation` | Recover the bridge-created chat ID with `inspect`. Check whether you supplied a job ID or switched plugin data directories. |
+| `unknown_job` | A sidecar restart or job expiry can invalidate the job ID while the chat still exists. Inspect conversations and check the last turn in Desktop. |
+| `agentapi_unavailable` | The sender did not start. Check the executable and permissions, then retry the same conversation. |
+| `delivery_uncertain` | Check the original chat in Desktop. Do not automatically resend or start another chat. The bridge checks the previous turn before accepting another message. |
+
+### Optional Codex rule
+
+You can add this guidance to your project instructions. Enabling the reverse bridge leaves your Codex rules unchanged.
+
+> For the same task, keep `conversation_id` and use `antigravity_continue`. Wait with each new `job_id`. If the chat ID is missing, check `antigravity_inspect(action="conversations")` and ask if the match is unclear. Reserve `antigravity_start` for an independent topic or an explicit model or project change that requires a new chat. Never create a chat to bypass a busy, failed or uncertain turn.
 
 ### Workspace matching
 
@@ -168,7 +202,7 @@ node --test
 node scripts/pack-release.mjs --check
 ```
 
-- **Release check**: Re-reads `dist/antigravity-codex-bridge-2.1.0.zip` to verify all 26 runtime files, decompression, CRC32, JSON manifests and privacy constraints (excluding tests, build/patrol scripts, CI and local state).
+- **Release check**: Re-reads `dist/antigravity-codex-bridge-2.1.1.zip` to verify all 26 runtime files, decompression, CRC32, JSON manifests and privacy constraints (excluding tests, build/patrol scripts, CI and local state).
 - **Scheduled model patrol**: A repository GitHub Actions workflow checks four public Antigravity sources every Monday and Thursday at 02:17 UTC (plus manual runs) and maintains a single marked review issue. Maintainers review changes, update `catalog/reverse-models.json` and increment `revision`. Run `node scripts/check-reverse-models.mjs` locally for a read-only report.
 
 See also: [PM–Codex workflow example](examples/pm-codex-workflow.md) · [Agent usage rules](rules/AGENTS.md)

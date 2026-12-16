@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Antigravity Codex Bridge v2.1.0 runs ephemeral and persistent turns through Codex app-server over stdio.
+// Antigravity Codex Bridge v2.1.1 runs ephemeral and persistent turns through Codex app-server over stdio.
 
 import { spawn, execFile } from "node:child_process";
 import crypto from "node:crypto";
@@ -172,7 +172,7 @@ function spawnAppServer(launch, cwd) {
 
 const SERVER_INFO = {
   name: "antigravity-codex-bridge",
-  version: "2.1.0",
+  version: "2.1.1",
 };
 const CLIENT_INFO = { ...SERVER_INFO, title: "Antigravity Codex Bridge" };
 

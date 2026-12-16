@@ -22,11 +22,17 @@ export function daemonRequest(method, args, timeout = 20000, signal) {
           const parsed = JSON.parse(data);
           if (res.statusCode === 200) return resolve(parsed);
           const failure = new Error(parsed.error || offline);
-          if (typeof parsed.error_code === "string") {
+          if (typeof parsed.error_code === "string" && /^[a-z][a-z0-9_]{0,63}$/.test(parsed.error_code)) {
             failure.details = { error_code: parsed.error_code };
             for (const key of ["candidates", "suggested_models", "supported_efforts"]) {
               if (Array.isArray(parsed[key])) failure.details[key] = parsed[key];
             }
+            for (const key of ["conversation_id", "active_job_id"]) {
+              if (typeof parsed[key] === "string" && /^[\w-]{1,160}$/.test(parsed[key])) failure.details[key] = parsed[key];
+            }
+            if (parsed.can_wait === true && failure.details.active_job_id) failure.details.can_wait = true;
+            if (typeof parsed.next_action === "string" && parsed.next_action.length <= 512 &&
+                !/[\p{Cc}\u2028\u2029]/u.test(parsed.next_action)) failure.details.next_action = parsed.next_action;
           }
           reject(failure);
         } catch { reject(new Error("Invalid Desktop sidecar response.")); }

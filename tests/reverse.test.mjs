@@ -86,6 +86,7 @@ test("forward child guard is scoped and applies the configuration override only 
   assert.equal(new Set(guards.map(x=>x.chain)).size,3);
   f.env.CODEX_AGY_BRIDGE_ORIGIN = "antigravity";
   const blocked = await f.connect(true);
+  assert(!Object.hasOwn(blocked.handshake, "instructions"));
   assert.deepEqual((await blocked.rpc("tools/list")).tools,[]);
   assert.match((await blocked.data("start",{cwd:f.dir,prompt:"call back"},{error:true})).message,/Recursion guard/);
   f.env.CODEX_AGY_BRIDGE_ORIGIN = "";
@@ -93,6 +94,58 @@ test("forward child guard is scoped and applies the configuration override only 
   assert.equal((await independent.rpc("tools/list")).tools.length,5);
   const offline = await independent.data("inspect",{action:"status"},{error:true});
   assert.match(offline.message,/Open Antigravity Desktop.*Codex Reverse Bridge.*sidecar:\/\/dashboard/);
+});
+
+test("reverse discovery explains how to continue, wait, recover a chat and limit model scans", async t => {
+  const client = await fixture(t).connect(true);
+  const { instructions } = client.handshake;
+  assert(instructions.length <= 512);
+  assert.match(instructions, /^.{0,75}antigravity_continue.*conversation_id/);
+  assert.match(instructions, /antigravity_start only.*new topic.*model.*project/);
+  assert.match(instructions, /job_id.*antigravity_wait.*antigravity_control/);
+  assert.match(instructions, /antigravity_inspect\(action="conversations"\).*first/);
+  assert.match(instructions, /never.*busy.*fail.*uncertain/i);
+
+  const { tools } = await client.rpc("tools/list");
+  const byName = Object.fromEntries(tools.map(tool => [tool.name, tool]));
+  const expected = {
+    start: [["prompt"], /new independent.*antigravity_continue.*antigravity_wait/i],
+    continue: [["conversation_id", "prompt"], /default.*follow-ups.*conversation_id.*model.*project/i],
+    wait: [["job_id"], /running.*same job_id.*conversation_id.*antigravity_continue/],
+    control: [["job_id", "action"], /wait only.*still run/i],
+    inspect: [["action"], /conversations.*recover.*conversation_id.*explicit request/i],
+  };
+  assert.equal(tools.length, Object.keys(expected).length);
+  for (const [name, [required, guidance]] of Object.entries(expected)) {
+    const { description, inputSchema } = byName["antigravity_" + name];
+    assert.match(description, guidance);
+    assert.deepEqual(inputSchema.required, required);
+    assert.equal(inputSchema.additionalProperties, false);
+    for (const [field, spec] of Object.entries(inputSchema.properties)) {
+      if (field !== "action") assert(spec.description?.trim(), name + "." + field);
+    }
+  }
+  const start = byName.antigravity_start.inputSchema.properties;
+  assert.match(start.title.description, /120/);
+  assert.match(start.model.description, /refresh only on explicit request/i);
+  assert.match(byName.antigravity_continue.inputSchema.properties.conversation_id.description, /reuse across turns/i);
+  assert.match(byName.antigravity_wait.inputSchema.properties.wait_seconds.description, /0.*without waiting/);
+});
+
+test("continue reports all creation-only fields before sending and still rejects unrelated invalid input", async t => {
+  const { data } = await fixture(t).connect(true);
+  const reject = args => data("continue", { conversation_id: "chat", prompt: "sensitive", ...args }, { error: true });
+  const fields = { model: "Neon", effort: "high", cwd: "private-path", project_id: "private-project", require_project: true, title: "private-title" };
+  for (const extra of [{ model: "Neon" }, fields]) {
+    const { message } = await reject(extra);
+    for (const key of Object.keys(extra)) assert(message.includes(key));
+    assert.match(message, /not sent.*model and project.*remove.*retry antigravity_continue.*same conversation_id/i);
+    assert.match(message, /directories.*prompt.*antigravity_start.*explicitly.*model or project/i);
+    assert.doesNotMatch(message, /sensitive|private-|Neon/);
+  }
+  assert.equal((await reject({ other: true })).message, "Invalid other");
+  assert.equal((await reject({ timeout_seconds: 0 })).message, "Invalid timeout_seconds");
+  assert.equal((await reject({ prompt: " " })).message, "Invalid prompt");
 });
 
 function checkScope(data, id, resolution, model = "pro") {
@@ -247,7 +300,7 @@ test("MCP project inspection, field validation, explicit selection and fallback 
     assert.equal((await data("inspect",{action:"status"})).projects_readable, false);
     const saved = await data("inspect",{action:"conversations"});
     assert.equal(saved.conversations.length,4);
-    checkScope(saved.conversations[0],"other","explicit_project",model);
+    checkScope(saved.conversations.find(row => row.conversation_id === explicit.conversation_id),"other","explicit_project",model);
   } finally { await desktop.stop(); }
 });
 
@@ -458,7 +511,8 @@ test("only exact initial selections are confirmed, aliases keep raw Desktop rout
     assert.deepEqual((await list(false)).models.find(row=>row.id===model).sources,["bundled","desktop_observed"]);
     model = undefined;
     assert.equal((await start({model:"Carbon",effort:"高"})).model_match_status,"unreported");
-    assert.equal((await data("inspect",{action:"conversations"})).conversations[0].model_source,"server_auto");
+    const { conversations } = await data("inspect",{action:"conversations"});
+    assert.equal(conversations.find(row => row.conversation_id === auto.conversation_id).model_source,"server_auto");
   } finally { await desktop.stop(); }
 });
 
@@ -743,6 +797,8 @@ test("only the final public answer survives tool calls, transient failures, dela
     };
     const next = await data("continue", { conversation_id:job.conversation_id, prompt:"error only" });
     const failure = await data("wait", {job_id:next.job_id}, {error:true});
+    assert.equal(failure.status, "failed");
+    assert.match(failure.next_action, /check.*Desktop.*do not resend/i);
     assert.match(failure.message,/error without a final reply/);
     assert.equal(failure.reply,undefined);
     assert.equal((await data("inspect",{action:"conversations"})).conversations[0].active,false);
@@ -805,10 +861,160 @@ test("long compact and recovered replies respect the 200,000 character boundary 
     for (const truncated of [true,true,false]) {
       const job = await data("start",{prompt:"limit"});
       const answer = await data("wait",{job_id:job.job_id});
+      const fields = Object.keys(answer);
+      for (const field of ["conversation_id", "job_id", "next_action"]) {
+        assert(fields.includes(field) && fields.indexOf(field) < fields.indexOf("reply"));
+      }
       assert.equal(answer.reply.length,prefix.length);
       assert.equal(answer.reply,prefix);
       assert.equal(answer.reply_truncated,truncated);
     }
+  } finally { await desktop.stop(); }
+});
+
+test("conversation history keeps short titles, ranks activity and isolates an unverifiable legacy scope", async t => {
+  const f = fixture(t);
+  const desktop = await mockDesktop(f);
+  try {
+    const { data } = await f.connect(true);
+    const list = async () => (await data("inspect", { action: "conversations" })).conversations;
+    const create = async options => {
+      const job = await data("start", { prompt: "private text", ...options });
+      await data("wait", { job_id: job.job_id });
+      return job.conversation_id;
+    };
+    const prefix = "Design notes ";
+    const title = prefix + "🌉".repeat(120 - prefix.length);
+    const a = await create({ cwd: desktop.cwd, title: "  Design\r\nnotes\u2028\t" + "🌉".repeat(130) });
+    const b = await create({ cwd: desktop.cwd });
+    const c = await create({});
+    const created = desktop.requests.filter(r => r.url.endsWith("CreateConversation"));
+    assert.deepEqual(created.map(r => r.body.title), [title, "Codex delegation", "Codex delegation"]);
+
+    const state = readJson(desktop.records);
+    const rows = state.conversations;
+    assert.equal(rows[a].title, title);
+    assert.equal(rows[b].title, "Codex delegation");
+    assert.doesNotMatch(JSON.stringify(rows), /private text/);
+    // One older project is recoverable. Another has no verifiable project.
+    for (const id of [b, c]) {
+      delete rows[id].title;
+      delete rows[id].conversation_scope;
+      delete rows[id].project_id;
+    }
+    delete rows[b].updatedAt;
+    rows[c].notices = ["private legacy data"];
+    fs.writeFileSync(desktop.records, JSON.stringify(state));
+    const before = await list();
+    const legacy = before.find(r => r.conversation_id === b);
+    assert.equal(legacy.title, null);
+    assert.equal(legacy.project_id, "child");
+    assert.equal(before.find(r => r.conversation_id === c).error_code, "scope_unavailable");
+    assert.doesNotMatch(JSON.stringify(before), /private|local-test-csrf|Cannot verify|turn_offset/);
+    assert.deepEqual(before.filter(r => !r.error_code).map(r => r.conversation_id), [b, a]);
+
+    let finishTurn;
+    desktop.writeTurn = ({ prompt, line }) => {
+      line(userStep(prompt));
+      finishTurn = () => line(responseStep("done"));
+    };
+    const follow = await data("continue", { conversation_id: a, prompt: "another private question" });
+    const [running] = await list();
+    assert.equal(running.conversation_id, a);
+    assert.equal(running.title, title);
+    assert.equal(running.relative_dir, "sub");
+    assert.equal(running.active, true);
+    assert(running.updatedAt > rows[a].updatedAt && running.updatedAt > rows[b].createdAt);
+    finishTurn();
+    await data("wait", { job_id: follow.job_id });
+    const [done] = await list();
+    assert.equal(done.conversation_id, a);
+    assert.equal(done.active, false);
+    assert(done.updatedAt > running.updatedAt);
+    assert.equal(done.title, title);
+  } finally { await desktop.stop(); }
+});
+
+test("restart expires jobs, ENOENT restores the exact prior turn, and the original chat remains usable", async t => {
+  const f = fixture(t);
+  const desktop = await mockDesktop(f);
+  try {
+    const { data } = await f.connect(true);
+    const first = await data("start", { prompt: "first", title: "Existing chat" });
+    const { conversation_id } = first;
+    await data("wait", { job_id: first.job_id });
+    const follow = (prompt, error = false) => data("continue", { conversation_id, prompt }, { error });
+    const second = await follow("second");
+    await data("wait", { job_id: second.job_id });
+    const prior = readJson(desktop.records);
+    assert(prior.conversations[conversation_id].turn_offset > 0);
+    await desktop.restartSidecar({ CODEX_BRIDGE_AGENTAPI_JS: "",
+      ANTIGRAVITY_AGENTAPI_EXE: path.join(f.dir, "missing-agentapi.exe") });
+    const expired = await data("wait", { job_id: second.job_id }, { error: true });
+    assert.equal(expired.error_code, "unknown_job");
+    assert.match(expired.next_action, /expiry.*does not mean.*deleted.*antigravity_inspect.*conversations/i);
+    const wrong = await data("continue", { conversation_id: second.job_id, prompt: "wrong ID" }, { error: true });
+    assert.equal(wrong.error_code, "unknown_conversation");
+    assert.equal(wrong.conversation_id, second.job_id);
+    assert.match(wrong.next_action, /antigravity_inspect.*conversations.*conversation_id/);
+    const failed = await follow("private message", true);
+    assert.equal(failed.error_code, "agentapi_unavailable");
+    assert.equal(failed.conversation_id, conversation_id);
+    assert.match(failed.message, /not sent/i);
+    assert.match(failed.next_action, /retry antigravity_continue.*same conversation_id/);
+    assert.doesNotMatch(JSON.stringify(failed), /private message|missing-agentapi|local-test-csrf/);
+    assert.deepEqual(readJson(desktop.records), prior);
+    assert.equal(desktop.count, 2);
+    await desktop.restartSidecar();
+    const third = await follow("third");
+    assert.equal(third.conversation_id, conversation_id);
+    assert.equal((await data("wait", { job_id: third.job_id })).reply, "Desktop answer 3");
+    assert.equal(desktop.requests.filter(r => r.url.endsWith("CreateConversation")).length, 1);
+  } finally { await desktop.stop(); }
+});
+
+test("parallel clients wait only on the running job of the explicitly chosen chat", async t => {
+  const f = fixture(t);
+  const desktop = await mockDesktop(f);
+  try {
+    const clients = await Promise.all([f.connect(true), f.connect(true)]);
+    const starts = await Promise.all(clients.map(({ data }, i) =>
+      data("start", { prompt: "initial", ...(i ? { cwd: desktop.cwd } : {}) })));
+    const ids = starts.map(job => job.conversation_id);
+    assert.notEqual(ids[0], ids[1]);
+    await Promise.all(starts.map((job, i) => clients[i].data("wait", { job_id: job.job_id })));
+    const finish = new Map();
+    desktop.writeTurn = ({ id, line, prompt }) => {
+      line(userStep(prompt));
+      finish.set(id, () => line(responseStep(prompt.split("\n").at(-1))));
+    };
+    const follow = (client, id, prompt) => client.data("continue", { conversation_id: id, prompt });
+    const jobs = await Promise.all(ids.map((id, i) => follow(clients[i], id, "reply " + i)));
+    const blocked = await Promise.all(ids.map((id, i) => follow(clients[1-i], id, "blocked")));
+    for (const [i, row] of blocked.entries()) {
+      assert.equal(row.status, "busy");
+      assert.equal(row.error_code, "conversation_busy");
+      assert.equal(row.conversation_id, ids[i]);
+      assert.equal(row.active_job_id, jobs[i].job_id);
+      assert.equal(row.can_wait, true);
+      assert.equal(row.job_id, undefined);
+      assert.match(row.next_action, /antigravity_wait.*active_job_id/);
+    }
+    for (const i of [1, 0]) {
+      finish.get(ids[i])();
+      const result = await clients[i].data("wait", { job_id: blocked[i].active_job_id });
+      assert.equal(result.conversation_id, ids[i]);
+      assert.equal(result.reply, "reply " + i);
+      assert.equal(result.project_id, i ? "child" : null);
+    }
+    desktop.state = "RUN_STATE_RUNNING";
+    const external = await follow(clients[0], ids[0], "also blocked");
+    assert.equal(external.error_code, "conversation_busy");
+    assert.equal(external.can_wait, undefined);
+    assert.equal(external.active_job_id, undefined);
+    assert.match(external.next_action, /Desktop.*idle/);
+    assert.equal(desktop.requests.filter(r => r.url === "/mock-user").length, 2);
+    assert.equal(desktop.requests.filter(r => r.url.endsWith("CreateConversation")).length, 2);
   } finally { await desktop.stop(); }
 });
 
@@ -823,7 +1029,12 @@ test("uncertain agentapi delivery self-recovers only after a marked terminal tur
     const follow = (prompt, opts) => data("continue", {conversation_id,prompt}, opts);
     const inspect = async () => (await data("inspect",{action:"conversations"})).conversations[0];
     desktop.sendFailure = "after";
-    assert.match((await follow("possibly accepted",{error:true})).message,/uncertain/);
+    const failure = await follow("possibly accepted",{error:true});
+    assert.match(failure.message,/uncertain/);
+    assert.equal(failure.error_code,"delivery_uncertain");
+    assert.equal(failure.conversation_id,conversation_id);
+    assert.match(failure.next_action,/Desktop.*do not resend/i);
+    assert.doesNotMatch(JSON.stringify(failure),/possibly accepted|ENOENT|local-test-csrf/);
     assert.equal((await inspect()).uncertain,true);
     await delay(150);
     desktop.state = "RUN_STATE_RUNNING";
@@ -839,9 +1050,13 @@ test("uncertain agentapi delivery self-recovers only after a marked terminal tur
     assert.deepEqual(desktop.requests.filter(r=>r.url==="/mock-user").map(r=>r.body.prompt.split("\n").at(-1)),
       ["possibly accepted","next"]);
     desktop.sendFailure = "before";
-    await follow("never logged",{error:true});
+    assert.equal((await follow("never logged",{error:true})).error_code,"delivery_uncertain");
     const blocked = await follow("no overlap");
     assert.equal(blocked.status,"busy");
+    assert.equal(blocked.error_code,"delivery_uncertain");
+    assert.match(blocked.next_action,/do not resend/i);
+    assert.equal(blocked.active_job_id,undefined);
+    assert.equal(blocked.can_wait,undefined);
     assert.match(blocked.message,/uncertain/);
     assert.equal((await inspect()).active,true);
     assert.equal(desktop.requests.filter(r=>r.url==="/mock-user").length,3);
@@ -951,35 +1166,54 @@ async function mockDesktop(f, { discoverApp = false, firstDelay = 25 } = {}) {
   ls.listen(0,"127.0.0.1");
   await once(ls,"listening");
   const daemon = path.join(f.dir,"ipc","reverse-daemon.json");
+  mock.records = path.join(f.dir,"ipc","reverse-conversations.json");
   Object.assign(f.env,{ CODEX_BRIDGE_PROJECTS_DIR:projects, CODEX_BRIDGE_REVERSE_DAEMON_FILE:daemon,
     ANTIGRAVITY_SIDECAR_APP_DATA_DIR:discoverApp ? "" : app, ANTIGRAVITY_LS_ADDRESS:"127.0.0.1:"+ls.address().port,
     ANTIGRAVITY_PROJECT_ID:"internal-sidecar-project", ANTIGRAVITY_AGENTAPI_EXE:"",
     ANTIGRAVITY_EXECUTABLE_DATA_DIR:path.join(discoverApp ? app : f.dir,"sidecar_data","reverse"),
     ANTIGRAVITY_CSRF_TOKEN:"local-test-csrf", CODEX_BRIDGE_AGENTAPI_JS:path.join(root,"tests","mock-agentapi.mjs") });
-  const child = fork(path.join(root,"sidecars","reverse","main.mjs"),[],{env:f.env,cwd:f.dir,silent:true,windowsHide:true});
+  let stopSidecar;
+  mock.restartSidecar = async (overrides = {}) => {
+    if (stopSidecar) await stopSidecar();
+    stopSidecar = await launchSidecar(f, daemon, overrides);
+    mock.info = readJson(daemon);
+  };
+  mock.stop = async () => {
+    try { await stopSidecar?.(); }
+    finally {
+      timers.forEach(clearTimeout);
+      ls.closeAllConnections();
+      ls.close();
+    }
+  };
+  try { await mock.restartSidecar(); }
+  catch (err) { await mock.stop(); throw err; }
+  return mock;
+}
+
+async function launchSidecar(f, daemon, overrides) {
+  const child = fork(path.join(root,"sidecars","reverse","main.mjs"),[],{
+    env:{ ...f.env, ...overrides },cwd:f.dir,silent:true,windowsHide:true,
+  });
   let stderr = "";
   child.stderr.on("data", c=> { stderr+=c; });
   // A disconnected fork can exit without a combined "close" event on Windows.
   const close = Promise.all([once(child,"exit"), once(child.stderr,"end")]);
-  mock.stop = async () => {
+  const stop = async () => {
     child.stdin.end();
     if (child.connected) child.disconnect();
     const watchdog = setTimeout(()=>child.kill(),3000);
     const timeout = AbortSignal.timeout(6000);
     try { await Promise.race([close, once(timeout,"abort").then(()=>assert.fail("Sidecar shutdown timed out"))]); } finally {
       clearTimeout(watchdog);
-      timers.forEach(clearTimeout);
-      ls.closeAllConnections();
-      ls.close();
     }
     assert.equal(stderr,"");
     assert.equal(child.exitCode,0);
     assert(!fs.existsSync(daemon));
   };
   for (let n=0;n<100 && !fs.existsSync(daemon) && child.exitCode === null;n++) await delay(50);
-  if (!fs.existsSync(daemon)) { await mock.stop(); assert.fail("Sidecar offline: " + stderr); }
-  mock.info = readJson(daemon);
-  return mock;
+  if (!fs.existsSync(daemon)) { await stop(); assert.fail("Sidecar offline: " + stderr); }
+  return stop;
 }
 
 test("real sidecar IPC and reverse MCP preserve 10 Desktop turns, partial records, isolation and cancellation", {timeout:60000}, async t => {
@@ -998,6 +1232,9 @@ test("real sidecar IPC and reverse MCP preserve 10 Desktop turns, partial record
     await data("start",{cwd:f.dir,prompt:"mismatch",require_project:true},{error:true});
     const first = await data("start",{cwd:desktop.cwd,prompt:"First",title:"Design",model:"pro"});
     const conversation_id = first.conversation_id;
+    assert.equal(first.status,"running");
+    assert.match(first.next_action,/antigravity_wait.*job_id.*conversation_id/);
+    assert.equal(first.relative_dir,"sub");
     const body = desktop.requests[0].body;
     assert.equal(body.projectId,"child");
     assert.equal(body.title,"Design");
@@ -1010,18 +1247,27 @@ test("real sidecar IPC and reverse MCP preserve 10 Desktop turns, partial record
     const blocked = await forward.data("start",{prompt:"recurse"},{error:true,meta:{conversationId:conversation_id}});
     assert.match(blocked.message,/Recursion guard/);
     assert.equal((await forward.data("inspect",{action:"jobs"},{meta:{conversationId:"independent"}})).jobs.length,0);
-    assert.equal((await data("wait",{job_id:first.job_id,wait_seconds:0})).status,"running");
+    const polling = await data("wait",{job_id:first.job_id,wait_seconds:0});
+    assert.equal(polling.status,"running");
+    assert.equal(polling.next_action,first.next_action);
+    const jobs = new Set();
     for(let n=1;n<=10;n++){
       const j = n === 1 ? first : await data("continue",{conversation_id,prompt:"--request "+n+" & echo | \"quoted\""});
+      jobs.add(j.job_id);
+      assert.equal(j.next_action,first.next_action);
       assert.equal(j.conversation_id,conversation_id);
       const completed = await data("wait",{job_id:j.job_id});
       checkScope(j, "child", "cwd_match", "pro");
       checkScope(completed, "child", "cwd_match", "pro");
       assert.equal(completed.status,"completed");
+      assert.equal(completed.conversation_id,conversation_id);
+      assert.match(completed.next_action,/antigravity_continue.*conversation_id/);
       assert.equal(completed.reply,"Desktop answer "+n);
       assert(!JSON.stringify(completed).includes("not for the caller"));
     }
     assert.equal(desktop.count,10);
+    assert.equal(jobs.size,10);
+    assert.equal(desktop.requests.filter(r=>r.url.endsWith("CreateConversation")).length,1);
     assert.equal(desktop.requests.filter(r=>r.url==="/mock-user").length,9);
     assert(desktop.requests.filter(r=>r.url==="/mock-user").every(r => r.body.project === "child"));
     assert.equal((await data("inspect",{action:"conversations"})).conversations[0].active,false);
@@ -1029,6 +1275,7 @@ test("real sidecar IPC and reverse MCP preserve 10 Desktop turns, partial record
     const cancelled = await data("control",{job_id:pending.job_id,action:"cancel"});
     assert.equal(cancelled.status,"cancelled");
     assert.match(cancelled.message,/may still run/);
+    assert.match(cancelled.next_action,/wait.*cancelled.*Desktop/i);
     assert.equal((await data("wait",{job_id:pending.job_id})).status,"cancelled");
   } finally { await desktop.stop(); }
 });

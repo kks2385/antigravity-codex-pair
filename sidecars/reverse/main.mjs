@@ -25,13 +25,29 @@ const token = randomBytes(32).toString("hex");
 const jobs = new Map(), pending = new Set();
 let stopping = false;
 const readRecords = () => readJson(conversationFile, { conversations: {} }).conversations;
-function record(id, update) {
+function updateRecord(id, change) {
   updateJsonFile(conversationFile, () => {
     const conversations = readRecords();
-    conversations[id] = { ...conversations[id], ...update };
+    const next = change(conversations[id]);
+    if (!next) return;
+    conversations[id] = next;
     return { conversations };
   });
 }
+function record(id, update) {
+  updateRecord(id, saved => ({ ...saved, ...update }));
+}
+function cleanTitle(title) {
+  if (typeof title !== "string") return null;
+  const line = title.replace(/[\s\p{Cc}]+/gu, " ").trim();
+  return [...line].slice(0, 120).join("").trimEnd() || null;
+}
+
+function recoveryError(error_code, message, next_action, conversation_id) {
+  return Object.assign(new Error(message), { details: { error_code, conversation_id, next_action } });
+}
+const inspectChats = 'Use antigravity_inspect(action="conversations") to find the original conversation_id. Ask if ambiguous.';
+const uncertainAction = "Check the original conversation in Desktop. Do not resend the previous message or start a new chat.";
 function configured() {
   return Boolean(csrf && /^(?:127\.0\.0\.1|localhost|\[::1\]):[1-9]\d{0,4}$/.test(address));
 }
@@ -104,6 +120,7 @@ async function conversation(conversationId) {
   return conv;
 }
 
+const launchErrors = new Set(["ENOENT", "EACCES", "EPERM", "ENOTDIR", "ENOEXEC", "E2BIG", "ENAMETOOLONG"]);
 async function sendUser(id, prompt, projectId) {
   const childEnv = { ...env };
   // Windows treats environment names case-insensitively even in a child.
@@ -117,15 +134,25 @@ async function sendUser(id, prompt, projectId) {
   const prefix = mock ? [mock] : exe ? ["agentapi"] : [];
   // Flags precede positional arguments. The fixed header makes even a prompt starting
   // with "--" a single non-option argument. Never retry a possibly enqueued turn.
+  let started = false;
   try {
-    await promisify(execFile)(file, [...prefix, "send-message", "--as-user", id, prompt],
+    const sending = promisify(execFile)(file, [...prefix, "send-message", "--as-user", id, prompt],
       { env: childEnv, windowsHide: true, shell: false, timeout: 15000, maxBuffer: 1024 * 1024 });
-  } catch { throw new Error("Desktop agentapi send-message failed. Delivery is uncertain. Check the conversation before continuing."); }
+    sending.child.once("spawn", () => { started = true; });
+    await sending;
+  } catch (err) {
+    // Only a confirmed failure to spawn permits rollback. Never forward argv or stderr.
+    if (!started && !err.killed && !err.signal && err.syscall?.startsWith("spawn") && launchErrors.has(err.code)) {
+      throw recoveryError("agentapi_unavailable", "Desktop agentapi could not start. Message not sent.",
+        "Check the agentapi executable and permissions, then retry antigravity_continue with the same conversation_id.", id);
+    }
+    throw recoveryError("delivery_uncertain", "Desktop agentapi send-message failed. Delivery is uncertain.", uncertainAction, id);
+  }
 }
 
 function scopeInfo(record) {
-  const { conversation_scope, project_id, project_matched, project_resolution, model_requested, notices } = record;
-  return { conversation_scope, project_id, project_matched, project_resolution, model_requested, notices,
+  const { conversation_scope, project_id, project_matched, project_resolution, relative_dir, model_requested, notices } = record;
+  return { conversation_scope, project_id, project_matched, project_resolution, relative_dir, model_requested, notices,
     model_source: record.model_source ?? null, effort_source: record.effort_source ?? null };
 }
 
@@ -136,9 +163,28 @@ function makePrompt(jobId, scope, input) {
   return lines.join("\n");
 }
 
+const nextActions = {
+  running: "Call antigravity_wait with this job_id. Keep conversation_id for follow-ups.",
+  completed: "For follow-ups on this task, use antigravity_continue with this conversation_id.",
+  busy: "Check the original chat in Desktop. Wait until idle before continuing the same conversation_id.",
+  cancelled: "Only the wait was cancelled. Check or stop the turn in Desktop before continuing this conversation_id.",
+  failed: "Check the failure and original Desktop chat before continuing. Do not resend automatically or start a new chat.",
+};
 function snapshot(job) {
-  const { job_id, conversation_id, status, message, reply, reply_truncated } = job;
-  return { job_id, conversation_id, status, message, reply, reply_truncated, ...scopeInfo(job), ...job.receipt };
+  const { job_id, conversation_id, status, error_code, active_job_id, can_wait, message, reply, reply_truncated } = job;
+  const next_action = job.next_action ?? nextActions[status];
+  return { conversation_id, job_id, status, error_code, active_job_id, can_wait, next_action, message,
+    reply, reply_truncated, ...scopeInfo(job), ...job.receipt };
+}
+function busy(id, saved, uncertain = saved.uncertain) {
+  const base = { conversation_id: id, status: "busy", ...scopeInfo(saved) };
+  if (uncertain) return snapshot({ ...base, error_code: "delivery_uncertain",
+    message: "Previous delivery is uncertain. No prompt was resent.", next_action: uncertainAction });
+  const active = jobs.get(saved.job_id);
+  const waitable = active?.conversation_id === id && active.status === "running";
+  return snapshot({ ...base, error_code: "conversation_busy", message: "Desktop conversation is busy. Message not sent.",
+    ...(waitable ? { active_job_id: active.job_id, can_wait: true,
+      next_action: "Call antigravity_wait with active_job_id before continuing the same conversation_id." } : {}) });
 }
 function finish(job, status, message) {
   if (job.status !== "running") return;
@@ -217,28 +263,34 @@ async function start(args, follow) {
     id = args.conversation_id;
     validateConversationId(id);
     const saved = readRecords()[id];
-    if (!saved) throw new Error("Unknown bridge conversation.");
-    const busy = message => ({ status: "busy", conversation_id: id, ...scopeInfo(saved), message });
-    if (pending.has(id)) return busy("Desktop conversation is busy.");
+    if (!saved) throw recoveryError("unknown_conversation", "Unknown bridge conversation.", inspectChats, id);
+    if (pending.has(id)) return busy(id, saved);
     pending.add(id);
+    let staged = false;
     try {
       const desktop = await conversation(id);
       if (desktop.state.runState !== "RUN_STATE_IDLE") {
         pending.delete(id);
-        return busy("Desktop conversation is busy.");
+        return busy(id, saved);
       }
       // An active record without an in-memory owner can also be left by a restart.
       if (saved.active && !await priorTurnEnded(id, saved)) {
         pending.delete(id);
-        return busy("Previous delivery is uncertain. Check the conversation in Desktop. No prompt was resent.");
+        return busy(id, saved, true);
       }
       scope = await withScope(id, saved, desktop);
       offsets = transcriptOffsets(app, id);
-      record(id, { ...scopeInfo(scope), active: true, uncertain: false, job_id, turn_offset: offsets.compact });
+      record(id, { ...scopeInfo(scope), active: true, uncertain: false, job_id, turn_offset: offsets.compact,
+        updatedAt: new Date().toISOString() });
+      staged = true;
       await sendUser(id, makePrompt(job_id, scope, args.prompt), scope.project_id);
     } catch (err) {
       pending.delete(id);
-      if (readRecords()[id]?.job_id === job_id) record(id, { active: true, uncertain: true });
+      if (staged) updateRecord(id, current => {
+        if (current?.job_id !== job_id) return;
+        if (err.details?.error_code === "agentapi_unavailable") return saved;
+        return { ...current, active: true, uncertain: true };
+      });
       throw err;
     }
   } else {
@@ -247,16 +299,17 @@ async function start(args, follow) {
       defaultModel: args.model === undefined ? readJson(preferencesFile, {})?.advanced?.reverse_model : null,
     });
     const project = resolveProject(projects, args);
+    const title = cleanTitle(args.title) ?? "Codex delegation";
     scope = { ...project, ...selection, notices: [...project.notices, ...selection.notices] };
     const { conversation: created } = await service("CreateConversation", {
       ...(scope.project_id === null ? {} : { projectId: scope.project_id }),
-      title: args.title ?? "Codex delegation", model: scope.model_requested, tags: ["codex-reverse"],
+      title, model: scope.model_requested, tags: ["codex-reverse"],
       prompt: [{ text: makePrompt(job_id, scope, args.prompt) }],
     });
     id = created?.id;
     validateConversationId(id);
     if (Object.hasOwn(readRecords(), id)) throw new Error("Duplicate Desktop conversation ID.");
-    record(id, { ...scope, active: true, uncertain: false, job_id, turn_offset: 0, createdAt: new Date().toISOString() });
+    record(id, { ...scope, title, active: true, uncertain: false, job_id, turn_offset: 0, createdAt: new Date().toISOString() });
     pending.add(id);
   }
   const job = { job_id, conversation_id: id, ...scopeInfo(scope), initial: !follow, status: "running", deadline: Date.now() + seconds * 1000 };
@@ -279,15 +332,27 @@ async function dispatch(route, args) {
   if (route === "/conversations") {
     const conversations = [];
     for (const [conversation_id, saved] of Object.entries(readRecords())) {
-      const r = await withScope(conversation_id, saved);
-      const { job_id, active, uncertain, createdAt, updatedAt } = r;
-      conversations.push({ conversation_id, job_id, active, uncertain, createdAt, updatedAt, ...scopeInfo(r) });
+      try { validateConversationId(conversation_id); } catch { continue; }
+      const title = cleanTitle(saved?.title);
+      try {
+        const r = await withScope(conversation_id, saved);
+        const { job_id, active, uncertain, createdAt, updatedAt } = r;
+        conversations.push({ conversation_id, title, job_id, active, uncertain, createdAt, updatedAt, ...scopeInfo(r) });
+      } catch {
+        // An unavailable legacy chat must not hide the others or forward Desktop errors.
+        conversations.push({ conversation_id, title, createdAt: saved?.createdAt, updatedAt: saved?.updatedAt,
+          error_code: "scope_unavailable",
+          next_action: "Verify the original project in Desktop before continuing this chat." });
+      }
     }
+    const activity = row => Date.parse(row.updatedAt || row.createdAt) || 0;
+    conversations.sort((a, b) => activity(b) - activity(a));
     return { conversations };
   }
   if (route === "/start" || route === "/continue") return start(args, route === "/continue");
   const job = jobs.get(args.job_id);
-  if (!job) throw new Error("Unknown or expired reverse job.");
+  if (!job) throw recoveryError("unknown_job", "Unknown or expired reverse job.",
+    "Job expiry does not mean the Desktop conversation was deleted. " + inspectChats);
   if (route === "/control" && args.action === "cancel") {
     finish(job, "cancelled", "Bridge wait cancelled. An enqueued Desktop turn may still run. Stop it in Antigravity.");
   } else if (route === "/wait") {

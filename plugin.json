@@ -1,7 +1,7 @@
 {
   "name": "antigravity-codex-bridge",
   "displayName": "Antigravity Codex Bridge",
-  "version": "2.1.0",
+  "version": "2.1.1",
   "description": "Bridge Antigravity and Codex in both directions with Desktop thread sync, an MCP App console, early thread links, isolated Git drafts, steering, review, conversation revert and usage receipts.",
   "author": {
     "name": "kks2385",

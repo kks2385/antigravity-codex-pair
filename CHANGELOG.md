@@ -2,6 +2,18 @@
 
 All notable changes to **Antigravity Codex Bridge** (`antigravity-codex-bridge`) are documented in this file.
 
+## [2.1.1] - 2026-12-16
+
+### Changed
+
+- Reverse MCP instructions, tool descriptions and `next_action` now guide Codex to reuse `conversation_id` for follow-ups and wait with each turn's `job_id`. The recursion guard suppresses the instructions along with the tools.
+- Reverse history stores short titles and shows recent activity first, including project subdirectories when available. An unverifiable legacy project no longer blocks the rest of the list.
+
+### Fixed
+
+- `antigravity_continue` reports all creation-only arguments together before sending a message. Busy chats identify a waitable job only when the sidecar can confirm it is running.
+- Confirmed failures to launch `agentapi` restore the previous conversation record. Possible deliveries remain protected against automatic resubmission. Unknown jobs and conversations now have distinct recovery guidance.
+
 ## [2.1.0] - 2026-12-16
 
 ### Changed
