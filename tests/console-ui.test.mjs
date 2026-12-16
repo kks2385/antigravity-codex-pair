@@ -366,6 +366,25 @@ test("the pane targets only local job IDs and restricts steering to active ordin
   assert(![...h.timers.values()].some(t => t.delay === 2000));
 });
 
+test("unconfirmed steering retains input and explains the outcome in both languages", async () => {
+  for (const locale of ["zh","en"]) {
+    const h = pane();
+    h.data.jobs.jobs = [{job_id:"owner",mode:"start",local:true,phase:"running",status:"running",turn_id:"turn"}];
+    await h.start({locale});
+    const input = h.get("jobs").find(el => el.tag === "input" && el.placeholder)[0];
+    input.value = "keep this text";
+    for (const [status,expected] of [["uncertain",locale === "zh" ? /避免重复发送/ : /unconfirmed/],
+      ["cancelling",locale === "zh" ? /正在取消/ : /Cancellation/]]) {
+      h.data.steer = {status};
+      const send = h.btn("jobs",locale === "zh" ? "发送" : "Send").click();
+      await h.drain();
+      await send;
+      assert.match(h.get("notice").textContent,expected);
+      assert.equal(input.value,"keep this text");
+    }
+  }
+});
+
 test("teardown drops queued reads and ignores late messages without sending job cancellation", async () => {
   const h = pane();
   h.respond(h.sent[0], { hostContext: {} });

@@ -149,6 +149,11 @@ function serve() {
           { type: "agentMessage", phase: "commentary", text: "Private progress" },
           { type: "agentMessage", phase: "final_answer", text: "Previous answer" },
         ];
+        if (params.threadId === "review-history") items.push(
+          { type:"exitedReviewMode", review:"Native review result" },
+          { type:"agentMessage", phase:"final_answer", text:"Native review result" },
+          { type:"agentMessage", phase:"final_answer", text:"Additional context" },
+        );
         const data = [{ id: "previous-turn", status: "completed", items: [] }];
         if (!reverted) data.unshift({ id: tip, status: "completed", items });
         return reply({ data: data.slice(0,params.limit), nextCursor: null });
@@ -184,6 +189,7 @@ function serve() {
         return reply({});
       case "turn/steer":
         if (active?.id !== params.expectedTurnId || active.threadId !== params.threadId) return fail("Wrong target");
+        if (params.input[0].text === "[wrong-ack]") return reply({turnId:"another-turn"});
         reply({ turnId: active.id });
         if (params.input[0].text === "finish") complete("completed", "Steered response");
         return;

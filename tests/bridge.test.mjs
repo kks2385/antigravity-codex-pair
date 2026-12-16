@@ -380,7 +380,7 @@ test("release check verifies an isolated archive with only the plugin runtime an
   assert.equal(plugin.version, identity.version);
   assert.equal(plugin.displayName, "Antigravity Codex Bridge");
   assert.equal(plugin.homepage, `https://github.com/kks2385/${identity.name}`);
-  assert.equal(plugin.repository.url, plugin.homepage);
+  assert.equal(plugin.repository, plugin.homepage);
   const zip = fs.readFileSync(path.join(dir, "dist", `${plugin.name}-${plugin.version}.zip`));
   const names = [];
   let offset = 0;

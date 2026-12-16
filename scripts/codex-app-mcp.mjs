@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Antigravity Codex Bridge v2.1.1 runs ephemeral and persistent turns through Codex app-server over stdio.
+// Antigravity Codex Bridge v2.1.2 runs ephemeral and persistent turns through Codex app-server over stdio.
 
 import { spawn, execFile } from "node:child_process";
 import crypto from "node:crypto";
@@ -172,7 +172,7 @@ function spawnAppServer(launch, cwd) {
 
 const SERVER_INFO = {
   name: "antigravity-codex-bridge",
-  version: "2.1.1",
+  version: "2.1.2",
 };
 const CLIENT_INFO = { ...SERVER_INFO, title: "Antigravity Codex Bridge" };
 
@@ -424,7 +424,7 @@ const TOOLS = [
   tool("draft", "Manage isolated workspaces. Confirm only after user approval.", ["action"], {
     action: choices("Draft action.", "list", "diff", "apply", "discard"),
     draft_id: stringArg("Managed draft ID."), confirm: { type: "boolean", description: "Approve apply or discard." },
-    snapshot: stringArg("Optional reviewed draft tree ID for apply."),
+    snapshot: stringArg("Required for apply. Use the snapshot from the reviewed draft diff."),
   }),
   {
     name: "codex_app_preferences",
@@ -799,6 +799,7 @@ function validateArgs(tool, args) {
       else if ("prompt" in args) throw new Error("Cancel does not take a prompt.");
     }
     if (tool === "draft" && args.action !== "list") requiredText("draft_id");
+    if (tool === "draft" && args.action === "apply") requiredText("snapshot");
     if (tool === "revert") {
       requiredText("thread_id");
       if (args.action === "confirm") requiredText("target_turn_id");
@@ -1111,12 +1112,12 @@ function pendingRequests(child) {
   return { settle, close, request(method, params = {}, timeout = 3000) {
     return new Promise((resolve, reject) => {
       const id = sequence++;
-      const fail = message => settle({ id, error: { message } });
+      const fail = (message, code) => settle({ id, error: { message, code } });
       if (closedReason || !child.stdin.writable) {
         reject(new Error(closedReason ?? "app-server stdin closed"));
         return;
       }
-      const timer = setTimeout(() => fail(`${method} timed out`), timeout);
+      const timer = setTimeout(() => fail(`${method} timed out`, "ETIMEDOUT"), timeout);
       waiting.set(id, msg => {
         clearTimeout(timer);
         if (msg.error) reject(Object.assign(new Error(`${method}: ${normalizeErrorText(msg.error)}`), { code: msg.error.code, data: msg.error.data }));
@@ -1282,10 +1283,12 @@ async function readRecentThread(call, args) {
     const result = await call("thread/turns/list", stripUndefined({ threadId, cursor, limit: 1, sortDirection: "desc", itemsView: "full" }));
     for (const turn of result.data ?? []) {
       // Put the reply first so a long prompt cannot displace it.
-      const messages = [];
-      for (const item of [...(turn.items ?? [])].reverse()) {
+      const items = [...(turn.items ?? [])].reverse();
+      const review = items.find(item => item.type === "exitedReviewMode" && typeof item.review === "string" && item.review.trim())?.review;
+      const messages = review ? ["Codex: " + review] : [];
+      for (const item of items) {
         if (item.type === "userMessage") messages.push("User: " + (item.content ?? []).filter(x => x.type === "text").map(x => x.text).join("\n"));
-        if (item.type === "agentMessage" && item.phase !== "commentary") messages.push("Codex: " + item.text);
+        if (item.type === "agentMessage" && item.phase !== "commentary" && item.text !== review) messages.push("Codex: " + item.text);
       }
       const block = `turn_id: ${turn.id} (${turn.status})\n` + messages.join("\n");
       sections.push(block);
@@ -1519,6 +1522,7 @@ function createCodexAppJob(mode, args, requestFingerprint) {
   const binding = Object.hasOwn(bindings, initialThreadId) ? bindings[initialThreadId] : null;
   if (initialThreadId === "__proto__") throw new Error("Invalid thread ID.");
   if (binding && (typeof binding.id !== "string" || !binding.sourceCwd)) throw new Error("Invalid draft binding.");
+  const renew = args.isolate && args.sandbox === "workspace-write" && !args.draft_id ? binding : null;
   if (binding && args.draft_workspace !== false) {
     if (args.draft_id && args.draft_id !== binding.id) throw new Error("Thread belongs to another draft.");
     args.draft_id = binding.id;
@@ -1647,7 +1651,7 @@ function createCodexAppJob(mode, args, requestFingerprint) {
     try {
       if (args.isolate || args.draft_id) {
         job.startupMethod = "draft/prepare";
-        job.draft = await prepareDraft(args);
+        job.draft = await prepareDraft(args, renew);
         job.draftId = job.draft.id;
         args.cwd = job.draft.cwd;
       }
@@ -2030,10 +2034,11 @@ function createCodexAppJob(mode, args, requestFingerprint) {
       const expectedTurnId = job.turnId;
       try {
         const ack = await rpc.request("turn/steer", { threadId: job.threadId, expectedTurnId,
-          input: [{ type: "text", text: prompt, text_elements: [] }] });
-        if (ack?.turnId !== expectedTurnId) throw new Error("Unconfirmed steering target.");
+          input: [{ type: "text", text: prompt, text_elements: [] }] }, 10000);
+        if (ack?.turnId !== expectedTurnId) return { status: "uncertain", message: "Unconfirmed steering target." };
         return { status: "steered", turn_id: expectedTurnId };
       } catch (err) {
+        if (err.code === "ETIMEDOUT") return { status: "uncertain", reason: "timed_out", message: err.message };
         return { status: check() ?? "not_steerable", message: err.message };
       }
     };
@@ -2962,6 +2967,11 @@ async function handleIncomingMessage(msg) {
         }
         if (action === "draft" || action === "revert") {
           const data = await (action === "draft" ? manageDraft(args) : revert(args));
+          if (data.status === "discarded" && !mutateBridgeState(state => {
+            for (const binding of Object.values(state.draftThreads)) {
+              if (binding.id === data.draft_id) binding.discarded = true;
+            }
+          })) data.message = "Draft discarded, but its thread bindings could not be updated.";
           sendResult(id, toolResult(data));
           return;
         }

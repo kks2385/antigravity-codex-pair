@@ -2,7 +2,7 @@
 
 [English](README.md) · [版本下载](https://github.com/kks2385/antigravity-codex-bridge/releases) · [更新记录](CHANGELOG.md) · [MIT 许可证](LICENSE)
 
-**2.1.1 版**在 Antigravity 桌面端与本机 Codex 之间建立双向协作通道：你可以在 Antigravity 中把重任务交给 Codex 并在 Codex 桌面端实时旁观，也可以在 Codex 中反向发起、续聊 Antigravity 桌面对话。两端各自保留原生对话历史，由发起方协调后续轮次。
+**2.1.2 版**在 Antigravity 桌面端与本机 Codex 之间建立双向协作通道：你可以在 Antigravity 中把重任务交给 Codex 并在 Codex 桌面端实时旁观，也可以在 Codex 中反向发起、续聊 Antigravity 桌面对话。两端各自保留原生对话历史，由发起方协调后续轮次。
 
 ## 主要功能
 
@@ -21,7 +21,7 @@
 
 环境要求：支持插件的 Antigravity 桌面端、Node.js 18 或更高版本（建议 20 以上），以及已在本机登录的 Codex CLI（`@openai/codex`）。隔离草稿需要 Git；控制台需要客户端支持 MCP Apps；从链接直接跳转线程需要 Codex 桌面应用已注册 URL 处理程序。
 
-1. 从 [GitHub Releases](https://github.com/kks2385/antigravity-codex-bridge/releases) 下载 `antigravity-codex-bridge-2.1.1.zip`（或自行克隆/打包）。新建 `~/.gemini/config/plugins/antigravity-codex-bridge` 目录（Windows 为 `%USERPROFILE%\.gemini\config\plugins\antigravity-codex-bridge`）。
+1. 从 [GitHub Releases](https://github.com/kks2385/antigravity-codex-bridge/releases) 下载 `antigravity-codex-bridge-2.1.2.zip`（或自行克隆/打包）。新建 `~/.gemini/config/plugins/antigravity-codex-bridge` 目录（Windows 为 `%USERPROFILE%\.gemini\config\plugins\antigravity-codex-bridge`）。
 2. 将压缩包解压到该目录，确保 `plugin.json` 直接位于 `antigravity-codex-bridge` 根目录。升级前请先等待运行中的任务结束，并保留插件数据目录（尤其是未应用的草稿与恢复文件）。
 3. 在 Antigravity 的 **Customizations / Plugins** 中启用插件并重新加载 Antigravity，然后进入插件目录运行体检命令：
 
@@ -61,9 +61,11 @@ node scripts/codex-app-mcp.mjs --doctor --json
 默认关闭自动隔离，适合在改动范围较大或想先审再落盘时按需开启（单次任务请求 `draft_workspace=true`，或在控制台设为“写入 Git 项目时自动开启”）。
 
 1. **创建独立副本**：桥接在 `PLUGIN_DATA/drafts/<draft_id>/repo` 中建立独立 Git 仓库，基线完整保留你当前工作区中可见的内容（含已暂存和未暂存修改、已跟踪删除以及未被忽略的新增文件），并保持子目录相对路径。请注意不要把敏感文件留在被快照的目录中。
-2. **持续迭代与查看完整差异**：后续在同一线程继续或复用 `draft_id` 时都在该草稿内完成。应用前先查看**完整草稿差异**——它包含新增文件和草稿仓库内部产生的提交（仅查未提交变更可能漏掉草稿内提交）。
-3. **冲突校验与安全应用**：确认**应用变更**前，桥接会复核草稿快照和源目录受影响文件的原始字节，先保存恢复副本，再将补丁应用到源工作目录。源仓库暂存区保持原样，不会在当前分支自动产生提交。
+2. **查看完整差异**。后续在同一线程中继续使用当前草稿。完整差异包含草稿仓库内已提交的改动。即使后来新增的忽略规则匹配了已跟踪文件，补丁仍会包含这些文件的改动。未跟踪且被忽略的文件仍会排除。
+3. **确认应用变更**。控制台会自动提交已审阅的快照。直接调用 MCP 时，先用 `codex_app_draft(action="diff")` 查看差异，再将返回的 `snapshot` 连同 `draft_id` 和 `confirm=true` 传给 `action="apply"`。若预览已过期，须重新审阅并确认。桥接检查冲突、保存恢复副本后，按审阅时的文件内容逐字节写回源工作目录，保留源仓库暂存区，不自动创建提交。
 4. **冲突处理与清理**：若源工作区已被其他人改动，草稿与补丁会完整保留供你核对处理；若出现恢复路径提示，请先核查恢复文件。确认**丢弃**会删除草稿目录及其中恢复文件，仍需使用的副本请先另行保留。
+
+草稿应用或确认丢弃后，同一线程下次隔离写入时会从原工作目录新建草稿。请求 `workspace-write` 时，请设置 `draft_workspace=true` 或启用 `auto_on_write`，并省略旧的 `draft_id`。需要回到源目录时，显式传入 `draft_workspace=false`。原草稿失效后，只读续聊若未重新选择工作区，桥接会停止并提示。
 
 *适用前提*：仓库需已有提交、索引正常且无进行中的合并/变基等操作；暂不支持稀疏检出、子模块、符号链接及特殊文件；可见快照总量上限为 50 MiB。请求隔离但仓库条件不满足时会直接停止，不会静默改为直接写入。
 
@@ -159,7 +161,7 @@ node scripts/codex-app-mcp.mjs --doctor --json
 | `codex_app_start` | 发起新 Codex 任务（支持 `prompt`、`cwd`、`title`、`ephemeral`、`images` 等）。 |
 | `codex_app_continue` | 续聊指定 `thread_id`，自动继承其草稿绑定。 |
 | `codex_app_wait` | 后台等待 `job_id` 直至结束并回收完整结果。 |
-| `codex_app_control` | 向运行中普通任务发 `steer` 追加指令，或 `cancel` 取消任务。 |
+| `codex_app_control` | 用 `steer` 向运行中的普通任务追加指令，或用 `cancel` 取消任务。若追加指令返回 `uncertain`，请先核实任务进展，避免重复发送。 |
 | `codex_app_review` | 在独立上下文中发起原生代码审查（`uncommitted`、`base_branch`、`commit`、`custom`）。 |
 | `codex_app_revert` | 两步预览（`preview`）并确认（`confirm` + `target_turn_id`）撤回最近一轮对话。**只改对话历史，磁盘文件不变。** |
 | `codex_app_draft` | 管理隔离草稿（`list`、`diff`、`apply`、`discard`）。 |
@@ -202,7 +204,7 @@ node --test
 node scripts/pack-release.mjs --check
 ```
 
-- **发行包校验**：重新读取 `dist/antigravity-codex-bridge-2.1.1.zip`，核对 26 个运行时文件清单、解压内容、CRC32、JSON 清单与隐私规则（自动排除测试、巡检脚本、打包脚本与本地状态）。
+- **发行包校验**：重新读取 `dist/antigravity-codex-bridge-2.1.2.zip`，核对 26 个运行时文件清单、解压内容、CRC32、JSON 清单与隐私规则（自动排除测试、巡检脚本、打包脚本与本地状态）。
 - **模型目录定期巡检**：仓库内置 GitHub Actions 工作流于每周一、周四 UTC 02:17（北京时间 10:17）自动巡检四个官方公开数据源（也支持手动触发），有变化时只维护同一条带固定标记的审核 Issue，由维护者核对更新 `catalog/reverse-models.json` 并递增 `revision`。源码目录可执行 `node scripts/check-reverse-models.mjs` 查看只读巡检报告。
 
 另见：[PM—Codex 协作示例](examples/pm-codex-workflow.zh-CN.md) · [代理内置规则](rules/AGENTS.md)

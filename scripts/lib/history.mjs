@@ -121,7 +121,13 @@ export async function finishArchive(job, source, call, { load, mutate, active })
     await call("thread/archive", { threadId });
     finish("archived", "Archived the original bridge-owned thread after the fork.");
   } catch (err) {
-    mutate(s => { const pending = s.pendingArchive.find(matches); if (pending) pending.attempts++; });
+    mutate(s => {
+      const index = s.pendingArchive.findIndex(matches);
+      if (index < 0) return false;
+      const [pending] = s.pendingArchive.splice(index, 1);
+      pending.attempts++;
+      s.pendingArchive.push(pending);
+    });
     job.archiveStatus = "pending";
     job.notices.push("Archive pending: " + err.message);
   } finally {

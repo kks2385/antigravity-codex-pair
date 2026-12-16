@@ -33,6 +33,25 @@ test("only wait is backgrounded and start, inspect, steer, wait, continue use th
   assert.equal(e.deep_link, null);
 });
 
+test("steering leaves an unconfirmed target or timeout uncertain without resending", async t => {
+  const f = fixture(t);
+  for (const timeout of [false,true]) {
+    if (timeout) f.env.MOCK_HANG_METHOD = "turn/steer";
+    const { data } = await f.connect();
+    const { job_id } = await data("start",{prompt:"[hold]"});
+    const before = Date.now();
+    const result = await data("control",{action:"steer",job_id,prompt:timeout ? "go" : "[wrong-ack]"});
+    assert.equal(result.status,"uncertain");
+    if (timeout) {
+      assert.equal(result.reason,"timed_out");
+      assert(Date.now() - before >= 9500);
+    } else assert.equal(result.reason,undefined);
+    assert.equal((await data("inspect",{action:"jobs",job_id})).status,"running");
+    await data("control",{action:"cancel",job_id});
+  }
+  assert.equal(f.events("turn/steer").length,2);
+});
+
 test("only one terminal waiter owns cancellation and explicit observers detach", async t => {
   const f = fixture(t);
   const { data, notify } = await f.connect();
@@ -118,6 +137,15 @@ test("native review uses all inline targets and prioritizes the completed review
   assert.equal(f.events("thread/resume").length, 1);
 });
 
+test("thread_read puts the native review first and suppresses its duplicate agent message", async t => {
+  const { call } = await fixture(t).connect();
+  const history = await call("inspect",{action:"thread_read",thread_id:"review-history"});
+  assert.match(history,/\(completed\)\nCodex: Native review result\nCodex: Additional context/);
+  assert.equal(history.match(/Native review result/g).length,1);
+  assert.match(history,/User: Previous question/);
+  assert.doesNotMatch(history,/Private progress/);
+});
+
 test("live local writer produces a cached lock decision and force forks directly with an inclusive boundary", async t => {
   const f = fixture(t, { MOCK_LOCKED_THREADS: "busy", MOCK_LOCAL_WRITER: "1" });
   const { data } = await f.connect();
@@ -173,6 +201,26 @@ for (const changed of [false,true]) test("deferred archive " + (changed ? "prese
   assert.equal(next.archive_status,changed ? "skipped" : "archived");
   assert.equal(f.events("thread/archive").length,changed ? 1 : 2);
   assert.deepEqual(readJson(f.state).pendingArchive,[]);
+});
+
+test("a locked archive rotates behind the next entry, with one attempt per completed job", async t => {
+  const f = fixture(t);
+  const lock = f.env.MOCK_ARCHIVE_LOCK = path.join(f.dir,"lock");
+  fs.writeFileSync(lock,"locked");
+  const pendingArchive = ["first","second"].map(threadId => ({
+    threadId,forkedTo:"fork-" + threadId,expectedLastTurnId:"past-turn",expectedUpdatedAt:1800000000,
+    createdAt:new Date().toISOString(),attempts:0,
+  }));
+  const ownedThreads = pendingArchive.flatMap(e => [e.threadId,e.forkedTo]);
+  fs.writeFileSync(f.state,JSON.stringify({ownedThreads,pendingArchive}));
+  const { data } = await f.connect();
+  const run = () => data("start",{prompt:"Next",wait_seconds:10});
+  assert.equal((await run()).archive_status,"pending");
+  assert.deepEqual(readJson(f.state).pendingArchive.map(e => [e.threadId,e.attempts]),[["second",0],["first",1]]);
+  fs.unlinkSync(lock);
+  assert.equal((await run()).archive_status,"archived");
+  assert.deepEqual(f.events("thread/archive").map(e => e.params.threadId),["first","second"]);
+  assert.deepEqual(readJson(f.state).pendingArchive.map(e => e.threadId),["first"]);
 });
 
 test("revert requires a preview, handles stale history, verifies the retained turn, and leaves disk untouched", async t => {

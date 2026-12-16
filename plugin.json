@@ -1,17 +1,14 @@
 {
   "name": "antigravity-codex-bridge",
   "displayName": "Antigravity Codex Bridge",
-  "version": "2.1.1",
+  "version": "2.1.2",
   "description": "Bridge Antigravity and Codex in both directions with Desktop thread sync, an MCP App console, early thread links, isolated Git drafts, steering, review, conversation revert and usage receipts.",
   "author": {
     "name": "kks2385",
     "url": "https://github.com/kks2385"
   },
   "homepage": "https://github.com/kks2385/antigravity-codex-bridge",
-  "repository": {
-    "type": "git",
-    "url": "https://github.com/kks2385/antigravity-codex-bridge"
-  },
+  "repository": "https://github.com/kks2385/antigravity-codex-bridge",
   "logo": "assets/logo.svg",
   "suggestedPrompts": [
     "Open the Antigravity Codex Bridge console to show running tasks, quota and workflow settings.",

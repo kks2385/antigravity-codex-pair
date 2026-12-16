@@ -2,6 +2,25 @@
 
 All notable changes to **Antigravity Codex Bridge** (`antigravity-codex-bridge`) are documented in this file.
 
+## [2.1.2] - 2026-12-16
+
+### Compatibility
+
+- `codex_app_draft(action="apply")` now requires the `snapshot` returned by the reviewed `diff`, along with `draft_id` and `confirm=true`. Direct MCP callers that omitted it must update their calls. The console already supplies it. Review and confirm again after `stale_preview`.
+
+### Fixed
+
+- An isolated write can start a new draft in the original working directory after application, cleanup or confirmed discard. An expired draft ID or an unresolved recovery still stops the request. Read-only follow-ups never switch workspaces implicitly.
+- Draft patches preserve the reviewed bytes across source line-ending rules. They include tracked draft additions covered by later ignore rules and exclude ignored untracked files. On POSIX systems, existing files retain their original read and write permissions.
+- A Desktop interruption ends the current reverse wait without exposing an unconfirmed reply or blocking future turns. Recovery and full-log lookups stay within the marked turn. A final planner error clears earlier answer candidates.
+- `thread_read` includes native review results. Failed archive attempts move to the end of the queue.
+- Steering waits up to ten seconds for acknowledgement. A timeout or mismatched turn returns `uncertain`. The console explains how to avoid duplicate instructions.
+- The plugin manifest now uses a string repository URL to match the Antigravity schema.
+
+### Changed
+
+- Shortened the always-on bridge rules while retaining the workflow, permission and reporting requirements.
+
 ## [2.1.1] - 2026-12-16
 
 ### Changed

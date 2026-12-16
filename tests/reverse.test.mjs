@@ -802,6 +802,15 @@ test("only the final public answer survives tool calls, transient failures, dela
     assert.match(failure.message,/error without a final reply/);
     assert.equal(failure.reply,undefined);
     assert.equal((await data("inspect",{action:"conversations"})).conversations[0].active,false);
+    desktop.writeTurn = ({prompt,line}) => {
+      line(userStep(prompt));
+      line(responseStep("unconfirmed candidate"));
+      line(responseStep("failure",{status:"ERROR"}));
+    };
+    const last = await data("continue",{conversation_id:job.conversation_id,prompt:"final error"});
+    const error = await data("wait",{job_id:last.job_id},{error:true});
+    assert.equal(error.reply,undefined);
+    assert.match(error.message,/error without a final reply/);
   } finally { await desktop.stop(); }
 });
 
@@ -825,8 +834,16 @@ test("truncated replies require matching full-log turn, index, time and type, ev
       if (n === 1) later(750, () => {
         const raw = JSON.stringify(responseStep("complete public reply", {model:"wrong-model",input_tokens:999})) + "\n";
         fs.appendFileSync(full,raw.slice(0,25));
-        later(230,()=>fs.appendFileSync(full,raw.slice(25)));
+        later(230,()=>{
+          fs.appendFileSync(full,raw.slice(25));
+          line(userStep("new input"),full);
+          line(responseStep("wrong later answer"),full);
+        });
       });
+      if (n === 3) {
+        line(userStep("other user"),full);
+        line(responseStep("wrong matching step after boundary"),full);
+      }
     };
     const start = await data("start",{prompt:"recover",timeout_seconds:10});
     const answer = await data("wait",{job_id:start.job_id});
@@ -841,6 +858,11 @@ test("truncated replies require matching full-log turn, index, time and type, ev
     assert.match(failed.message,/No matching complete reply/);
     assert.equal(failed.reply,undefined);
     assert.doesNotMatch(JSON.stringify(failed),/wrong|private thoughts|truncated prefix|complete public reply/);
+    const third = await data("continue",{conversation_id:start.conversation_id,prompt:"wrong turn only"});
+    const crossed = await data("wait",{job_id:third.job_id},{error:true});
+    assert.match(crossed.message,/No matching complete reply/);
+    assert.equal(crossed.reply,undefined);
+    assert.equal((await data("inspect",{action:"conversations"})).conversations[0].active,false);
   } finally { await desktop.stop(); }
 });
 
@@ -1029,6 +1051,12 @@ test("uncertain agentapi delivery self-recovers only after a marked terminal tur
     const follow = (prompt, opts) => data("continue", {conversation_id,prompt}, opts);
     const inspect = async () => (await data("inspect",{action:"conversations"})).conversations[0];
     desktop.sendFailure = "after";
+    desktop.writeTurn = ({prompt,line}) => {
+      line(userStep(prompt));
+      line(responseStep("original terminal answer"));
+      line(userStep("Desktop follow-up"));
+      line(responseStep("later Desktop answer"));
+    };
     const failure = await follow("possibly accepted",{error:true});
     assert.match(failure.message,/uncertain/);
     assert.equal(failure.error_code,"delivery_uncertain");
@@ -1042,6 +1070,7 @@ test("uncertain agentapi delivery self-recovers only after a marked terminal tur
     assert.equal(desktop.count,2);
     desktop.state = "RUN_STATE_IDLE";
     desktop.sendFailure = undefined;
+    desktop.writeTurn = undefined;
     const [next, duplicate] = await Promise.all([follow("next"),follow("concurrent")]);
     assert.equal(next.status,"running");
     assert.equal(duplicate.status,"busy");
@@ -1060,6 +1089,27 @@ test("uncertain agentapi delivery self-recovers only after a marked terminal tur
     assert.match(blocked.message,/uncertain/);
     assert.equal((await inspect()).active,true);
     assert.equal(desktop.requests.filter(r=>r.url==="/mock-user").length,3);
+  } finally { await desktop.stop(); }
+});
+
+test("uncertain delivery cannot borrow terminal evidence from a later Desktop input", async t => {
+  const f = fixture(t);
+  const desktop = await mockDesktop(f);
+  try {
+    const { data } = await f.connect(true);
+    const first = await data("start",{prompt:"start"});
+    await data("wait",{job_id:first.job_id});
+    const follow = (prompt,options) => data("continue",{conversation_id:first.conversation_id,prompt},options);
+    desktop.sendFailure = "after";
+    desktop.writeTurn = ({prompt,line}) => {
+      line(userStep(prompt));
+      line(responseStep("tool",{tool_calls:[{}]}));
+      line(userStep("Desktop follow-up"));
+      line(responseStep("unrelated terminal answer"));
+    };
+    assert.equal((await follow("uncertain",{error:true})).error_code,"delivery_uncertain");
+    assert.equal((await follow("do not send")).error_code,"delivery_uncertain");
+    assert.equal(desktop.count,2);
   } finally { await desktop.stop(); }
 });
 
@@ -1093,6 +1143,13 @@ test("unexpected Desktop user inputs, hierarchical IDs and Connect error redacti
     assert.match(fail.message,/Another user turn/);
     assert.equal(fail.reply,undefined);
     assert.doesNotMatch(JSON.stringify(fail), /draft response|another user's reply/);
+    const [row] = (await data("inspect",{action:"conversations"})).conversations;
+    assert.equal(row.active,false);
+    assert.equal(row.uncertain,false);
+    desktop.writeTurn = undefined;
+    const next = await data("continue",{conversation_id:start.conversation_id,prompt:"continue after interruption"});
+    assert.equal(next.conversation_id,start.conversation_id);
+    assert.equal((await data("wait",{job_id:next.job_id})).reply,"Desktop answer 2");
   } finally { await desktop.stop(); }
 });
 

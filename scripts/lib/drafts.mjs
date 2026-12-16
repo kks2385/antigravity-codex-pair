@@ -180,13 +180,19 @@ function freeze(loc, m) {
   try {
     git(repo, ["read-tree", m.baseline], { index });
     const added = splitZ(git(repo, ["ls-files", "--others", "--exclude-standard", "-z"], { index }));
-    const ignored = splitZ(git(repo, ["ls-files", "--others", "--ignored", "--exclude-standard", "-z"], { index }));
+    const excluded = splitZ(git(repo, ["ls-files", "--others", "--ignored", "--exclude-standard", "-z"], { index }));
+    // The baseline index predates files tracked later in the actual draft.
+    const tracked = new Set(excluded.length ? splitZ(git(repo, ["ls-files", "--cached", "-z"])) : []);
+    const restore = excluded.filter(name => tracked.has(name));
+    const ignored = excluded.filter(name => !tracked.has(name));
     let size = 0;
-    for (const name of new Set([...m.manifest.map(f => f.path), ...added])) {
+    for (const name of new Set([...m.manifest.map(f => f.path), ...added, ...restore])) {
       const stat = fs.lstatSync(fileAt(repo, name), { throwIfNoEntry: false });
       if (stat && (!stat.isFile() || (size += stat.size) > cap)) throw new Error("Draft contents unsupported or exceed 50 MiB.");
     }
     git(repo, ["add", "-A", "--", "."], { index });
+    if (restore.length) git(repo, ["add", "-f", "--pathspec-from-file=-", "--pathspec-file-nul"],
+      { index, input: restore.join("\0") + "\0" });
     const snapshot = git(repo, ["write-tree"], { index });
     const pair = [m.baseline, snapshot, "--"];
     const files = splitZ(git(repo, ["diff", "--no-renames", "--name-only", "-z", ...pair]));
@@ -203,7 +209,7 @@ function freeze(loc, m) {
 function integrate(loc, m, args) {
   const { patch, ...info } = freeze(loc, m);
   if (args.action === "diff") return { ...info, status: m.status, diff: patch.subarray(0, 100000).toString(), truncated: patch.length > 100000 };
-  if (args.snapshot && info.snapshot !== args.snapshot) return { status: "stale_preview", ...info };
+  if (info.snapshot !== args.snapshot) return { status: "stale_preview", ...info };
   const { source } = m;
   const baseline = new Map(m.manifest.map(item => [item.path, item]));
   const conflicts = () => {
@@ -230,8 +236,10 @@ function integrate(loc, m, args) {
     fs.copyFileSync(fileAt(source, name), copy, fs.constants.COPYFILE_EXCL);
     if (!equal(describe(recovery, name), baseline.get(name))) return conflict([name]);
   }
+  // Apply with the same byte-preserving attributes used to build the patch.
+  const apply = ["--git-dir=" + path.join(loc.repo, ".git"), "--work-tree=" + source, "apply"];
   if (patch.length) {
-    try { git(source, ["apply", "--check", "-"], { input: patch }); }
+    try { git(source, [...apply, "--check", "-"], { input: patch }); }
     catch (err) { return { ...conflict(info.files), message: err.message, recovery }; }
   }
   const changed = conflicts();
@@ -240,13 +248,19 @@ function integrate(loc, m, args) {
   const save = status => updateJsonFile(loc.meta, () => ({ ...m, status, recovery, snapshot: info.snapshot, changed_file_count: info.files.length }));
   save("applying");
   try {
-    if (patch.length) git(source, ["apply", "-"], { input: patch });
+    if (patch.length) git(source, [...apply, "-"], { input: patch });
     const staged = indexEntries(source);
     for (const item of expected) {
       const check = describe(source, item.path); // Working bytes, independent of staging.
-      if (check.sha256 !== item.sha256 || check.exists !== item.exists ||
-          ((check.mode ^ item.mode) & 0o111) || staged[item.path] !== m.index[item.path]) {
+      if (check.sha256 !== item.sha256 || check.exists !== item.exists || staged[item.path] !== m.index[item.path]) {
         throw new Error("Post-apply verification failed for " + item.path);
+      }
+      const original = baseline.get(item.path);
+      if (process.platform !== "win32" && original?.exists && item.exists) {
+        const mode = (original.mode & 0o666) | (item.mode & 0o111);
+        if (mode !== check.mode) fs.chmodSync(fileAt(source, item.path), mode);
+      } else if ((check.mode ^ item.mode) & 0o111) {
+        throw new Error("Post-apply mode mismatch for " + item.path);
       }
     }
     save("applied");
@@ -301,6 +315,10 @@ function operate(args) {
       fs.rmSync(loc.dir, { recursive: true, maxRetries: 3 });
       return { status: "discarded", draft_id: m.id };
     }
+    if (args.action === "prepare" && args.renewFrom && ["cleaned", "applied"].includes(m.status)) {
+      if (!same(path.join(m.source, m.relative), args.renewFrom)) throw new Error("Draft working directory mismatch.");
+      return { expired: true };
+    }
     if (m.status !== "ready") throw new Error("Draft is no longer ready: " + m.status);
     if (args.action === "prepare") {
       verifyRepo(loc);
@@ -325,8 +343,15 @@ export function manageDraft(args) {
   });
 }
 
-export function prepareDraft({ draft_id, cwd }) {
-  return manageDraft({ action: "prepare", draft_id, cwd });
+export async function prepareDraft({ draft_id, cwd }, renew) {
+  // Only a confirmed discard permits renewal without the old draft's metadata.
+  if (!renew?.discarded) {
+    const draft = await manageDraft({ action: "prepare", draft_id, cwd, renewFrom: renew?.sourceCwd });
+    if (!draft.expired) return draft;
+  }
+  const source = canonical(renew.sourceCwd);
+  if (cwd && !same(source, fs.realpathSync(cwd))) throw new Error("Draft working directory mismatch.");
+  return manageDraft({ action: "prepare", cwd: source });
 }
 
 export function releaseDraft(draft) {

@@ -56,9 +56,12 @@ export function transcriptOffsets(app, id) {
 }
 
 // Consume complete lines only. Keep bytes (not decoded text) across partial UTF-8 writes.
-function reader(log, offset = 0) {
+function reader(log, marker, offset = 0) {
   let partial = Buffer.alloc(0);
+  let matched = false, ended = false;
+  const boundary = { matched: true, ended: true, complete: true };
   return function poll(accept) {
+    if (ended) return boundary;
     const end = size(log);
     if (end < offset) throw new Error("Transcript was replaced during the delegated turn.");
     const before = offset;
@@ -74,13 +77,21 @@ function reader(log, offset = 0) {
           if (next - start > MAX_LINE) throw new Error("Oversized transcript record.");
           const raw = data.toString("utf8", start, next).trim();
           start = next + 1;
-          if (raw) accept(JSON.parse(raw));
+          if (!raw) continue;
+          const step = JSON.parse(raw);
+          if (step.type === "USER_INPUT") {
+            if (matched) {
+              ended = true;
+              return boundary;
+            }
+            matched = typeof step.content === "string" && step.content.includes(marker);
+          } else if (matched) accept(step);
         }
         partial = Buffer.from(data.subarray(start));
         if (partial.length > MAX_LINE) throw new Error("Oversized transcript record.");
       } finally { fs.closeSync(fd); }
     }
-    return { changed: offset !== before, complete: !partial.length && offset === size(log), backlog: offset < end };
+    return { matched, changed: offset !== before, complete: !partial.length && offset === size(log), backlog: offset < end };
   };
 }
 
@@ -104,16 +115,11 @@ function completed(text) {
 
 // Never search by index alone. Different turns can reuse the same step index.
 function fullReply(log, marker, candidate, offset) {
-  const poll = reader(log, offset);
-  let inTurn = false, answer;
+  const poll = reader(log, marker, offset);
+  let answer;
   return () => {
     const tail = poll(step => {
-      if (step.type === "USER_INPUT") {
-        if (inTurn) throw new Error("Another user turn appeared in the full Desktop transcript.");
-        inTurn = typeof step.content === "string" && step.content.includes(marker);
-        return;
-      }
-      if (!inTurn || step.step_index !== candidate.step_index || step.created_at !== candidate.created_at ||
+      if (step.step_index !== candidate.step_index || step.created_at !== candidate.created_at ||
           step.type !== candidate.type || !isAnswer(step) || truncated(step)) return;
       answer = completed(step.content);
     });
@@ -123,19 +129,16 @@ function fullReply(log, marker, candidate, offset) {
 
 export function turnReader(app, id, jobId, { compact = 0, full: fullOffset = 0 } = {}) {
   const marker = delegationMarker(jobId);
-  const read = reader(logFile(app, id, false), compact);
+  const read = reader(logFile(app, id, false), marker, compact);
   const observed = new Set();
-  let user = false, candidate, error = false, stableSince, full, fullSince;
+  let candidate, error = false, stableSince, full, fullSince;
   function accept(step) {
-    if (step.type === "USER_INPUT") {
-      if (user) throw new Error("Another user turn appeared in the Desktop conversation.");
-      user = typeof step.content === "string" && step.content.includes(marker);
-      return;
-    }
-    if (!user) return;
     if (step.tool_calls?.length) candidate = undefined;
     if (step.type !== "PLANNER_RESPONSE") return;
-    if (step.status === "ERROR") error = true;
+    if (step.status === "ERROR") {
+      candidate = undefined;
+      error = true;
+    }
     const model = typeof step.model === "string" && step.model.trim() ? step.model : null;
     if (step.status === "DONE" && model) observed.add(model);
     if (isAnswer(step)) {
@@ -154,10 +157,12 @@ export function turnReader(app, id, jobId, { compact = 0, full: fullOffset = 0 }
   }
   return function poll(idle, { recovery = false } = {}) {
     const tail = read(accept);
-    if (!idle || !user || !tail.complete || tail.changed) {
+    // A later input interrupts live delivery. Recovery can still inspect the sealed turn.
+    if (tail.ended && !recovery) return { status: "failed", message: "Another user turn interrupted the Desktop reply." };
+    if (!idle || !tail.matched || !tail.complete || tail.changed) {
       stableSince = full = fullSince = undefined;
     }
-    if (!idle || !user || !tail.complete) return;
+    if (!idle || !tail.matched || !tail.complete) return;
     stableSince ??= Date.now();
     if (Date.now() - stableSince < STABLE_MS) return;
     if (!candidate) {
@@ -175,7 +180,7 @@ export function turnReader(app, id, jobId, { compact = 0, full: fullOffset = 0 }
     const result = full();
     if (result.complete && result.answer) return receipt(result.answer);
     if (result.backlog) fullSince = Date.now();
-    if (Date.now() - fullSince >= FULL_GRACE_MS) {
+    if (result.ended || Date.now() - fullSince >= FULL_GRACE_MS) {
       return { status: "failed", message: "Desktop truncated the reply. No matching complete reply arrived in transcript_full.jsonl." };
     }
   };

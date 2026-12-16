@@ -34,7 +34,9 @@ function repo(t, dirty = false, unborn = false) {
       fs.writeFileSync(path.join(source,"user-untracked"),"keep");
     }
   }
-  return { ...f, source, code, cwd, git, draft:id => path.join(f.env.PLUGIN_DATA,"drafts",id) };
+  const draft = id => path.join(f.env.PLUGIN_DATA,"drafts",id);
+  const draftGit = (id, ...args) => git("-C", path.join(draft(id),"repo"), ...args);
+  return { ...f, source, code, cwd, git, draft, draftGit };
 }
 async function launch(f, data, extras = {}) {
   const job = await data("start", { sandbox:"workspace-write", cwd:f.cwd, prompt:"[edit-draft]", draft_workspace:true, ...extras });
@@ -45,6 +47,18 @@ async function launch(f, data, extras = {}) {
   assert(done.draft_id && done.thread_id);
   if (job.status === "running") assert.equal(job.draft_id,done.draft_id);
   return done;
+}
+async function checkRenewal(f, data, job, options) {
+  const { thread_id, draft_id } = job;
+  const args = { thread_id, prompt:"Continue in isolation", sandbox:"workspace-write", wait_seconds:15, ...options };
+  const stale = await data("continue",{ ...args,draft_id },{error:true});
+  assert.equal(stale.status,"failed");
+  const next = await data("continue",args);
+  assert.equal(next.status,"completed",JSON.stringify(next));
+  assert.notEqual(next.draft_id,draft_id);
+  assert.equal(f.events("thread/resume").at(-1).params.cwd,path.join(f.draft(next.draft_id),"repo","sub"));
+  assert.deepEqual(JSON.parse(fs.readFileSync(f.state,"utf8")).draftThreads[thread_id],
+    {id:next.draft_id,sourceCwd:f.cwd});
 }
 for (const dirty of [false,true]) test("Git draft integrates additions, CRLF and binary files with " + (dirty ? "dirty source" : "clean source"), async t => {
   const f = repo(t,dirty);
@@ -89,6 +103,70 @@ for (const dirty of [false,true]) test("Git draft integrates additions, CRLF and
   assert.equal(fs.readFileSync(path.join(f.cwd,"new.txt"),"utf8"),"New file\r\n");
   assert.deepEqual(fs.readFileSync(path.join(f.cwd,"image.bin")),Buffer.from([0,255,4,5]));
   assert.equal(fs.existsSync(path.join(f.source,"removed")),!dirty);
+  if (dirty) await checkRenewal(f,data,job,{draft_workspace:true});
+});
+
+for (const eol of ["crlf", "lf"]) test("draft keeps reviewed bytes with text eol=" + eol + " and a dirty index", async t => {
+  const f = repo(t,true);
+  fs.writeFileSync(path.join(f.source,".gitattributes"), "*.txt text eol=" + eol + "\n");
+  const indexPath = path.join(f.source,".git","index");
+  const index = fs.readFileSync(indexPath);
+  const { data } = await f.connect();
+  const { draft_id } = await launch(f,data);
+  const draft = path.join(f.draft(draft_id),"repo","sub");
+  const ending = eol === "crlf" ? "\n" : "\r\n";
+  for (const file of ["code.txt","new.txt"]) fs.writeFileSync(path.join(draft,file),file + ending);
+  const { snapshot } = await data("draft",{action:"diff",draft_id});
+  const result = await data("draft",{action:"apply",draft_id,snapshot,confirm:true});
+  assert.equal(result.status,"cleaned",JSON.stringify(result));
+  for (const file of ["code.txt","new.txt"]) assert.equal(fs.readFileSync(path.join(f.cwd,file),"utf8"),file + ending);
+  assert.deepEqual(fs.readFileSync(path.join(f.cwd,"image.bin")),Buffer.from([0,255,4,5]));
+  assert.equal(fs.readFileSync(path.join(result.recovery,"sub","code.txt"),"utf8"),"C\r\n");
+  assert.deepEqual(fs.readFileSync(indexPath),index);
+  assert(!fs.existsSync(path.join(f.source,".git","info","attributes")));
+});
+
+test("a later ignore rule keeps tracked draft additions but excludes ordinary build artifacts", async t => {
+  const f = repo(t);
+  const { data } = await f.connect();
+  const job = await launch(f,data);
+  const { draft_id } = job;
+  const dir = path.join(f.draft(draft_id),"repo");
+  const git = (...args) => f.draftGit(draft_id,...args);
+  const sample = "sub/test sample.log";
+  fs.writeFileSync(path.join(dir,sample),"tracked");
+  git("add","--",sample);
+  const commit = git("commit-tree",git("write-tree"),"-p","HEAD","-m","Add test fixture");
+  git("update-ref","HEAD",commit);
+  fs.appendFileSync(path.join(dir,".gitignore"),"*.log\n");
+  fs.writeFileSync(path.join(dir,sample),"updated after commit");
+  fs.writeFileSync(path.join(dir,"sub","other.log"),"untracked");
+  const diff = await data("draft",{action:"diff",draft_id});
+  assert(diff.files.includes(sample));
+  assert.deepEqual(diff.ignored,["sub/other.log"]);
+  const applied = await data("draft",{action:"apply",draft_id,confirm:true,snapshot:diff.snapshot});
+  assert.equal(applied.status,"applied");
+  assert.equal(fs.readFileSync(path.join(f.source,sample),"utf8"),"updated after commit");
+  assert(!fs.existsSync(path.join(f.cwd,"other.log")));
+  await checkRenewal(f,data,job,{draft_workspace:true});
+  assert(fs.existsSync(dir));
+});
+
+test("draft apply preserves private 0600 and 0700 file modes", {
+  skip: process.platform === "win32" && "Windows does not implement POSIX permission bits",
+}, async t => {
+  const f = repo(t);
+  fs.chmodSync(f.code,0o600);
+  const executable = path.join(f.source,"removed");
+  fs.chmodSync(executable,0o700);
+  const { data } = await f.connect();
+  const { draft_id } = await launch(f,data);
+  fs.writeFileSync(path.join(f.draft(draft_id),"repo","removed"),"changed");
+  const { snapshot } = await data("draft",{action:"diff",draft_id});
+  const result = await data("draft",{action:"apply",draft_id,snapshot,confirm:true});
+  assert.equal(result.status,"cleaned",JSON.stringify(result));
+  assert.equal(fs.statSync(f.code).mode & 0o777,0o600);
+  assert.equal(fs.statSync(executable).mode & 0o777,0o700);
 });
 
 test("overlap and stale draft refuse apply, ignored files retain draft, discard requires approval", async t => {
@@ -96,9 +174,14 @@ test("overlap and stale draft refuse apply, ignored files retain draft, discard 
   const { data } = await f.connect();
   const { draft_id } = await launch(f,data);
   const dir = f.draft(draft_id);
+  const preview = () => data("draft",{action:"diff",draft_id});
+  const missing = await data("draft",{action:"apply",draft_id,confirm:true},{error:true});
+  assert.match(missing.message,/snapshot is required/);
+  assert.equal(fs.readFileSync(f.code,"utf8"),"C\r\n");
+  const first = await preview();
   fs.writeFileSync(f.code,"Human edit\n");
   const apply = snapshot => data("draft",{action:"apply",draft_id,confirm:true,snapshot});
-  const result = await apply();
+  const result = await apply(first.snapshot);
   assert.equal(result.status,"conflict");
   assert.deepEqual(result.conflicts,["sub/code.txt"]);
   assert(fs.existsSync(result.patchPath));
@@ -109,7 +192,7 @@ test("overlap and stale draft refuse apply, ignored files retain draft, discard 
   assert.equal((await apply(result.snapshot)).status,"stale_preview");
   fs.mkdirSync(path.join(dir,"repo","build"));
   fs.writeFileSync(path.join(dir,"repo","build","ignored"),"artifact");
-  const ok = await apply();
+  const ok = await apply((await preview()).snapshot);
   assert.equal(ok.status,"applied");
   assert.equal(ok.cleanup_pending,true);
   assert(ok.ignored.includes("build/ignored"));
@@ -140,6 +223,8 @@ test("draft lease excludes concurrent manipulation and discarded thread routing 
   const other = await f.connect();
   const busy = await other.data("draft",discard,{error:true});
   assert.match(busy.message,/lock/);
+  const blocked = await other.data("continue",{thread_id:job.thread_id,sandbox:"workspace-write",prompt:"Write",wait_seconds:10},{error:true});
+  assert.match(blocked.error,/lock/);
   await data("control",{ action:"cancel",job_id:job.job_id });
   await other.data("draft",discard);
   const args = { thread_id:job.thread_id, prompt:"Continue", wait_seconds:10 };
@@ -148,6 +233,32 @@ test("draft lease excludes concurrent manipulation and discarded thread routing 
   assert.equal(f.events("thread/resume").length,0);
   assert.equal((await data("continue",{...args,draft_workspace:false})).status,"completed");
   assert.equal(f.events("thread/resume")[0].params.cwd,f.cwd);
+});
+
+test("automatic isolation renews only after a confirmed discard, including across bridge processes", async t => {
+  const f = repo(t);
+  const { data } = await f.connect();
+  await data("preferences",{action:"set",advanced:{draft_workspace:"auto_on_write"}});
+  const job = await launch(f,data);
+  const dir = f.draft(job.draft_id);
+  const meta = path.join(dir,"metadata.json");
+  const saved = fs.readFileSync(meta,"utf8");
+  const refuse = async pattern => {
+    const failed = await data("continue",{thread_id:job.thread_id,prompt:"Write",sandbox:"workspace-write",wait_seconds:10},{error:true});
+    assert.match(failed.error,pattern);
+    assert.equal(f.events("thread/resume").length,0);
+  };
+  fs.writeFileSync(meta,JSON.stringify({...JSON.parse(saved),status:"recovery_required"}));
+  await refuse(/recovery_required/);
+  fs.writeFileSync(meta,"{");
+  await refuse(/JSON|property name/i);
+  fs.writeFileSync(meta,saved);
+  fs.renameSync(dir,dir+".missing");
+  await refuse(/missing/);
+  fs.renameSync(dir+".missing",dir);
+  const other = await f.connect();
+  await other.data("draft",{action:"discard",draft_id:job.draft_id,confirm:true});
+  await checkRenewal(f,data,job,{});
 });
 
 test("draft creation rejects non-Git, unborn, in-progress repository and excessive writable roots", async t => {
