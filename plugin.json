@@ -1,17 +1,17 @@
 {
-  "name": "antigravity-codex-bridge",
-  "displayName": "Antigravity Codex Bridge",
-  "version": "2.1.2",
-  "description": "Bridge Antigravity and Codex in both directions with Desktop thread sync, an MCP App console, early thread links, isolated Git drafts, steering, review, conversation revert and usage receipts.",
+  "name": "antigravity-codex-pair",
+  "displayName": "Codex Pair",
+  "version": "2.2.0",
+  "description": "Pair Antigravity (Gemini) and Codex (GPT) in both directions: clarify fuzzy requirements and summarize outcomes in Antigravity, delegate deep coding and verification to Codex with live Desktop links, isolated Git drafts, code review, and a built-in bilingual console.",
   "author": {
     "name": "kks2385",
     "url": "https://github.com/kks2385"
   },
-  "homepage": "https://github.com/kks2385/antigravity-codex-bridge",
-  "repository": "https://github.com/kks2385/antigravity-codex-bridge",
+  "homepage": "https://github.com/kks2385/antigravity-codex-pair",
+  "repository": "https://github.com/kks2385/antigravity-codex-pair",
   "logo": "assets/logo.svg",
   "suggestedPrompts": [
-    "Open the Antigravity Codex Bridge console to show running tasks, quota and workflow settings.",
+    "Open the Codex Pair console to show running tasks, quota and workflow settings.",
     "Ask Codex to review my uncommitted changes and share the thread link as soon as it starts.",
     "Plan a fix with Codex in an isolated Git draft. Show me the diff before applying changes."
   ]

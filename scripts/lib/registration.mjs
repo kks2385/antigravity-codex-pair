@@ -8,7 +8,7 @@ import { daemonRequest } from "./reverse-client.mjs";
 
 const configFile = path.resolve(process.env.CODEX_HOME || path.join(os.homedir(), ".codex"), "config.toml");
 const server = fileURLToPath(new URL("../antigravity-mcp.mjs", import.meta.url));
-const marker = "antigravity-codex-bridge managed reverse MCP";
+const marker = "antigravity-codex-pair managed reverse MCP";
 const begin = "# BEGIN " + marker;
 const end = "# END " + marker;
 const added = "# Preceding line break belongs to this block";

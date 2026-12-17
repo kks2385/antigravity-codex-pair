@@ -1,4 +1,4 @@
-# Antigravity Codex Bridge
+# Codex Pair
 
 Use the local `codex-app` MCP server and the user's language. On `[Codex Reverse Delegation]`, answer Codex directly without calling `codex_app_*`. Only change reverse registration, refresh online models or scan Desktop history on explicit request. Set `confirm=true` for approved registration changes. Report the actual model when known. Ask before switching models after an error.
 

@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
-<title>Antigravity Codex Bridge v2.1.2</title>
+<title>Codex Pair v2.2.0</title>
 <style>
 :root {
   color-scheme: light;
@@ -122,7 +122,7 @@ section.compact > .section-title { margin-bottom: 0 }
         <path d="M8 27Q20 1 32 27M9 26H31" fill="none" stroke="#eef6ff" stroke-linecap="round" stroke-width="2.7"/>
         <circle cx="8" cy="27" r="3.4" fill="#5ce0ce"/><circle cx="32" cy="27" r="3.4" fill="#94bdff"/>
       </svg>
-      <h1 class="grow">Antigravity Codex Bridge <span class="muted version">v2.1.2</span></h1>
+      <h1 class="grow">Codex Pair <span class="muted version">v2.2.0</span></h1>
       <button id="language">中文 / EN</button>
     </div>
     <div class="row">
@@ -939,7 +939,7 @@ $("language").onclick = () => { manualLanguage = true; zh = !zh; translate(); };
 document.documentElement.classList.toggle("dark", Boolean(window.matchMedia?.("(prefers-color-scheme: dark)").matches));
 translate();
 request("ui/initialize", {
-  protocolVersion: "2026-01-26", appInfo: { name: "antigravity-codex-bridge", version: "2.1.2" }, appCapabilities: {},
+  protocolVersion: "2026-01-26", appInfo: { name: "antigravity-codex-pair", version: "2.2.0" }, appCapabilities: {},
 }, 15000).then(host => {
   context(host.hostContext);
   connected = true;

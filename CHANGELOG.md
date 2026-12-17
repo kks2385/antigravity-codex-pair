@@ -1,6 +1,20 @@
 # Changelog
 
-All notable changes to **Antigravity Codex Bridge** (`antigravity-codex-bridge`) are documented in this file.
+All notable changes to **Codex Pair** (`antigravity-codex-pair`, formerly `antigravity-codex-bridge`) are documented in this file.
+
+## [2.2.0] - 2026-12-17
+
+### Changed
+
+- Unified the plugin package, repository, install directory, default data directory, draft owner, console URI (`ui://antigravity-codex-pair/console.html`), online catalog URL, reverse MCP managed block markers and model patrol issue markers under `antigravity-codex-pair`. The release archive is `antigravity-codex-pair-2.2.0.zip`.
+- Updated the marketplace-ready `displayName`, console title and MCP client title to **Codex Pair** (`plugin.json` description now also reflects Antigravity/Gemini and Codex/GPT bidirectional pairing). The `codex-app` service key and all `codex_app_*` / `antigravity_*` tool names remain unchanged.
+- Reorganized the top section of `README.md` and `README.zh-CN.md` around the four core capabilities and an optional recommended collaboration workflow, and rewrote `examples/pm-codex-workflow.md` and `examples/pm-codex-workflow.zh-CN.md` with role division, an end-to-end example and a copyable rules snippet.
+
+### Upgrading from `antigravity-codex-bridge` 2.1.x
+
+1. Let active jobs finish and apply or save any pending isolated Git drafts under `antigravity-codex-bridge` (the new version checks for `antigravity-codex-pair` as the draft owner).
+2. If you enabled the reverse bridge, run `node scripts/codex-app-mcp.mjs --disable-reverse` in the old plugin directory first.
+3. Install `antigravity-codex-pair` into `~/.gemini/config/plugins/antigravity-codex-pair`, disable the old plugin and enable the new one, then reload Antigravity. To restore reverse access, run `node scripts/codex-app-mcp.mjs --enable-reverse` in the new directory, confirm **Codex Reverse Bridge** is enabled under **Automations / Sidecars** and reload Codex.
 
 ## [2.1.2] - 2026-12-16
 

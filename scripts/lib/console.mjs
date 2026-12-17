@@ -4,9 +4,9 @@ import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { result } from "./common.mjs";
 
-const uri = "ui://antigravity-codex-bridge/console.html";
+const uri = "ui://antigravity-codex-pair/console.html";
 const mimeType = "text/html;profile=mcp-app";
-const title = "Antigravity Codex Bridge";
+const title = "Codex Pair";
 export const resource = { uri, name: "console.html", title, mimeType };
 export function readConsole() {
   return { uri, mimeType, text: fs.readFileSync(new URL("../../assets/console.html", import.meta.url), "utf8") };

@@ -6,7 +6,7 @@ import { Worker, isMainThread, parentPort, workerData } from "node:worker_thread
 import { pluginData, lease, readJson, updateJsonFile, removeFile } from "./common.mjs";
 
 const root = path.join(pluginData, "drafts");
-const draftOwner = "antigravity-codex-bridge";
+const draftOwner = "antigravity-codex-pair";
 const idPattern = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/;
 const cap = 50 * 1024 * 1024;
 const hash = data => crypto.createHash("sha256").update(data).digest("hex");

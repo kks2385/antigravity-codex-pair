@@ -5,8 +5,8 @@ import test from "node:test";
 import vm from "node:vm";
 import { fixture, identity, root, readJson } from "./fixture.mjs";
 
-const uri = "ui://antigravity-codex-bridge/console.html";
-const title = "Antigravity Codex Bridge";
+const uri = "ui://antigravity-codex-pair/console.html";
+const title = "Codex Pair";
 const mimeType = "text/html;profile=mcp-app";
 const ui = { extensions: { "io.modelcontextprotocol/ui": { mimeTypes: [mimeType] } } };
 const google = { extensions: { "com.google.antigravity/ui": {} } };

@@ -1,19 +1,42 @@
-# Antigravity Codex Bridge
+# Antigravity × Codex 搭档
 
-[English](README.md) · [版本下载](https://github.com/kks2385/antigravity-codex-bridge/releases) · [更新记录](CHANGELOG.md) · [MIT 许可证](LICENSE)
+[English](README.md) · [推荐协作方式](examples/pm-codex-workflow.zh-CN.md) · [安装与升级](#安装与升级) · [版本下载](https://github.com/kks2385/antigravity-codex-pair/releases) · [更新记录](CHANGELOG.md) · [MIT](LICENSE)
 
-**2.1.2 版**在 Antigravity 桌面端与本机 Codex 之间建立双向协作通道：你可以在 Antigravity 中把重任务交给 Codex 并在 Codex 桌面端实时旁观，也可以在 Codex 中反向发起、续聊 Antigravity 桌面对话。两端各自保留原生对话历史，由发起方协调后续轮次。
+> **Codex Pair**（`antigravity-codex-pair` · v2.2.0）——连接 Antigravity 与 Codex 的双向协作桥：在 Antigravity 中委派任务并直达 Codex 桌面端实时旁观、追加指令或通过隔离 Git 草稿先审后写，也可在 Codex 中反向发起并续聊 Antigravity 桌面对话。
 
-## 主要功能
+<!-- 首屏演示区（素材完成后取消注释并填入链接）
+![Antigravity × Codex 搭档 17 秒流程演示](<GIF_URL>)
 
-- **双向桌面协同与防回环**：支持 Antigravity → Codex 正向委派（直连官方 `codex app-server` 协议）以及可选的 Codex → Antigravity 桌面端反向调用；内置防递归护栏，正向子进程自动隐藏反向工具，两边独立对话互不干扰。
-- **启动即得直达链接与长任务后台等待**：任务在前台快速握手并立刻返回 `codex://threads/…` 桌面链接，不必等任务结束就能跳转查看进度；仅等待结果步骤在后台运行，支持最长 12 小时总超时、可调空闲超时、实时进度通知，以及临时/持久线程分流（一次性只读查询不污染 Codex 侧栏）。
-- **内置中英双语控制台（MCP App）**：在侧栏查看 Codex 状态与默认模型、周额度与点数余额、运行中任务及草稿工作区；三张常显说明卡片切换工作方式（**任务选档 / 默认标准 / 默认精简**），并支持运行中追加指令、两步确认取消和一键打开或复制链接。
-- **精细选档、图片附件与结构化回执**：支持按任务指定模型、速度档位（标准 / 快速 / 极速）和推理强度，支持最多 8 张本地图片附件；完成后输出清晰回执，区分本轮、末次调用与线程累计令牌、缓存命中率、剩余额度与点数余额。
-- **隔离 Git 草稿工作区与安全护栏**：默认只读沙箱且要求写入前确认；可选在独立 Git 副本中改代码（自动带入本地未提交改动与未忽略新文件），应用前可查看完整差异、检查冲突并保存恢复副本，不改动原暂存区，也不擅自新增提交。
-- **原生代码审查、追加指令与仅撤回历史**：支持独立上下文的原生审查（未提交改动、基准分支、指定 Commit、自定义要求）、任务运行中追加指令纠偏、写锁冲突先询问再决定重试或派生分支，以及两步预览确认撤回最近一轮对话（**只改对话历史，磁盘文件保持原样**）。
-- **自更新反向模型目录与自然语言选模型**：反向调用支持中英文自然语言指定模型和思考等级（如 `Neon 超高`、`Claude Opus 5.5 高`），自动匹配普通文件夹、Git 仓库、多根目录项目或独立对话，并自动补回精简日志中截短的长回复；模型清单独立于插件版本按需刷新，默认隐藏企业版参考模型。
-- **跨平台零依赖与一键体检**：仅使用 Node.js 内置模块，无需安装 npm 依赖或构建前端；自动发现 Windows / macOS / Linux 下常见 Node 版本管理器与 Homebrew 中的 Codex CLI，内置 `--doctor` 诊断命令。
+▶ [观看 45 秒完整实操演示（中文字幕）](<FULL_VIDEO_URL>)
+
+| 内置中英双语控制台（任务控制、额度与工作方式） | 隔离 Git 草稿（先审完整 Diff，确认后再应用） |
+|---|---|
+| ![Codex Pair 中文控制台](docs/media/console-zh.png) | ![隔离 Git 草稿 Diff 审阅](docs/media/draft-diff-zh.png) |
+-->
+
+## 核心能力
+
+1. **原生会话直达**：通过官方 `codex app-server` 协议握手，数秒内返回 `codex://threads/…` 链接；可随时跳转 Codex 桌面端实时查看进展，并在任务运行中追加指令（Steer），无需重启。
+2. **隔离 Git 草稿**：按需在独立 Git 副本中修改代码（完整带入本地未提交改动与未忽略新文件），审阅完整差异并核查冲突后再逐字节写回，不触碰原暂存区，也不擅自新增提交。
+3. **双向桌面协作**：支持 Antigravity 向 Codex 委派任务，也支持在 Codex 内反向发起并续聊 Antigravity 桌面对话；内置防递归保护，两端各自保留原生历史。
+4. **内置中英双语控制台（MCP App）**：在侧栏集中查看 Codex 状态、剩余额度、运行中任务与草稿工作区，通过三张常显卡片切换工作方式，零外部依赖。
+
+## 一种推荐的协作方式
+
+插件本身不限定用法。开发者日常较常用的一种分工，是让 **Antigravity** 承接前期模糊需求的澄清、方案拆解与结果总结，将深度代码库排查、复杂编程与边界验证交给 **Codex**，再结合直达链接与隔离草稿完成审阅确认。
+
+如需参考完整示例与可选的个人规则片段，见 [Antigravity × Codex 推荐协作方式](examples/pm-codex-workflow.zh-CN.md)。
+
+<details>
+<summary>更多特性：按任务选档、图片附件、原生代码审查、仅撤回历史、用量回执与自更新模型目录</summary>
+
+- **精细选档与图片附件**：支持逐任务指定模型、速度档位（标准 / 快速 / 极速）和推理强度，支持最多 8 张本地图片附件；支持最长 12 小时后台等待与临时/持久线程分流。
+- **原生代码审查与仅撤回历史**：支持独立上下文的代码审查（未提交改动、基准分支、指定 Commit、自定义要求），以及两步预览确认撤回最近一轮对话（**仅修改对话历史，磁盘文件保持原样**）。
+- **结构化用量回执**：分别汇报本轮、末次调用与线程累计令牌、缓存命中率、剩余额度与重置时间。
+- **自更新反向模型目录**：反向调用支持中英文自然语言选模型与思考等级（如 `Neon 超高`、`Claude Opus 5.5 高`），自动匹配单根/多根项目并按需刷新模型清单。
+- **跨平台零依赖与体检**：仅依赖 Node.js 内置模块，自动发现 Windows / macOS / Linux 常见版本管理器中的 Codex CLI，内置 `--doctor` 诊断命令。
+
+</details>
 
 ---
 
@@ -21,8 +44,8 @@
 
 环境要求：支持插件的 Antigravity 桌面端、Node.js 18 或更高版本（建议 20 以上），以及已在本机登录的 Codex CLI（`@openai/codex`）。隔离草稿需要 Git；控制台需要客户端支持 MCP Apps；从链接直接跳转线程需要 Codex 桌面应用已注册 URL 处理程序。
 
-1. 从 [GitHub Releases](https://github.com/kks2385/antigravity-codex-bridge/releases) 下载 `antigravity-codex-bridge-2.1.2.zip`（或自行克隆/打包）。新建 `~/.gemini/config/plugins/antigravity-codex-bridge` 目录（Windows 为 `%USERPROFILE%\.gemini\config\plugins\antigravity-codex-bridge`）。
-2. 将压缩包解压到该目录，确保 `plugin.json` 直接位于 `antigravity-codex-bridge` 根目录。升级前请先等待运行中的任务结束，并保留插件数据目录（尤其是未应用的草稿与恢复文件）。
+1. 从 [GitHub Releases](https://github.com/kks2385/antigravity-codex-pair/releases) 下载 `antigravity-codex-pair-2.2.0.zip`（或自行克隆/打包）。新建 `~/.gemini/config/plugins/antigravity-codex-pair` 目录（Windows 为 `%USERPROFILE%\.gemini\config\plugins\antigravity-codex-pair`）。
+2. 将压缩包解压到该目录，确保 `plugin.json` 直接位于 `antigravity-codex-pair` 根目录。升级前请先等待运行中的任务结束，并保留插件数据目录（尤其是未应用的草稿与恢复文件）。
 3. 在 Antigravity 的 **Customizations / Plugins** 中启用插件并重新加载 Antigravity，然后进入插件目录运行体检命令：
 
 ```sh
@@ -33,7 +56,7 @@ node scripts/codex-app-mcp.mjs --doctor --json
 
 如果从图形界面启动时找不到 Codex，可在宿主环境中将 `CODEX_JS_PATH` 指向 CLI 的 JavaScript 入口，或将 `CODEX_BIN_PATH` 指向可执行文件。
 
-**从 `codex-app-bridge` v2.0.0 升级**时，请先用旧版插件应用或另存未合并的草稿改动。若已启用反向桥接，先在旧插件目录运行 `node scripts/codex-app-mcp.mjs --disable-reverse` 停用旧注册。用 `antigravity-codex-bridge` 目录替换旧插件目录后，如需恢复反向桥接，请在新目录运行 `node scripts/codex-app-mcp.mjs --enable-reverse`，然后重新加载 Codex。
+**从 `antigravity-codex-bridge` v2.1.x 或 `codex-app-bridge` v2.0.0 升级**时，请先用旧版插件应用或另存未合并的草稿改动。若已启用反向桥接，先在旧插件目录运行 `node scripts/codex-app-mcp.mjs --disable-reverse` 停用旧注册。安装新的 `antigravity-codex-pair` 目录并在插件管理中停用旧目录、启用新插件后重载 Antigravity；如需恢复反向桥接，请在新目录运行 `node scripts/codex-app-mcp.mjs --enable-reverse`，然后重新加载 Codex。
 
 **从 v1.0.0 升级说明**：原有工作偏好会自动保留并补齐 v2 高级设置默认值，下次保存时升级为版本 2 格式。注意三处接口变化：仅 `codex_app_wait` 在后台运行；原 `codex_app_cancel` 合并为 `codex_app_control(action="cancel")`；写锁冲突默认改为先询问再决定是否派生分支。完整变更见 [CHANGELOG.md](CHANGELOG.md)。
 
@@ -45,9 +68,9 @@ node scripts/codex-app-mcp.mjs --doctor --json
 
 - “让 Codex 审查当前未提交的代码改动，启动后立刻把线程链接发给我。”
 - “用隔离草稿模式让 Codex 重构这个模块，改完先给我看完整差异。”
-- “打开 Antigravity Codex Bridge 控制台。”
+- “打开 Codex Pair 控制台。”
 
-也可以从侧栏或侧面板的 **+** 菜单打开 **Antigravity Codex Bridge** 控制台。面板会先展示本地信息，再异步拉取诊断状态、默认模型、各时间窗口的剩余额度、重置时间和点数余额（服务端未上报的项显示为 `—`），点击**刷新**可手动更新：
+也可以从侧栏或侧面板的 **+** 菜单打开 **Codex Pair** 控制台。面板会先展示本地信息，再异步拉取诊断状态、默认模型、各时间窗口的剩余额度、重置时间和点数余额（服务端未上报的项显示为 `—`），点击**刷新**可手动更新：
 
 - **工作方式**：三张常显说明卡片直接对比——**任务选档**（新任务先选模型、速度和推理强度，完成后显示用量）、**默认标准**（沿用 Codex 默认设置，显示用量摘要）、**默认精简**（沿用 Codex 默认设置，隐藏用量摘要）。三项默认都开启**写入前确认**；单独勾选复选框后会自动匹配对应预设或显示“自定义”，切换预设时保留高级设置。
 - **运行中与最近任务**：面板可见且有活动任务时约每 2 秒自动刷新，空闲降频、隐藏暂停。支持**在 Codex 中打开**、**复制链接**（剪贴板不可用时提供可选中文本框）、普通任务中**追加指令**，以及两步确认**取消任务**。关闭面板不会中断运行中的任务；若侧栏由另一进程托管，仍可查看摘要，需要控制任务时回到发起任务的对话操作。
@@ -61,8 +84,8 @@ node scripts/codex-app-mcp.mjs --doctor --json
 默认关闭自动隔离，适合在改动范围较大或想先审再落盘时按需开启（单次任务请求 `draft_workspace=true`，或在控制台设为“写入 Git 项目时自动开启”）。
 
 1. **创建独立副本**：桥接在 `PLUGIN_DATA/drafts/<draft_id>/repo` 中建立独立 Git 仓库，基线完整保留你当前工作区中可见的内容（含已暂存和未暂存修改、已跟踪删除以及未被忽略的新增文件），并保持子目录相对路径。请注意不要把敏感文件留在被快照的目录中。
-2. **查看完整差异**。后续在同一线程中继续使用当前草稿。完整差异包含草稿仓库内已提交的改动。即使后来新增的忽略规则匹配了已跟踪文件，补丁仍会包含这些文件的改动。未跟踪且被忽略的文件仍会排除。
-3. **确认应用变更**。控制台会自动提交已审阅的快照。直接调用 MCP 时，先用 `codex_app_draft(action="diff")` 查看差异，再将返回的 `snapshot` 连同 `draft_id` 和 `confirm=true` 传给 `action="apply"`。若预览已过期，须重新审阅并确认。桥接检查冲突、保存恢复副本后，按审阅时的文件内容逐字节写回源工作目录，保留源仓库暂存区，不自动创建提交。
+2. **查看完整差异**：后续在同一线程中继续使用当前草稿。完整差异包含草稿仓库内已提交的改动。即使后来新增的忽略规则匹配了已跟踪文件，补丁仍会包含这些文件的改动。未跟踪且被忽略的文件仍会排除。
+3. **确认应用变更**：控制台会自动提交已审阅的快照。直接调用 MCP 时，先用 `codex_app_draft(action="diff")` 查看差异，再将返回的 `snapshot` 连同 `draft_id` 和 `confirm=true` 传给 `action="apply"`。若预览已过期，须重新审阅并确认。桥接检查冲突、保存恢复副本后，按审阅时的文件内容逐字节写回源工作目录，保留源仓库暂存区，不自动创建提交。
 4. **冲突处理与清理**：若源工作区已被其他人改动，草稿与补丁会完整保留供你核对处理；若出现恢复路径提示，请先核查恢复文件。确认**丢弃**会删除草稿目录及其中恢复文件，仍需使用的副本请先另行保留。
 
 草稿应用或确认丢弃后，同一线程下次隔离写入时会从原工作目录新建草稿。请求 `workspace-write` 时，请设置 `draft_workspace=true` 或启用 `auto_on_write`，并省略旧的 `draft_id`。需要回到源目录时，显式传入 `draft_workspace=false`。原草稿失效后，只读续聊若未重新选择工作区，桥接会停止并提示。
@@ -146,7 +169,7 @@ node scripts/codex-app-mcp.mjs --doctor --json
 
 **按需更新模型清单（无需升级插件）**：
 - 打开控制台和启动新对话均只读本地缓存，不触发联网或磁盘扫描。
-- 点击控制台 **刷新模型清单**（或调用 `inspect` 传 `refresh: true, scan_history: true`）时：请求[本仓库模型目录](https://github.com/kks2385/antigravity-codex-bridge/blob/main/catalog/reverse-models.json)与可选 `agy --output-format json models`（各限 5 秒，失败自动保留上次有效快照或随包基线，可用 `CODEX_BRIDGE_MODELS_CATALOG_URL` 指向可信 HTTPS 副本），并读取最近最多 30 份桌面端精简日志末尾 128 KiB（仅记录模型 ID 与时间，不存正文或路径，过滤 `*-tiered-*` 内部路由变体）。
+- 点击控制台 **刷新模型清单**（或调用 `inspect` 传 `refresh: true, scan_history: true`）时：请求[本仓库模型目录](https://github.com/kks2385/antigravity-codex-pair/blob/main/catalog/reverse-models.json)与可选 `agy --output-format json models`（各限 5 秒，失败自动保留上次有效快照或随包基线，可用 `CODEX_BRIDGE_MODELS_CATALOG_URL` 指向可信 HTTPS 副本），并读取最近最多 30 份桌面端精简日志末尾 128 KiB（仅记录模型 ID 与时间，不存正文或路径，过滤 `*-tiered-*` 内部路由变体）。
 
 ---
 
@@ -154,7 +177,7 @@ node scripts/codex-app-mcp.mjs --doctor --json
 
 ### 工具清单与权限边界
 
-不支持 UI 扩展的客户端可见 9 个正向工具；支持 MCP Apps 或 Antigravity UI 扩展的客户端额外获得 `codex_app_console`（传入 `{}` 打开 `ui://antigravity-codex-bridge/console.html`）：
+不支持 UI 扩展的客户端可见 9 个正向工具；支持 MCP Apps 或 Antigravity UI 扩展的客户端额外获得 `codex_app_console`（传入 `{}` 打开 `ui://antigravity-codex-pair/console.html`）：
 
 | 工具 | 用途 |
 |---|---|
@@ -204,7 +227,7 @@ node --test
 node scripts/pack-release.mjs --check
 ```
 
-- **发行包校验**：重新读取 `dist/antigravity-codex-bridge-2.1.2.zip`，核对 26 个运行时文件清单、解压内容、CRC32、JSON 清单与隐私规则（自动排除测试、巡检脚本、打包脚本与本地状态）。
+- **发行包校验**：重新读取 `dist/antigravity-codex-pair-2.2.0.zip`，核对 26 个运行时文件清单、解压内容、CRC32、JSON 清单与隐私规则（自动排除测试、巡检脚本、打包脚本与本地状态）。
 - **模型目录定期巡检**：仓库内置 GitHub Actions 工作流于每周一、周四 UTC 02:17（北京时间 10:17）自动巡检四个官方公开数据源（也支持手动触发），有变化时只维护同一条带固定标记的审核 Issue，由维护者核对更新 `catalog/reverse-models.json` 并递增 `revision`。源码目录可执行 `node scripts/check-reverse-models.mjs` 查看只读巡检报告。
 
-另见：[PM—Codex 协作示例](examples/pm-codex-workflow.zh-CN.md) · [代理内置规则](rules/AGENTS.md)
+另见：[Antigravity × Codex 推荐协作方式](examples/pm-codex-workflow.zh-CN.md) · [代理内置规则](rules/AGENTS.md)

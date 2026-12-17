@@ -1,19 +1,42 @@
-# Antigravity Codex Bridge
+# Antigravity × Codex Pair
 
-[简体中文](README.zh-CN.md) · [Releases](https://github.com/kks2385/antigravity-codex-bridge/releases) · [Changelog](CHANGELOG.md) · [MIT](LICENSE)
+[简体中文](README.zh-CN.md) · [Recommended Workflow](examples/pm-codex-workflow.md) · [Install](#install-or-upgrade) · [Releases](https://github.com/kks2385/antigravity-codex-pair/releases) · [Changelog](CHANGELOG.md) · [MIT](LICENSE)
 
-**Version 2.1.2** connects Antigravity Desktop and local Codex in both directions: delegate heavy tasks from Antigravity to Codex and watch them live in the Codex app, or start and continue Antigravity Desktop conversations from Codex. Each product keeps its own native conversation history while the initiating side coordinates follow-up turns.
+> **Codex Pair** (`antigravity-codex-pair` · v2.2.0) — A bidirectional bridge between Antigravity and Codex: delegate tasks from Antigravity with instant Codex Desktop thread links, mid-turn steering, and isolated Git draft diffs, or start and continue Antigravity Desktop conversations from Codex.
 
-## Key features
+<!-- Hero Media (uncomment and fill URLs once recordings are ready)
+![Antigravity × Codex Pair 17s workflow demo](<GIF_URL>)
 
-- **Two-way Desktop delegation with recursion guards**: Run local Codex from Antigravity over the official `codex app-server` protocol, and optionally delegate back from Codex to Antigravity Desktop conversations. Built-in recursion guards suppress reverse tools inside forward Codex child processes while keeping independent chats separate.
-- **Immediate Desktop deep links and long background runs**: Launches complete the handshake in the foreground (within 15 seconds) and post `codex://threads/…` immediately so you can watch progress in Codex Desktop before the turn ends. Only the wait step runs in the background, supporting up to 12-hour total timeouts, configurable idle timeouts, live progress notifications, and ephemeral vs. persistent thread routing (keeping one-off read-only lookups out of the Codex sidebar).
-- **Built-in bilingual MCP App console**: Monitor Codex CLI health, default model, quota windows, credits, active tasks and Git drafts right in the side pane. Three self-describing workflow cards (**Choose per task**, **Standard defaults**, **Minimal defaults**) switch modes without click-to-preview, alongside live steering, two-click cancellation and one-click link opening or copying.
-- **Per-task tier control, image attachments and usage receipts**: Select model, speed tier (`default`, `priority` / fast, `ultrafast`), reasoning effort and up to 8 local image attachments per task. Structured receipts separate turn, last-call and thread-cumulative tokens, cache-hit rate, remaining quota and credits.
-- **Isolated Git drafts and safe write guardrails**: Defaults to `read-only` sandbox permissions and write confirmation. Opt in to isolated Git draft workspaces that capture local uncommitted edits and non-ignored files, show the full diff (including draft commits), verify conflicts, save recovery copies and apply patches without touching your staging area or creating extra commits.
-- **Native code review, mid-turn steering and history-only revert**: Run fresh-context inline reviews (`uncommitted`, `base_branch`, `commit`, `custom`), steer active turns without restarting, prompt before forking on writer locks, and preview/confirm reverting the latest turn (**conversation history only — files on disk stay untouched**).
-- **Self-updating reverse model catalog and natural-language selection**: Request Desktop models in English or Chinese (such as `Neon Extra`, `Neon 超高` or `Claude Opus 5.5 High`), match ordinary folders, Git repos, multi-root projects or standalone chats automatically, and recover shortened replies from full transcripts. The versioned model catalog refreshes on demand independently of plugin upgrades, keeping enterprise reference models collapsed by default.
-- **Zero-dependency and cross-platform diagnostics**: Built solely on Node.js built-ins with no npm install or frontend build. Automatically discovers Codex CLI across Windows, macOS and Linux version managers (nvm, fnm, volta, mise, asdf, Homebrew) and ships with `--doctor` health checks.
+▶ [Watch the 45s full walkthrough](<FULL_VIDEO_URL>)
+
+| Built-in Bilingual Console (live control, quota & workflow) | Isolated Git Drafts (review full diff before applying) |
+|---|---|
+| ![Codex Pair Console](docs/media/console-en.png) | ![Isolated Git Draft Diff Review](docs/media/draft-diff-en.png) |
+-->
+
+## Core capabilities
+
+1. **Instant native thread links**: Connects via the official `codex app-server` protocol and posts `codex://threads/…` within seconds, so you can watch progress live in Codex Desktop and **steer** active turns without restarting.
+2. **Isolated Git drafts**: Optionally edit in a private Git copy that preserves visible uncommitted work and non-ignored files, review the full diff, verify conflicts, and apply exact reviewed bytes without touching your staging area or creating extra commits.
+3. **Two-way Desktop collaboration**: Delegate from Antigravity to Codex, or start and continue Antigravity Desktop conversations from Codex with built-in recursion safeguards and native history on both sides.
+4. **Built-in bilingual MCP App console**: Monitor Codex health, remaining quota, running tasks, and pending drafts in the side pane, switching workflow presets with three self-describing cards and zero external dependencies.
+
+## A recommended workflow
+
+The plugin does not enforce a single style of work. One pattern the author uses regularly is letting **Antigravity** clarify rough requirements, scope changes, and present readable summaries, while **Codex** handles deep codebase analysis, multi-file edits, and edge-case testing—paired with live Desktop links and isolated draft diffs for review.
+
+See [Recommended Workflow for Antigravity × Codex Pair](examples/pm-codex-workflow.md) for a walkthrough and an optional rules snippet.
+
+<details>
+<summary>More capabilities: per-task model tiers, image attachments, native code review, history-only revert, receipts & self-updating catalog</summary>
+
+- **Per-task tiers & image attachments**: Choose model, speed tier (`default`, `priority`, `ultrafast`), reasoning effort, and up to 8 local images per task; supports up to 12-hour background waits and ephemeral vs. persistent thread routing.
+- **Native code review & history-only revert**: Run fresh-context inline reviews (`uncommitted`, `base_branch`, `commit`, `custom`) and preview/confirm reverting the latest turn (**conversation history only—files on disk stay untouched**).
+- **Structured usage receipts**: Separates turn, last-call, and thread-cumulative tokens, cache-hit rate, remaining quota, and reset times.
+- **Self-updating reverse model catalog**: Request Antigravity Desktop models in English or Chinese (`Neon Extra`, `Claude Opus 5.5 High`), auto-match single/multi-root projects, and refresh the catalog on demand.
+- **Zero-dependency & cross-platform**: Built strictly on Node.js built-ins across Windows, macOS, and Linux version managers with `--doctor` diagnostics.
+
+</details>
 
 ---
 
@@ -21,8 +44,8 @@
 
 Requirements: Antigravity Desktop with plugin support, Node.js 18 or later (20+ recommended), and a signed-in local Codex CLI (`@openai/codex`). Git is required for isolated drafts; the console requires MCP Apps support; native deep links require a registered Codex Desktop URL handler.
 
-1. Download `antigravity-codex-bridge-2.1.2.zip` from [GitHub Releases](https://github.com/kks2385/antigravity-codex-bridge/releases) (or clone/build from source). Create `~/.gemini/config/plugins/antigravity-codex-bridge` (`%USERPROFILE%\.gemini\config\plugins\antigravity-codex-bridge` on Windows).
-2. Extract the archive so `plugin.json` sits directly inside `antigravity-codex-bridge`. Before upgrading, let active jobs finish and preserve existing plugin data (especially drafts and recovery files).
+1. Download `antigravity-codex-pair-2.2.0.zip` from [GitHub Releases](https://github.com/kks2385/antigravity-codex-pair/releases) (or clone/build from source). Create `~/.gemini/config/plugins/antigravity-codex-pair` (`%USERPROFILE%\.gemini\config\plugins\antigravity-codex-pair` on Windows).
+2. Extract the archive so `plugin.json` sits directly inside `antigravity-codex-pair`. Before upgrading, let active jobs finish and preserve existing plugin data (especially drafts and recovery files).
 3. Enable the plugin in **Customizations / Plugins**, reload Antigravity, and run the built-in health checks from the plugin directory:
 
 ```sh
@@ -33,7 +56,7 @@ node scripts/codex-app-mcp.mjs --doctor --json
 
 If a GUI launch cannot locate Codex, set `CODEX_JS_PATH` to the CLI JavaScript entry point or `CODEX_BIN_PATH` to its executable in the host environment.
 
-**Upgrading from `codex-app-bridge` v2.0.0** — Apply or save pending draft changes with the old plugin first. If you use the reverse bridge, run `node scripts/codex-app-mcp.mjs --disable-reverse` in the old plugin directory. Replace that directory with `antigravity-codex-bridge`. To restore reverse access, run `node scripts/codex-app-mcp.mjs --enable-reverse` in the new directory and reload Codex.
+**Upgrading from `antigravity-codex-bridge` v2.1.x or `codex-app-bridge` v2.0.0** — Apply or save pending draft changes with the old plugin first. If you use the reverse bridge, run `node scripts/codex-app-mcp.mjs --disable-reverse` in the old plugin directory. Install `antigravity-codex-pair`, disable the old plugin and enable the new one, then reload Antigravity. To restore reverse access, run `node scripts/codex-app-mcp.mjs --enable-reverse` in the new directory and reload Codex.
 
 **Upgrading from v1.0.0**: Existing workflow choices are preserved and upgraded with v2 advanced defaults on the next save. Three breaking protocol changes apply: only `codex_app_wait` runs in the background; `codex_app_cancel` is replaced by `codex_app_control(action="cancel")`; and writer-lock conflicts prompt before forking by default. See [CHANGELOG.md](CHANGELOG.md) for migration notes.
 
@@ -45,9 +68,9 @@ Once installed, prompt Antigravity directly in plain language:
 
 - “Have Codex review my uncommitted changes and send me the Desktop thread link as soon as it starts.”
 - “Ask Codex to refactor this module in an isolated Git draft and show me the full diff before applying.”
-- “Open the Antigravity Codex Bridge console.”
+- “Open the Codex Pair console.”
 
-You can also open **Antigravity Codex Bridge** from the sidebar or side pane **+** menu. The console renders local state immediately, then loads live diagnostics, default model, quota windows, reset times and credits asynchronously (`—` indicates an unreported value; click **Refresh** to reload):
+You can also open **Codex Pair** from the sidebar or side pane **+** menu. The console renders local state immediately, then loads live diagnostics, default model, quota windows, reset times and credits asynchronously (`—` indicates an unreported value; click **Refresh** to reload):
 
 - **Workflow**: Three cards display each preset’s behavior upfront — **Choose per task** (ask for model, speed and effort per new task with usage receipt), **Standard defaults** (inherit Codex defaults with receipt), and **Minimal defaults** (inherit Codex defaults without receipt). All three default to **Confirm before writes**. Adjusting checkboxes highlights the matching preset or shows **Custom**; switching presets preserves advanced settings.
 - **Running & recent tasks**: Polls every ~2 seconds while visible and active, slows when idle, and pauses when hidden. Supports **Open in Codex App**, **Copy link** (with selectable text fallback), **Steer** on ordinary running turns, and two-click **Cancel**. Closing the pane leaves jobs running; a separate sidebar process still shows job summaries, while control actions belong to the originating chat.
@@ -61,8 +84,8 @@ You can also open **Antigravity Codex Bridge** from the sidebar or side pane **+
 Isolation is off by default and can be enabled per task (`draft_workspace=true`) or automatically for Git writes (**Auto-isolate writes in Git repos** in the console).
 
 1. **Private repository baseline**: The bridge creates an isolated Git repo under `PLUGIN_DATA/drafts/<draft_id>/repo` capturing visible staged and unstaged edits, tracked deletions and non-ignored untracked files while preserving subdirectory paths. Keep secrets out of snapped files.
-2. **Review the full diff.** Follow-ups use the active draft. The diff includes changes committed inside the draft, even if a later ignore rule matches a tracked file. Untracked ignored files stay out of the patch.
-3. **Confirm the reviewed changes.** The console sends the reviewed snapshot automatically. Direct MCP callers must pass the `snapshot` returned by `codex_app_draft(action="diff")` along with `draft_id` and `confirm=true` for `action="apply"`. If the preview is stale, review the new diff and confirm again. The bridge checks for conflicts, saves recovery copies and writes the reviewed bytes without changing the source index or creating a commit.
+2. **Review the full diff**: Follow-ups use the active draft. The diff includes changes committed inside the draft, even if a later ignore rule matches a tracked file. Untracked ignored files stay out of the patch.
+3. **Confirm the reviewed changes**: The console sends the reviewed snapshot automatically. Direct MCP callers must pass the `snapshot` returned by `codex_app_draft(action="diff")` along with `draft_id` and `confirm=true` for `action="apply"`. If the preview is stale, review the new diff and confirm again. The bridge checks for conflicts, saves recovery copies and writes the reviewed bytes without changing the source index or creating a commit.
 4. **Handling overlaps and cleanup**: If the source tree changed externally, the draft and patch stay intact for manual resolution. Inspect any reported recovery path before further edits. Confirming **Discard** deletes the draft folder and its recovery files — preserve any recovery copy you still need first.
 
 After application or a confirmed discard, the next isolated write on the same thread creates a fresh draft from the original working directory. Request `workspace-write` with `draft_workspace=true` or enable `auto_on_write` and omit the old `draft_id`. To return to the source directory, explicitly select `draft_workspace=false`. A read-only follow-up without a workspace selection stops if the old draft is no longer usable.
@@ -146,7 +169,7 @@ On the tested Desktop installation, Claude Opus 5.5 and Sonnet 5.5 accept `low`,
 
 **On-demand catalog updates (no plugin upgrade needed)**:
 - Opening the console and launching turns read local data only.
-- Clicking **Refresh models** (or calling `inspect` with `refresh: true, scan_history: true`) fetches the [repository catalog](https://github.com/kks2385/antigravity-codex-bridge/blob/main/catalog/reverse-models.json) and queries `agy --output-format json models` if installed (5-second timeout each; failures retain the last valid snapshot or bundled baseline; override via `CODEX_BRIDGE_MODELS_CATALOG_URL`), and scans up to 128 KiB from the tail of the 30 most recent compact Desktop logs (storing only model IDs and timestamps, excluding `*-tiered-*` internal routes).
+- Clicking **Refresh models** (or calling `inspect` with `refresh: true, scan_history: true`) fetches the [repository catalog](https://github.com/kks2385/antigravity-codex-pair/blob/main/catalog/reverse-models.json) and queries `agy --output-format json models` if installed (5-second timeout each; failures retain the last valid snapshot or bundled baseline; override via `CODEX_BRIDGE_MODELS_CATALOG_URL`), and scans up to 128 KiB from the tail of the 30 most recent compact Desktop logs (storing only model IDs and timestamps, excluding `*-tiered-*` internal routes).
 
 ---
 
@@ -154,7 +177,7 @@ On the tested Desktop installation, Claude Opus 5.5 and Sonnet 5.5 accept `low`,
 
 ### Tools and permissions
 
-Non-UI clients receive nine forward tools; clients advertising MCP Apps or Antigravity UI support also receive `codex_app_console` (`{}` opens `ui://antigravity-codex-bridge/console.html`):
+Non-UI clients receive nine forward tools; clients advertising MCP Apps or Antigravity UI support also receive `codex_app_console` (`{}` opens `ui://antigravity-codex-pair/console.html`):
 
 | Tool | Purpose |
 |---|---|
@@ -204,7 +227,7 @@ node --test
 node scripts/pack-release.mjs --check
 ```
 
-- **Release check**: Re-reads `dist/antigravity-codex-bridge-2.1.2.zip` to verify all 26 runtime files, decompression, CRC32, JSON manifests and privacy constraints (excluding tests, build/patrol scripts, CI and local state).
+- **Release check**: Re-reads `dist/antigravity-codex-pair-2.2.0.zip` to verify all 26 runtime files, decompression, CRC32, JSON manifests and privacy constraints (excluding tests, build/patrol scripts, CI and local state).
 - **Scheduled model patrol**: A repository GitHub Actions workflow checks four public Antigravity sources every Monday and Thursday at 02:17 UTC (plus manual runs) and maintains a single marked review issue. Maintainers review changes, update `catalog/reverse-models.json` and increment `revision`. Run `node scripts/check-reverse-models.mjs` locally for a read-only report.
 
-See also: [PM–Codex workflow example](examples/pm-codex-workflow.md) · [Agent usage rules](rules/AGENTS.md)
+See also: [Recommended workflow](examples/pm-codex-workflow.md) · [Agent usage rules](rules/AGENTS.md)

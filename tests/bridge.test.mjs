@@ -299,7 +299,7 @@ test("CLI flags bypass MCP and doctor runs only a bounded read-only handshake", 
   const report = JSON.parse(output);
   assert.equal(report.ok, true);
   assert.deepEqual(report.bridge, identity);
-  assert.deepEqual(f.events("initialize")[0].params.clientInfo, { ...identity, title: "Antigravity Codex Bridge" });
+  assert.deepEqual(f.events("initialize")[0].params.clientInfo, { ...identity, title: "Codex Pair" });
   assert.equal(report.node.ok, true);
   assert.equal(report.state_file, f.state);
   assert.deepEqual(report.preferences, preferences);
@@ -378,7 +378,7 @@ test("release check verifies an isolated archive with only the plugin runtime an
   const plugin = readJson(path.join(dir, "plugin.json"));
   assert.equal(plugin.name, identity.name);
   assert.equal(plugin.version, identity.version);
-  assert.equal(plugin.displayName, "Antigravity Codex Bridge");
+  assert.equal(plugin.displayName, "Codex Pair");
   assert.equal(plugin.homepage, `https://github.com/kks2385/${identity.name}`);
   assert.equal(plugin.repository, plugin.homepage);
   const zip = fs.readFileSync(path.join(dir, "dist", `${plugin.name}-${plugin.version}.zip`));

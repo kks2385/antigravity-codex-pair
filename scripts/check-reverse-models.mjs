@@ -10,8 +10,8 @@ const sources = {
   headless: "https://antigravity.google/docs/cli/headless.md",
   business: "https://antigravity.google/docs/business/models/",
 };
-const start = "<!-- antigravity-codex-bridge:reverse-models -->";
-const end = "<!-- /antigravity-codex-bridge:reverse-models -->";
+const start = "<!-- antigravity-codex-pair:reverse-models -->";
+const end = "<!-- /antigravity-codex-pair:reverse-models -->";
 const title = "Review Antigravity model catalog changes";
 const slug = /^[a-z][a-z0-9_.-]{1,118}[a-z0-9]$/;
 const split = /^(.+)-(low|medium|high|xhigh|max)$/;
