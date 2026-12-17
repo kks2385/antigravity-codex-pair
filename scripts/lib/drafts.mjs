@@ -147,7 +147,9 @@ function create(sourceCwd) {
   const loc = location(id);
   const { dir, repo } = loc;
   try {
-    git(dir, ["clone", "--no-local", "--no-checkout", "--no-tags", "--single-branch", "--template=", "--", source, repo]);
+    // Nested Windows drafts can put pack files beyond MAX_PATH, including for Git run inside the draft.
+    const longPaths = process.platform === "win32" ? ["--config=core.longpaths=true"] : [];
+    git(dir, ["clone", ...longPaths, "--no-local", "--no-checkout", "--no-tags", "--single-branch", "--template=", "--", source, repo]);
     git(repo, ["remote", "remove", "origin"]);
     if (git(repo, ["remote"]) || git(repo, ["rev-parse", "HEAD"]) !== head) throw new Error("Unexpected clone state.");
     git(repo, ["config", "core.autocrlf", "false"]);
@@ -208,7 +210,10 @@ function freeze(loc, m) {
 
 function integrate(loc, m, args) {
   const { patch, ...info } = freeze(loc, m);
-  if (args.action === "diff") return { ...info, status: m.status, diff: patch.subarray(0, 100000).toString(), truncated: patch.length > 100000 };
+  if (args.action === "diff") {
+    updateJsonFile(loc.meta, () => ({ ...m, latest_preview: info.snapshot, preview_saved_at: Date.now() }));
+    return { ...info, status: m.status, diff: patch.subarray(0, 100000).toString(), truncated: patch.length > 100000 };
+  }
   if (info.snapshot !== args.snapshot) return { status: "stale_preview", ...info };
   const { source } = m;
   const baseline = new Map(m.manifest.map(item => [item.path, item]));

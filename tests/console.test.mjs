@@ -206,9 +206,12 @@ test("a history revert invalidates shared progress and retained rows expire whil
   const a = await f.connect();
   const b = await f.connect(false, ui);
   const { job_id } = await a.data("start", { prompt: "test", wait_seconds: 5 });
+  const trace = path.join(f.env.PLUGIN_DATA, "live", job_id + ".json");
+  assert(fs.existsSync(trace));
   const preview = await a.data("revert", { action: "preview", thread_id: thread });
   const done = await a.data("revert", { action: "confirm", thread_id: thread, target_turn_id: preview.target_turn_id });
   assert.equal(done.status, "reverted");
+  assert(!fs.existsSync(trace));
   assert.equal((await b.data("inspect", { action: "jobs", job_id })).status, "history_changed");
   const file = path.join(f.env.PLUGIN_DATA, "jobs-snapshot.json");
   const deadline = Date.now() + 5000;

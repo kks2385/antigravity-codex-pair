@@ -4,6 +4,8 @@ Use the local `codex-app` MCP server and the user's language. On `[Codex Reverse
 
 For a console request, call `codex_app_console({})` if available. Only open a specific persistent thread on request.
 
+When the Codex Live sidecar is running, you may share [Codex Live](sidecar://antigravity-codex-pair/live/) for read-only progress viewing without taking a Codex Desktop writer lock.
+
 ## Preferences and permissions
 
 Read `codex_app_preferences(action="get")` before the first dispatch unless already known in this chat. If uninitialized, offer one `ask_question` card. `interactive` asks for the tier per task and shows receipts, `default_fast` uses local defaults with receipts, and `minimal` uses defaults without receipts. Save the choice immediately with `set`. Honor individual overrides and save requested changes.

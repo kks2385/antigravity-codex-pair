@@ -16,6 +16,10 @@ function pane() {
   class Element {
     constructor(tag) { this.tag = tag; this.children = []; this.dataset = {}; this.textContent = ""; this.value = ""; }
     set id(value) { ids.set(value, this); }
+    get valueAsNumber() { return Number(this.value); }
+    reportValidity() {
+      return Number.isInteger(this.valueAsNumber) && this.valueAsNumber >= this.min && this.valueAsNumber <= this.max;
+    }
     setAttribute(name, value) { this[name] = value; }
     get childElementCount() { return this.children.length; }
     insertBefore(child, before) {
@@ -39,6 +43,7 @@ function pane() {
     const id = attrs.match(/\bid="([^"]+)"/)?.[1];
     const label = attrs.match(/data-i="([^"]+)"/)?.[1];
     if (id) el.id = id;
+    for (const [, key, value] of attrs.matchAll(/\b(min|max)="(\d+)"/g)) el[key] = Number(value);
     if (label) { el.dataset.i = label; labels.push(el); }
   }
   const get = id => ids.get(id);
@@ -102,21 +107,117 @@ test("pane correlates out-of-order replies, limits concurrency, translates and a
   assert.equal(h.get("windows").find(el => el.tag === "progress")[0].value, 72);
   h.dispatch({ method: "ping", id: "ping" });
   assert.deepEqual(h.sent.at(-1), { id: "ping", result: {}, jsonrpc: "2.0" });
-  h.get("language").click();
+  h.data.set = { ...h.data.get, advanced: { ...h.data.get.advanced, ui_language: "en" } };
+  const langSave = h.get("language").click();
+  assert.deepEqual(h.toolCalls().at(-1).params.arguments, { action: "set", advanced: { ui_language: "en" } });
+  await h.drain();
+  await langSave;
   h.dispatch({ method: "ui/notifications/host-context-changed", params: { locale: "zh", theme: "light" } });
   assert.equal(h.root.lang, "en");
   assert(!h.root.classList.dark);
+  assert.equal(h.get("ui_language").value, "en");
+  h.get("ui_language").value = "auto_lang";
+  h.data.set = { ...h.data.get, advanced: { ...h.data.get.advanced, ui_language: null } };
+  const autoSave = h.get("ui_language").onchange();
+  assert.deepEqual(h.toolCalls().at(-1).params.arguments, { action: "set", advanced: { ui_language: null } });
+  await h.drain();
+  await autoSave;
+  assert.equal(h.root.lang, "zh-CN");
+  h.data.set = { ...h.data.get, advanced: { ...h.data.get.advanced, ui_language: "en" } };
+  const backEn = h.get("language").click();
+  await h.drain();
+  await backEn;
   h.dispatch({ method: "ui/notifications/tool-cancelled", params: {} });
   assert.match(h.get("notice").textContent, /cancelled/);
   h.dispatch({ method: "ui/notifications/tool-input", params: { arguments: { action: "open_in_codex" } } });
-  assert.equal(h.toolCalls().length, 6);
+  assert.equal(h.toolCalls().length, 9);
   const save = h.get("minimal").click();
   assert.deepEqual(h.toolCalls().at(-1).params.arguments, { action: "set", preset: "minimal" });
-  h.data.set = { ...h.data.get, preset: "minimal", receipt_card: "off" };
+  h.data.set = { ...h.data.get, preset: "minimal", receipt_card: "off", advanced: { ...h.data.get.advanced, ui_language: "en" } };
   await h.drain();
   await save;
   assert.equal(h.get("receipt").checked, false);
   assert.equal(h.get("notice").textContent, "Saved");
+});
+
+test("the console saves only edited limits and preserves pending edits across language changes", async () => {
+  const h = pane();
+  await h.start();
+  const field = h.get("max_concurrent_tasks");
+  const label = () => h.labels.find(el => el.dataset.i === "maxTasks").textContent;
+  assert.equal(label(), "Max concurrent tasks (1–20)");
+  assert.equal(field.valueAsNumber, 10);
+  const before = h.toolCalls().length;
+  for (const value of ["0", "21", "2.5"]) {
+    field.value = value;
+    field.oninput();
+    h.get("saveTimeouts").click();
+  }
+  assert.equal(h.toolCalls().length, before);
+  field.value = "6";
+  field.oninput();
+  h.data.set = { ...h.data.get, advanced: { ...h.data.get.advanced, ui_language: "zh-CN" } };
+  const switchZh = h.get("language").click();
+  await h.drain();
+  await switchZh;
+  assert.equal(label(), "最大并发任务数（1–20）");
+  assert.equal(field.valueAsNumber, 6);
+  const advanced = { max_concurrent_tasks: 6 };
+  h.data.set = { ...h.data.get, advanced: { ...h.data.get.advanced, ui_language: "zh-CN", ...advanced } };
+  const save = h.get("saveTimeouts").click();
+  assert.deepEqual(h.toolCalls().at(-1).params, { name: "codex_app_preferences", arguments: { action: "set", advanced } });
+  await h.drain();
+  await save;
+  assert.equal(field.valueAsNumber, 6);
+  assert.equal(h.get("notice").textContent, "已保存");
+  h.get("timeout_seconds").value = "3600";
+  h.get("timeout_seconds").oninput();
+  h.data.get.advanced.max_concurrent_tasks = 8;
+  const refresh = h.get("refresh").click();
+  await h.drain();
+  await refresh;
+  assert.equal(h.get("timeout_seconds").valueAsNumber, 3600);
+  assert.equal(field.valueAsNumber, 8);
+  const next = h.get("saveTimeouts").click();
+  assert.deepEqual(h.toolCalls().at(-1).params.arguments.advanced, { timeout_seconds: 3600 });
+  await h.drain();
+  await next;
+});
+
+test("late preference reads and host snapshots cannot undo a language save from either control", async () => {
+  const h = pane();
+  assert(h.get("language").disabled && h.get("ui_language").disabled);
+  await h.start({ locale: "en" });
+  const refresh = h.get("refresh").click();
+  const stale = h.toolCalls().findLast(req => req.params.arguments.action === "get");
+  const save = h.get("language").click();
+  assert(h.get("language").disabled && h.get("ui_language").disabled);
+  await h.get("ui_language").onchange();
+  h.data.set = { ...h.data.get, updated_at: "2026-12-01T00:00:00.000Z", advanced: { ...h.data.get.advanced, ui_language: "zh-CN" } };
+  while (!h.toolCalls().some(req => req.params.arguments.action === "set")) {
+    const req = h.toolCalls().find(r => h.outstanding.has(r.id) && r.id !== stale.id);
+    h.respond(req, { structuredContent: h.data[req.params.arguments.action] });
+    await tick();
+  }
+  h.respond(h.toolCalls().at(-1), { structuredContent: h.data.set });
+  await save;
+  h.respond(stale, { structuredContent: h.data.get });
+  await refresh;
+  h.dispatch({ method: "ui/notifications/tool-result", params: { structuredContent: {
+    preferences: h.data.get, jobs: [], drafts: [],
+  } } });
+  await h.drain();
+  assert.equal(h.root.lang, "zh-CN");
+  assert.equal(h.get("ui_language").value, "zh-CN");
+  assert.equal(h.toolCalls().filter(req => req.params.arguments.action === "set").length, 1);
+  h.get("ui_language").value = "en";
+  const back = h.get("ui_language").onchange();
+  assert(h.get("language").disabled && h.get("ui_language").disabled);
+  h.data.set = h.data.get;
+  await h.drain();
+  await back;
+  assert.equal(h.root.lang, "en");
+  assert(!h.get("language").disabled && !h.get("ui_language").disabled);
 });
 
 test("workflow cards show all descriptions across locales and custom settings clear all highlights", async () => {
@@ -131,12 +232,14 @@ test("workflow cards show all descriptions across locales and custom settings cl
   assert.deepEqual(cards.map(label),["任务选档","默认标准","默认精简"]);
   assert.equal(h.get("interactive")["aria-pressed"],"true");
   assert(h.get("presetDesc").hidden);
-  h.get("language").click();
+  h.data.set = {...h.data.get, advanced:{...h.data.get.advanced, ui_language:"en"}};
+  const switchEn = h.get("language").click();
+  await h.drain();
+  await switchEn;
   assert.deepEqual(cards.map(label),["Choose per task","Standard defaults","Minimal defaults"]);
-  assert.equal(h.toolCalls().length,6);
-  assert(!h.toolCalls().some(r=>r.params.arguments.action==="set"));
+  assert.equal(h.toolCalls().length,7);
   h.get("confirm").checked = false;
-  h.data.set = {...h.data.get,preset:"custom",confirm_before_write:false};
+  h.data.set = {...h.data.get,preset:"custom",confirm_before_write:false, advanced:{...h.data.get.advanced, ui_language:"en"}};
   const set = h.get("confirm").onchange();
   await h.drain();
   await set;
@@ -250,7 +353,10 @@ test("reverse model controls load cached options, persist actual variants and re
   assert.equal(level.children.at(-1).textContent,"最大 (Max)");
   level.value = "max";
   await save(level.onchange,"future-model-max");
-  h.get("language").click();
+  h.data.set = {...h.data.get, advanced:{...h.data.get.advanced, reverse_model:"future-model-max", ui_language:"en"}};
+  const switchEn = h.get("language").click();
+  await h.drain();
+  await switchEn;
   assert.equal(level.children.at(-1).textContent,"Max");
   assert.equal(h.get("refreshModels").textContent,"Refresh models");
   assert.equal(queries().length,3);
@@ -270,12 +376,15 @@ test("unknown saved IDs stay custom and a failed refresh reports the previous sa
     return h.get("notice").textContent;
   };
   assert.match(await refresh(),/未能刷新.*保存时间.*2026/);
-  h.get("language").click();
+  h.data.set = {...h.data.get, advanced:{...h.data.get.advanced, ui_language:"en"}};
+  const switchEn = h.get("language").click();
+  await h.drain();
+  await switchEn;
   assert.match(await refresh(),/Could not refresh.*saved on.*2026/);
   delete h.data.reverse_models.sources.remote_catalog.updated_at;
   assert.match(await refresh(),/bundled catalog/);
   assert.equal(h.get("reverseModelId").value,"flash_lite");
-  assert(!h.toolCalls().some(r=>r.params.arguments.action==="set"));
+  assert(!h.toolCalls().some(r=>r.params.arguments.action==="set" && r.params.arguments.advanced?.reverse_model !== undefined));
 });
 
 test("active-only polling preserves steer text, falls back to a selectable link and never cancels on close", async () => {
@@ -314,7 +423,7 @@ test("draft apply pins the preview and registration and discard require two expl
   const h = pane();
   h.data.list.drafts = [{ draft_id: "demo", source: "project", status: "ready", changed_file_count: 1 }];
   await h.start();
-  h.data.diff = { diff: "+ text", files: ["a"], snapshot: "reviewed" };
+  h.data.diff = { diff: "diff --git a/a b/a\n@@ -1 +1 @@\n-old\n+<img onerror=bad>", files: ["a"], snapshot: "reviewed" };
   h.data.apply = { status: "stale_preview" };
   h.data.discard = { status: "discarded" };
   h.data.enable_reverse = { registered: true, enabled: true };
@@ -324,6 +433,11 @@ test("draft apply pins the preview and registration and discard require two expl
     const first = btn.click();
     await h.drain();
     await first;
+    if (action === "apply") {
+      const lines = h.get("drafts").find(el => el.tag === "pre")[0].find(el => el.tag === "span");
+      assert.deepEqual(lines.map(line => line.className), ["file", "hunk", "del", "add"]);
+      assert.equal(lines.map(line => line.textContent).join(""), h.data.diff.diff);
+    }
     const calls = () => h.toolCalls().filter(m => m.params.arguments.action === action);
     assert.equal(calls().length, 0);
     const second = btn.click();

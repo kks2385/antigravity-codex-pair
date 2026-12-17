@@ -4,6 +4,7 @@ import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { fixture, identity } from "./fixture.mjs";
+import { readLiveDiff, readLiveSnapshot } from "../scripts/lib/live-trace.mjs";
 
 function repo(t, dirty = false, unborn = false) {
   const f = fixture(t);
@@ -48,6 +49,31 @@ async function launch(f, data, extras = {}) {
   if (job.status === "running") assert.equal(job.draft_id,done.draft_id);
   return done;
 }
+test("a saved Git preview can return to an older tree, and a failed binding never exposes it", async t => {
+  const f = repo(t);
+  const { data } = await f.connect();
+  const { job_id, draft_id } = await launch(f, data);
+  const pluginDataDir = f.env.PLUGIN_DATA;
+  const read = jobId => readLiveSnapshot({ pluginDataDir, jobId });
+  const dir = f.draft(draft_id);
+  const file = path.join(dir, "repo/sub/code.txt");
+  const preview = () => data("draft", { action: "diff", draft_id });
+  const first = await preview();
+  fs.writeFileSync(file, "second version\n");
+  const second = await preview();
+  assert.notEqual(first.snapshot, second.snapshot);
+  fs.writeFileSync(file, "D\r\n");
+  assert.equal((await preview()).snapshot, first.snapshot);
+  assert.equal(JSON.parse(fs.readFileSync(path.join(dir, "metadata.json"))).latest_preview, first.snapshot);
+  assert.equal(read(job_id).draft.snapshot, first.snapshot);
+  assert.doesNotMatch(readLiveDiff({ pluginDataDir, jobId: job_id }).diff, /second version/);
+  const bad = await data("start", { draft_id, cwd: f.dir, prompt: "wrong cwd", wait_seconds: 10 }, { error: true });
+  assert.equal(bad.status, "failed");
+  assert.equal(bad.draft_id, null);
+  assert.equal(read(bad.job_id).draft, null);
+  assert.equal(readLiveDiff({ pluginDataDir, jobId: bad.job_id }), null);
+});
+
 async function checkRenewal(f, data, job, options) {
   const { thread_id, draft_id } = job;
   const args = { thread_id, prompt:"Continue in isolation", sandbox:"workspace-write", wait_seconds:15, ...options };

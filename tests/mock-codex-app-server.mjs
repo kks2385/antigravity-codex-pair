@@ -59,6 +59,11 @@ function serve() {
       activity("item/completed", { item });
       items.push(item);
     }
+    if (active.revisions) {
+      const revised = { ...items[0], text: "Updated public reply" };
+      activity("item/completed", { item: revised });
+      items.splice(0, 1, { ...revised, text: "Latest public reply" }, { ...revised, id: "extra", text: "Only at turn completion" });
+    }
     const error = status === "failed" ? { message: "Mock turn failed" } : null;
     activity("turn/completed", { turn: { id: active.id, status, items, error } });
     active = null;
@@ -68,6 +73,7 @@ function serve() {
     active = { id: "turn-" + process.pid, threadId: params.threadId };
     active.review = !!params.target;
     const prompt = params.target ? (env.MOCK_REVIEW_PROMPT || "[slow]") : params.input[0].text;
+    active.revisions = prompt.includes("[revisions]");
     if (prompt.includes("[edit-draft]")) {
       if (!currentCwd || !currentCwd.startsWith(env.PLUGIN_DATA) || !currentCwd.includes("drafts")) throw new Error("Unexpected edit target");
       fs.writeFileSync(currentCwd + "/code.txt", "D\r\n");
@@ -77,12 +83,40 @@ function serve() {
     const turn = { id: active.id, status: "inProgress", items: [] };
     // Exercise notifications arriving before the response to turn/start.
     activity("turn/started", { turn });
+    if (prompt.includes("[trace]")) {
+      activity("turn/plan/updated", { plan: [{ step: "Check changes", status: "inProgress" }] });
+    }
     reply({ turn, reviewThreadId: active.review ? active.threadId : undefined });
+    if (prompt.includes("[trace]")) {
+      const reasoning = { id: "r", type: "reasoning" };
+      activity("item/started", { item: reasoning });
+      activity("item/reasoning/textDelta", { itemId: "r", delta: "private reasoning" });
+      activity("item/reasoning/summaryTextDelta", { itemId: "r", delta: "Checking " });
+      activity("item/reasoning/summaryTextDelta", { itemId: "r", delta: "the diff." });
+      activity("item/completed", { item: { ...reasoning, summary: [], content: ["private reasoning"] } });
+      activity("item/completed", { item: { type: "userMessage", id: "input", text: prompt } });
+      activity("item/completed", { turnId: "different", item: { type: "agentMessage", id: "wrong", text: "another turn" } });
+      const cmd = { id: "cmd", type: "commandExecution", command: "node --test", cwd: currentCwd };
+      activity("item/started", { item: cmd });
+      activity("item/commandExecution/outputDelta", { itemId: "cmd", delta: "ok 1\n" + currentCwd + "\n" + prompt });
+      activity("item/completed", { item: { ...cmd, exitCode: 0, status: "completed" } });
+      const edit = { id: "edit", type: "fileChange", changes: [{ path: currentCwd + "/src/app.js" }] };
+      activity("item/started", { item: edit });
+      activity("item/fileChange/outputDelta", { itemId: "edit", delta: "Applied edit" });
+      activity("item/completed", { item: { ...edit, status: "completed" } });
+      activity("item/started", { item: { id: "p", type: "plan" } });
+      activity("item/plan/delta", { itemId: "p", delta: "Verify results" });
+      activity("item/completed", { item: { id: "p", type: "plan" } });
+    }
     activity("item/started", { item: { id: "answer", type: "agentMessage" } });
     activity("item/agentMessage/delta", { itemId: "answer", delta: "Working" });
     activity("thread/tokenUsage/updated", { tokenUsage: { last: tokens, total: tokens, modelContextWindow: 64000 } });
     notify("account/rateLimits/updated", { rateLimits });
-    if (prompt.includes("[approval]")) {
+    if (prompt.includes("[repeat-plan]")) {
+      const notifyPlan = () => activity("turn/plan/updated", { plan: [{ step: "Same plan", status: "inProgress" }] });
+      notifyPlan();
+      timer = setInterval(notifyPlan, 5000);
+    } else if (prompt.includes("[approval]")) {
       approvalId = 100;
       send({ id: approvalId, method: "item/commandExecution/requestApproval", params: { threadId: active.threadId, turnId: active.id, itemId: "cmd" } });
     } else if (prompt.includes("[slow]")) {

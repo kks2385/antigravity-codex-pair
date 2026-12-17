@@ -7,26 +7,17 @@ import fs from "node:fs";
 import path from "node:path";
 import { performance } from "node:perf_hooks";
 import readline from "node:readline";
-import { fileURLToPath } from "node:url";
 
-import { updateJsonFile, readJson, retryBusy, conversationFile, result as toolResult } from "./lib/common.mjs";
+import { dataPath, preferencesFile, interfacePreferences, updateJsonFile, readJson, retryBusy, conversationFile, result as toolResult } from "./lib/common.mjs";
 import { registration, changeRegistration, reverseStatus } from "./lib/registration.mjs";
 import { cachedReverseModels, reverseModels } from "./lib/reverse-models.mjs";
 import { manageDraft, prepareDraft, verifyDraftSandbox, releaseDraft } from "./lib/drafts.mjs";
 import { consoleTool, supportsUI, resource, readConsole, callConsole } from "./lib/console.mjs";
 import { jobFeed } from "./lib/job-snapshots.mjs";
+import { createLiveTrace, forgetThreadTraces, liveDeltas, pruneLiveTraces } from "./lib/live-trace.mjs";
 import { latest, revertTurn, finishArchive } from "./lib/history.mjs";
 
-const __dirname = path.dirname(fileURLToPath(import.meta.url));
-
-function dataPath(override, filename, fallback) {
-  if (override) return path.resolve(override);
-  if (process.env.PLUGIN_DATA) return path.resolve(process.env.PLUGIN_DATA, filename);
-  return path.join(__dirname, fallback);
-}
-
 const stateFile = () => dataPath(process.env.CODEX_BRIDGE_STATE_FILE, "bridge-state.json", ".bridge-state.json");
-const preferencesFile = () => dataPath(process.env.CODEX_BRIDGE_PREFERENCES_FILE, "preferences.json", ".bridge-preferences.json");
 
 function isExistingFile(file, executable = false) {
   try {
@@ -188,7 +179,6 @@ const ALLOWED_SANDBOXES = new Set(["read-only", "workspace-write"]);
 const VALID_APPROVALS = new Set(["never", "on-request", "untrusted"]);
 const SERVICE_TIERS = ["default", "priority", "fast", "ultrafast"];
 
-const MAX_CONCURRENT_TASKS = 3;
 const COMPLETED_CANCEL_NOTICE = "The job finished before cancellation. Its result is available.";
 const MAX_STDERR_BYTES = 4096;
 const MAX_RESULT_CHARS = 200_000;
@@ -243,6 +233,11 @@ const advancedSchema = {
   ...Object.fromEntries(Object.entries(advancedOptions).map(([key, spec]) =>
     [key, { ...spec, type: ["string", "null"], enum: [...spec.enum, null] }])),
   ...jobTimeoutProperties,
+  max_concurrent_tasks: { type: "integer", minimum: 1, maximum: 20, default: 10,
+    description: "Maximum concurrent Codex tasks per bridge process." },
+  ui_language: { type: ["string", "null"], enum: ["zh-CN", "en", null],
+    description: "Display language for the console and Codex Live. Use null to follow the host or system locale." },
+  live_order: choices("Order of activity entries in Codex Live.", "chronological", "newest_first"),
   on_writer_lock: choices("Default writer conflict behavior.", "prompt", "auto_fork_and_archive", "never_fork"),
   draft_workspace: choices("Default write isolation.", "off", "auto_on_write"),
   reverse_model: { type: ["string", "null"], minLength: 1, maxLength: 120, pattern: "^[^\\s\\u0000-\\u001f\\u007f-\\u009f]+$",
@@ -251,6 +246,8 @@ const advancedSchema = {
 const advancedDefaults = {
   reasoning_summary: null, verbosity: null, web_search: null,
   timeout_seconds: DEFAULT_TASK_TIMEOUT_SECONDS, idle_timeout_seconds: DEFAULT_IDLE_TIMEOUT_SECONDS,
+  max_concurrent_tasks: advancedSchema.max_concurrent_tasks.default,
+  ...interfacePreferences(),
   on_writer_lock: "prompt", draft_workspace: "off", reverse_model: null,
 };
 
@@ -507,7 +504,7 @@ function validatePreferences(args) {
     throw new Error("Only set accepts preference changes.");
   }
   if (args.action === "set" && !fields.length) {
-    throw new Error("set requires at least one of preset, tier_prompt, receipt_card, or confirm_before_write.");
+    throw new Error("set requires at least one of preset, tier_prompt, receipt_card, confirm_before_write, or advanced.");
   }
   for (const key of fields) {
     if (key === "advanced") { validateAdvanced(args.advanced); continue; }
@@ -531,7 +528,7 @@ function getPreferences() {
   const defaults = defaultPreferences();
   try {
     const saved = JSON.parse(retryBusy(() => fs.readFileSync(defaults.storage_path, "utf8")));
-    if (saved?.initialized === true &&
+    if (typeof saved?.initialized === "boolean" &&
         preferenceProperties.tier_prompt.enum.includes(saved.tier_prompt) &&
         preferenceProperties.receipt_card.enum.includes(saved.receipt_card) &&
         typeof saved.confirm_before_write === "boolean" &&
@@ -540,8 +537,12 @@ function getPreferences() {
         new Date(saved.updated_at).toISOString() === saved.updated_at) {
       if (saved.schema_version != null && ![1, 2].includes(saved.schema_version)) throw new Error("Unsupported preferences schema.");
       const advanced = { ...advancedDefaults, ...saved.advanced };
+      const ui = interfacePreferences(advanced);
+      const invalid = Object.keys(ui).filter(key => advanced[key] !== ui[key]);
+      Object.assign(advanced, ui);
       validateAdvanced(advanced);
-      return { ...defaults, initialized: true, preset: saved.preset, advanced, updated_at: saved.updated_at,
+      return { ...defaults, initialized: saved.initialized, preset: saved.preset, advanced, updated_at: saved.updated_at,
+        ...(invalid.length && { warning: "Using defaults for invalid interface settings: " + invalid.join(", ") }),
         ...Object.fromEntries(preferenceFields.map(key => [key, saved[key]])) };
     }
   } catch (err) {
@@ -561,7 +562,10 @@ function managePreferences(args) {
     const current = getPreferences();
     const base = args.preset ? PRESETS[args.preset] : current;
     const values = Object.fromEntries(preferenceFields.map(key => [key, args[key] ?? base[key]]));
-    return { schema_version: 2, advanced: { ...current.advanced, ...args.advanced }, initialized: true, preset: matchingPreset(values), ...values, updated_at: new Date().toISOString() };
+    const uiOnly = !args.preset && !preferenceFields.some(key => Object.hasOwn(args, key)) &&
+      Object.keys(args.advanced ?? {}).every(key => key === "ui_language" || key === "live_order");
+    return { schema_version: 2, advanced: { ...current.advanced, ...args.advanced },
+      initialized: current.initialized || !uiOnly, preset: matchingPreset(values), ...values, updated_at: new Date().toISOString() };
   });
   return saved ? { ...saved, storage_path: file } : defaultPreferences();
 }
@@ -681,6 +685,7 @@ function removeJobFromRegistry(job) {
   }
   jobs.delete(job.jobId);
   feed.publish(true);
+  pruneLiveTraces();
   for (const tid of job.indexedThreadIds) {
     if (threadToLatestJob.get(tid) === job.jobId) {
       threadToLatestJob.delete(tid);
@@ -942,8 +947,7 @@ function checkedSandboxPolicy(policy, requested) {
   return checked;
 }
 
-function normalizeLaunchArgs(args) {
-  const defaults = getPreferences().advanced;
+function normalizeLaunchArgs(args, defaults) {
   const write = args.sandbox === "workspace-write";
   let policy = args.fork_policy ?? (args.fork_on_lock === undefined ? "inherit" : args.fork_on_lock ? "on_lock" : "never");
   if (policy === "inherit") policy = defaults.on_writer_lock === "auto_fork_and_archive" ? "on_lock" : "never";
@@ -1473,12 +1477,8 @@ function describeItemActivity(action, item) {
 }
 
 const PROGRESS_DELTA_TYPES = new Map([
-  ["item/agentMessage/delta", "agentMessage"],
+  ...liveDeltas,
   ["item/reasoning/textDelta", "reasoning"],
-  ["item/reasoning/summaryTextDelta", "reasoning"],
-  ["item/commandExecution/outputDelta", "commandExecution"],
-  ["item/fileChange/outputDelta", "fileChange"],
-  ["item/plan/delta", "plan"],
 ]);
 
 function secondsSince(at, now = performance.now()) {
@@ -1507,7 +1507,7 @@ function publishProgress(job, waiters = job.waiters, force = false) {
 
 // Background job lifecycle.
 
-function createCodexAppJob(mode, args, requestFingerprint) {
+function createCodexAppJob(mode, args, requestFingerprint, conversationId) {
   const launchSpec = resolveCodexLaunch();
 
   const isEphemeral = mode === "start" && args.ephemeral === true;
@@ -1548,7 +1548,7 @@ function createCodexAppJob(mode, args, requestFingerprint) {
     jobId,
     clientRequestKey,
     requestFingerprint,
-    mode, requestedTitle: args.title, draftId: args.draft_id ?? null, confirmed: false,
+    mode, requestedTitle: args.title, draftId: null, confirmed: false,
     wallStart: Date.now(),
     steer: async () => ({ status: "not_ready" }),
     status: "running", // running | completed | failed | cancelled
@@ -1586,6 +1586,13 @@ function createCodexAppJob(mode, args, requestFingerprint) {
     cancel: async () => donePromise,
   };
 
+  const trace = createLiveTrace({
+    jobId, mode, startedAt: job.wallStart, title: args.title, cwd: args.cwd, conversationId, ephemeral: isEphemeral,
+    prompt: args.prompt || args.reviewTarget?.instructions,
+    privateValues: [clientRequestKey, args.developer_instructions],
+  });
+  job.forgetTrace = trace.forget;
+
   function notifyWaitersHandshake() {
     if (handshakeResolved) return;
     handshakeResolved = true;
@@ -1597,6 +1604,7 @@ function createCodexAppJob(mode, args, requestFingerprint) {
   }
 
   function notifyWaitersDone() {
+    trace.finish(job.status, job.turnUsage, job.usageExact);
     feed.publish(true);
     for (const waiter of Array.from(job.waiters)) {
       waiter.onDone();
@@ -1717,6 +1725,7 @@ function createCodexAppJob(mode, args, requestFingerprint) {
     const bufferedEvents = [];
     const serverNotices = job.notices;
     let threadPolicy = null;
+    let workdir = args.cwd;
     let confirmedApproval = null;
     let appliedSettings = null;
     let turnPending = false;
@@ -2035,7 +2044,11 @@ function createCodexAppJob(mode, args, requestFingerprint) {
       try {
         const ack = await rpc.request("turn/steer", { threadId: job.threadId, expectedTurnId,
           input: [{ type: "text", text: prompt, text_elements: [] }] }, 10000);
-        if (ack?.turnId !== expectedTurnId) return { status: "uncertain", message: "Unconfirmed steering target." };
+        if (ack?.turnId !== expectedTurnId) {
+          trace.protect(prompt);
+          return { status: "uncertain", message: "Unconfirmed steering target." };
+        }
+        trace.steered(prompt);
         return { status: "steered", turn_id: expectedTurnId };
       } catch (err) {
         if (err.code === "ETIMEDOUT") return { status: "uncertain", reason: "timed_out", message: err.message };
@@ -2188,6 +2201,7 @@ function createCodexAppJob(mode, args, requestFingerprint) {
     async function prepareTurn(result) {
       try {
         job.ephemeral ||= result.thread?.ephemeral === true;
+        if (job.ephemeral) trace.forget();
         job.model = result.model ?? result.thread?.model;
         job.serviceTier = confirmedTier(result);
         job.confirmedEffort = result.reasoningEffort;
@@ -2197,6 +2211,7 @@ function createCodexAppJob(mode, args, requestFingerprint) {
         }
         if (result.thread?.status?.type === "active") throw new Error("This thread has an active turn. Wait for it to finish before resuming.");
         threadPolicy = checkedSandboxPolicy(result.sandbox, args.sandbox);
+        workdir ??= result.cwd ?? result.thread?.cwd;
         if (job.draft) {
           verifyDraftSandbox(job.draft, result, threadPolicy);
           if (!job.ephemeral && !mutateBridgeState(s => {
@@ -2284,6 +2299,11 @@ function createCodexAppJob(mode, args, requestFingerprint) {
         return;
       }
 
+      if (msg.method === "turn/plan/updated") {
+        if (trace.record(msg.method, msg.params)) recordProgress("Updated plan", "plan", receivedAt);
+        return;
+      }
+
       if (msg.method === "turn/started") {
         if (!turnStarted) {
           turnStarted = true;
@@ -2296,6 +2316,7 @@ function createCodexAppJob(mode, args, requestFingerprint) {
         const item = msg.params?.item;
         const completed = msg.method === "item/completed";
         if (completed) collectItem(item);
+        trace.record(msg.method, msg.params);
         if (typeof item?.id !== "string" || !item.id || !item.type) return;
         const key = JSON.stringify([item.id, msg.method, item.status]);
         if (!itemProgressStates.has(key)) {
@@ -2310,6 +2331,7 @@ function createCodexAppJob(mode, args, requestFingerprint) {
         const turn = msg.params?.turn;
         const status = turn?.status;
 
+        trace.record(msg.method, msg.params);
         for (const item of turn?.items ?? []) collectItem(item, true);
         if (status === "completed") {
           completedSeen = true;
@@ -2352,6 +2374,7 @@ function createCodexAppJob(mode, args, requestFingerprint) {
       }
 
       const type = PROGRESS_DELTA_TYPES.get(msg.method);
+      if (liveDeltas.has(msg.method)) trace.record(msg.method, msg.params);
       if (type && typeof msg.params?.delta === "string" && msg.params.delta.trim()) {
         recordProgress(describeItemActivity("started", { type }), type, receivedAt);
       } else {
@@ -2515,6 +2538,7 @@ function createCodexAppJob(mode, args, requestFingerprint) {
           }
           expireIfDue(receivedAt);
           job.turnId = turnId;
+          trace.start({ workdir, draftId: job.draftId, name: job.title, threadId: job.threadId });
           if (!abortIntent && !finalizationStarted) {
             job.phase = "running";
             job.lastProgressAt = receivedAt;
@@ -2533,7 +2557,7 @@ function createCodexAppJob(mode, args, requestFingerprint) {
           job.eventCount += 1;
           if (turnPending && !job.turnId) {
             const critical = ["turn/started","turn/completed","thread/tokenUsage/updated","item/completed","model/rerouted"].includes(msg.method);
-            const transient = msg.method === "item/started" || PROGRESS_DELTA_TYPES.has(msg.method);
+            const transient = msg.method === "item/started" || msg.method === "turn/plan/updated" || PROGRESS_DELTA_TYPES.has(msg.method);
             if (critical || transient) {
               const { tid } = extractEventIds(msg.params);
               if (tid !== job.threadId) recordDiagnostic(`Notification for a different thread (${msg.method})`, receivedAt);
@@ -2782,12 +2806,13 @@ async function gracefulShutdown(reason) {
 
 // MCP dispatch.
 
-function rejectReentry(meta) {
-  const ids = [process.env.ANTIGRAVITY_CONVERSATION_ID, meta?.conversationId, meta?.conversation_id,
-    meta?.["com.google.antigravity/conversationId"], meta?.["com.google.antigravity"]?.conversationId].filter(Boolean);
+function checkedConversation(meta) {
+  const ids = [meta?.conversationId, meta?.conversation_id, meta?.["com.google.antigravity/conversationId"],
+    meta?.["com.google.antigravity"]?.conversationId, process.env.ANTIGRAVITY_CONVERSATION_ID].filter(Boolean);
   if (!ids.length) return;
   const records = readJson(conversationFile, { conversations: {} }).conversations;
   if (ids.some(id => records?.[id]?.active)) throw new Error("Recursion guard: this reverse turn must reply directly to Codex.");
+  return ids[0];
 }
 
 async function revert(args) {
@@ -2800,11 +2825,13 @@ async function revert(args) {
         state.pendingArchive = state.pendingArchive.filter(x => x.threadId !== id && x.forkedTo !== id);
       });
       let changed = false;
+      if (ok) forgetThreadTraces(id);
       if (ok) for (const job of jobs.values()) {
         if (job.threadId === id || job.forkedFrom === id) {
           job.outcome = null;
           changed = true;
           job.status = "history_changed";
+          job.forgetTrace();
           job.lastActivity = "Conversation history changed";
           job.errorMessage = "History changed. Retrieve current thread details using inspect.";
         }
@@ -2949,7 +2976,7 @@ async function handleIncomingMessage(msg) {
       }
 
       try {
-        rejectReentry(params?._meta);
+        const conversationId = checkedConversation(params?._meta);
         if (action === "console") {
           sendResult(id, await callConsole(args, { listJobs: feed.list, ownedThreads: () => loadBridgeState().ownedThreads, snapshot: consoleSnapshot }));
           return;
@@ -3012,7 +3039,8 @@ async function handleIncomingMessage(msg) {
         }
 
         // Only reuse a job when all execution arguments match.
-        args = normalizeLaunchArgs(args);
+        const defaults = getPreferences().advanced;
+        args = normalizeLaunchArgs(args, defaults);
         const fingerprint = buildRequestFingerprint(action, args);
         const reqKey =
           typeof args.client_request_key === "string" && args.client_request_key.trim().length > 0
@@ -3048,16 +3076,17 @@ async function handleIncomingMessage(msg) {
           return;
         }
         const active = occupiedJobs();
-        if (active.length >= MAX_CONCURRENT_TASKS) {
+        if (active.length >= defaults.max_concurrent_tasks) {
           const runningIds = active
             .map(j => `${j.jobId}${j.threadId ? ` (thread=${j.threadId})` : ""}${reapingJobs.has(j.jobId) ? " (awaiting child exit)" : ""}`)
             .join(", ");
-          sendResult(id, toolResult({ status: "busy", message: "All slots occupied: " + runningIds }));
+          sendResult(id, toolResult({ status: "busy", message:
+            `Concurrent task limit reached (max_concurrent_tasks=${defaults.max_concurrent_tasks}, active=${active.length}). All slots occupied: ${runningIds}` }));
           return;
         }
 
         checkImageFiles(args.images);
-        const job = createCodexAppJob(action, args, fingerprint);
+        const job = createCodexAppJob(action, args, fingerprint, conversationId);
         const waitSeconds = args.wait_seconds ?? null;
         const cancelJobOnAbort = args.wait_seconds === undefined;
         const { cancelledByClient } = await waitForJobWindow(

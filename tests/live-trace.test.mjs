@@ -1,0 +1,580 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { pathToFileURL } from "node:url";
+import { once } from "node:events";
+import { setTimeout as delay } from "node:timers/promises";
+import { spawn, spawnSync } from "node:child_process";
+import { fixture, readJson, root } from "./fixture.mjs";
+import { createLiveTrace, pruneLiveTraces, readLiveDiff, readLiveSnapshot } from "../scripts/lib/live-trace.mjs";
+
+test("bridge captures only this turn's public activity, acknowledged steering and final usage", async t => {
+  const f = fixture(t);
+  const { data } = await f.connect();
+  const pluginDataDir = f.env.PLUGIN_DATA;
+  const { job_id } = await data("start", { prompt: "[trace] [hold] inspect repo with API_KEY=supersecret", title: "Verify work",
+    cwd: f.dir, client_request_key: "private-retry-id", developer_instructions: "hidden-dev-rule", wait_seconds: 0 });
+  const control = prompt => data("control", { action: "steer", job_id, prompt });
+  assert.equal((await control("[wrong-ack]")).status, "uncertain");
+  assert.equal((await control("focus on parser tests")).status, "steered");
+  const file = path.join(pluginDataDir, "live", job_id + ".json");
+  for (let i = 0; i < 40 && readJson(file).events.at(-1)?.type !== "steer"; i++) await delay(50);
+  const run = readJson(file);
+  assert.equal(run.status, "running");
+  assert.equal(run.cwd_name, path.basename(f.dir));
+  assert.deepEqual(run.plan, [{ step: "Check changes", status: "inProgress" }]);
+  assert.deepEqual(run.files, ["src/app.js"]);
+  const events = run.events;
+  assert.deepEqual(events.map(e => e.type), ["prompt", "reasoning", "commandExecution", "fileChange", "plan", "agentMessage", "steer"]);
+  assert.match(events[0].text, /inspect repo with \[redacted\]/);
+  assert.equal(events[1].text, "Checking the diff.");
+  assert.equal(events[2].text, "node --test");
+  assert.equal(events[2].exit_code, 0);
+  assert.match(events[2].output, /^ok 1/);
+  assert.equal(events[3].output, "Applied edit");
+  assert.equal(events[4].text, "Verify results");
+  assert.equal(events[5].status, "running");
+  assert.equal(events[5].text, "Working");
+  assert.equal(events[6].text, "focus on parser tests");
+  assert.equal((await control("finish")).status, "steered");
+  await data("wait", { job_id });
+  const final = readJson(file);
+  assert.equal(final.status, "completed");
+  assert.equal(final.events[5].status, "completed");
+  assert.equal(final.usage.totalTokens, 140);
+  assert.equal(final.usage.cachedInputTokens, 60);
+  assert.equal(final.usage_exact, true);
+  for (const row of [run, final, readLiveSnapshot({ pluginDataDir })]) {
+    const text = JSON.stringify(row);
+    assert.doesNotMatch(text, /supersecret|hidden-dev-rule|wrong-ack|another turn|client_request_key|private-retry-id|mock-private-value/);
+    assert(!text.includes(JSON.stringify(f.dir).slice(1, -1)));
+  }
+});
+
+test("deltas coalesce before the next flush and terminal writes cancel trailing timers", async t => {
+  const { PLUGIN_DATA: pluginDataDir } = fixture(t).env;
+  const trace = createLiveTrace({ pluginDataDir, jobId: "stream" });
+  const read = () => readJson(path.join(pluginDataDir, "live/stream.json"));
+  trace.start({});
+  trace.record("item/started", { item: { id: "step", type: "reasoning" } });
+  const delta = (delta, summaryIndex = 0) => trace.record("item/reasoning/summaryTextDelta", { itemId: "step", summaryIndex, delta });
+  delta("Part");
+  delta(" ");
+  delta("one");
+  assert.deepEqual(read().events, []);
+  await delay(480);
+  assert.equal(read().events[0].text, "Part one");
+  delta("Part two", 1);
+  trace.finish("cancelled");
+  const last = read();
+  assert.equal(last.events[0].text, "Part one\nPart two");
+  assert.equal(last.status, "cancelled");
+  await delay(450);
+  assert.deepEqual(read(), last);
+});
+
+test("event, output, plan and file limits hold across split credentials and foreign paths", t => {
+  const { PLUGIN_DATA: pluginDataDir } = fixture(t).env;
+  const trace = createLiveTrace({ pluginDataDir, jobId: "bounds", cwd: "C:\\private\\my repo",
+    privateValues: ["do not echo", "retry-123"] });
+  trace.start({});
+  const complete = item => trace.record("item/completed", { item });
+  for (let i = 0; i < 62; i++) complete({ id: String(i), type: "reasoning", summary: [i + "a".repeat(900)] });
+  trace.record("turn/plan/updated", { plan: Array.from({ length: 22 }, () => ({ step: "x".repeat(900) })) });
+  complete({ id: "files", type: "fileChange", changes: [
+    { path: "C:\\private\\my repo\\src\\a.js", kind: { move_path: "src/b.js" } },
+    { path: "../escape" }, { path: "D:\\private\\outside" }, { path: "/private/outside" },
+    ...Array.from({ length: 60 }, (_, index) => ({ path: index + ".js" })),
+  ] });
+  const cmd = { id: "test", type: "commandExecution", command: "node /private/cli --token=hidden retry-123" };
+  trace.record("item/started", { item: cmd });
+  for (const delta of ["x".repeat(5000), " do not ", "echo\nAPI_KEY=hid", "den\nBearer hidden\nC:\\other\\private\\file\nend"]) {
+    trace.record("item/commandExecution/outputDelta", { itemId: cmd.id, delta });
+  }
+  complete(cmd);
+  trace.finish("completed");
+  const saved = readJson(path.join(pluginDataDir, "live/bounds.json"));
+  assert.equal(saved.events.length, 60);
+  assert.equal(saved.events[0].text[0], "4");
+  assert.equal(saved.events[0].text.length, 800);
+  assert(saved.events.every(e => e.text.length <= 800));
+  assert.equal(saved.events.at(-1).output.length, 800);
+  assert(saved.events.at(-1).output.endsWith("end"));
+  assert.equal(saved.plan.length, 20);
+  assert.equal(saved.plan[0].step.length, 800);
+  assert.equal(saved.files.length, 50);
+  assert.deepEqual(saved.files.slice(0, 2), ["src/a.js", "src/b.js"]);
+  assert.equal(saved.cwd_name, "my repo");
+  assert.doesNotMatch(JSON.stringify(saved), /private|retry-123|hidden|do not echo|escape|outside/);
+});
+
+test("snapshot merges feed and traces, selects the latest saved patch and leaves draft state untouched", t => {
+  const { PLUGIN_DATA: pluginDataDir } = fixture(t).env;
+  const read = jobId => readLiveSnapshot({ pluginDataDir, jobId });
+  const diff = snapshot => readLiveDiff({ pluginDataDir, jobId: "one", snapshot });
+  assert.equal(read().job, null);
+  assert.equal(read().ui_language, null);
+  assert(!fs.existsSync(pluginDataDir));
+  const id = "sample";
+  const dir = path.join(pluginDataDir, "drafts", id);
+  fs.mkdirSync(dir, { recursive: true });
+  const meta = JSON.stringify({ id, owner: "antigravity-codex-pair", source: "/private/project", status: "ready",
+    manifest: [{ path: "private-file" }] });
+  fs.writeFileSync(path.join(dir, "metadata.json"), meta);
+  const lease = dir + ".lease";
+  fs.writeFileSync(lease, "busy");
+  const trace = createLiveTrace({ pluginDataDir, jobId: "one", title: "Draft fix" });
+  trace.start({ draftId: id });
+  trace.finish("completed");
+  const jobs = [
+    { job_id: "one", status: "completed", elapsed_seconds: 2, prompt: "private task", phase: "finished" },
+    { job_id: "two", title: "New task", status: "running", client_request_key: "private retry" },
+    { job_id: "old", expires_at: 1, status: "running" },
+  ];
+  fs.writeFileSync(path.join(pluginDataDir, "jobs-snapshot.json"), JSON.stringify({ jobs }));
+  assert.deepEqual(read().jobs.map(j => j.job_id), ["two", "one"]);
+  assert.equal(read("../../anything").job.job_id, "two");
+  const before = read("one");
+  assert.equal(before.job.title, "Draft fix");
+  assert.equal(before.job.phase, "finished");
+  assert.equal(before.draft.source_name, "project");
+  assert.equal(before.draft.diff, undefined);
+  assert.equal(before.etag, read("one").etag);
+  assert.notEqual(before.etag, read("two").etag);
+  const old = path.join(dir, "previous.patch");
+  fs.writeFileSync(old, "old patch");
+  fs.utimesSync(old, 1, 1);
+  const patch = "diff --git a/a b/a\n@@ -1 +1 @@\n-old\n+new\n" + "字".repeat(25000);
+  fs.writeFileSync(path.join(dir, "next.patch"), patch);
+  const after = read("one");
+  assert.notEqual(before.etag, after.etag);
+  assert.equal(after.etag, read("one").etag);
+  assert.deepEqual(Object.keys(after.draft).sort(), ["has_diff", "saved_at", "snapshot", "source_name"]);
+  assert.equal(after.draft.snapshot, "next");
+  assert(after.draft.has_diff);
+  assert.equal(diff("previous"), null);
+  const preview = diff("next");
+  assert(preview.truncated);
+  assert(patch.startsWith(preview.diff));
+  assert(Buffer.byteLength(preview.diff) <= 65536 && Buffer.byteLength(preview.diff) > 65532);
+  assert.doesNotMatch(JSON.stringify(after), /private|manifest|client_request_key/);
+  assert.deepEqual(fs.readdirSync(dir).sort(), ["metadata.json", "next.patch", "previous.patch"]);
+  assert.equal(fs.readFileSync(path.join(dir, "metadata.json"), "utf8"), meta);
+  assert.equal(fs.readFileSync(lease, "utf8"), "busy");
+  assert.equal(fs.readFileSync(path.join(dir, "next.patch"), "utf8"), patch);
+  fs.writeFileSync(path.join(dir, "next.patch"), Buffer.alloc(30000, 0xff));
+  const malformed = diff("next");
+  assert(malformed.truncated && Buffer.byteLength(malformed.diff) <= 65536);
+  const sensitive = "+token=not-public\n+Cookie: session=one; second=private\n+path=/home/user/config\n";
+  fs.writeFileSync(old, sensitive);
+  fs.writeFileSync(path.join(dir, "metadata.json"), JSON.stringify({ ...JSON.parse(meta), latest_preview: "previous", preview_saved_at: 123 }));
+  assert.equal(read("one").draft.saved_at, 123);
+  assert.equal(read("one").draft.snapshot, "previous");
+  assert.doesNotMatch(diff("previous").diff, /not-public|second=|private|\/home/);
+  assert.equal(fs.readFileSync(old, "utf8"), sensitive);
+  assert.equal(readLiveDiff({ pluginDataDir, jobId: "two" }), null);
+  const etagBeforeLang = read("one").etag;
+  fs.writeFileSync(path.join(pluginDataDir, "preferences.json"), JSON.stringify({ advanced: { ui_language: "zh-CN", live_order: "newest_first" } }));
+  const zhSnap = read("one");
+  assert.equal(zhSnap.ui_language, "zh-CN");
+  assert.equal(zhSnap.live_order, "newest_first");
+  assert.notEqual(zhSnap.etag, etagBeforeLang);
+  fs.writeFileSync(path.join(pluginDataDir, "preferences.json"), JSON.stringify({ advanced: { ui_language: "fr", live_order: "invalid" } }));
+  assert.equal(read("one").ui_language, null);
+  assert.equal(read("one").live_order, "chronological");
+
+  // Conversation binding prioritizes jobs created or waited in the active conversation over newer peer jobs.
+  const appDataDir = path.join(pluginDataDir, "mock-appdata");
+  const convId = "11111111-2222-3333-4444-555555555555";
+  const logDir = path.join(appDataDir, "brain", convId, ".system_generated", "logs");
+  fs.mkdirSync(logDir, { recursive: true });
+  fs.writeFileSync(path.join(logDir, "transcript.jsonl"), [
+    JSON.stringify({ type: "GENERIC", content: "Command exited with code 0.\ntwo\n" }),
+    JSON.stringify({ type: "GENERIC", tool_name: "codex_app_start", content: "deep_link: codex://threads/t1\njob_id: one\n\njob_id: two" }),
+  ].join("\n") + "\n");
+  const scoped = readLiveSnapshot({ pluginDataDir, conversationId: convId, appDataDir });
+  assert.equal(scoped.job.job_id, "one");
+  assert.deepEqual(scoped.jobs.map(j => [j.job_id, j.current_conversation]), [["one", true], ["two", false]]);
+});
+
+test("only finished traces count towards the 32-record cap, even when more than 32 peers are active", t => {
+  const { PLUGIN_DATA: pluginDataDir } = fixture(t).env;
+  const dir = path.join(pluginDataDir, "live");
+  fs.mkdirSync(dir, { recursive: true });
+  const now = Date.now(), old = now - 31 * 60_000;
+  const put = (job_id, status, updated_at) => fs.writeFileSync(path.join(dir, job_id + ".json"),
+    JSON.stringify({ job_id, status, started_at: updated_at, updated_at }));
+  put("stale", "completed", old);
+  put("long", "running", old);
+  assert.deepEqual(readLiveSnapshot({ pluginDataDir }).jobs.map(j => j.job_id), ["long"]);
+  assert.equal(fs.readdirSync(dir).length, 2);
+  for (let i = 1; i <= 33; i++) put("job" + i, "completed", now - i);
+  createLiveTrace({ pluginDataDir, jobId: "recent" });
+  assert.equal(fs.readdirSync(dir).length, 34);
+  assert(!fs.existsSync(path.join(dir, "stale.json")));
+  assert(!fs.existsSync(path.join(dir, "job33.json")));
+  assert(fs.existsSync(path.join(dir, "long.json")));
+  put("job1", "failed", old);
+  for (let i = 0; i < 35; i++) put("peer" + i, "running", old);
+  pruneLiveTraces(pluginDataDir);
+  assert.equal(fs.readdirSync(dir).length, 68);
+  assert.equal(readLiveSnapshot({ pluginDataDir }).jobs.filter(j => j.status === "running").length, 36);
+});
+
+test("native pane registers token-protected POST handlers and honors etags without a Desktop", t => {
+  const { dir, env } = fixture(t);
+  const live = path.join(root, "sidecars/live");
+  assert.deepEqual(readJson(path.join(live, "sidecar.json")), {
+    command: "node", args: ["main.mjs"], restart_policy: "always", display_name: "Codex Live",
+    description: "Read-only live view of Codex reasoning summaries, commands, edited files, and isolated Git draft diffs inside the Antigravity side pane without taking a Codex Desktop writer lock.",
+    has_web_ui: true, agent_permissions: { allows_user_interactions: false },
+    ui_config: { display_name: "Codex Live", views: [{ path: "/", entrypoint: "SIDECAR_UI_ENTRYPOINT_AUX_PANE", title: "Codex Live" }] },
+  });
+  const logo = fs.readFileSync(path.join(root, "assets/logo.svg"), "utf8").trim().replaceAll("\r", "");
+  for (const file of ["sidecars/live/index.html", "assets/console.html"]) {
+    const html = fs.readFileSync(path.join(root, file), "utf8");
+    assert(html.replaceAll("&#47;", "/").replaceAll("\r", "").includes(logo));
+    assert.doesNotMatch(html, /innerHTML|insertAdjacentHTML|<script[^>]+src|<link\b|@import/i);
+    if (file === "sidecars/live/index.html") {
+      assert.doesNotMatch(html, /id="language"|Read-only|不占用写入锁/);
+    }
+    new Function(html.match(/<script>([\s\S]*?)<\/script>/)[1]);
+  }
+  // Model only the SDK's page, api and run registration surface.
+  const sdk = path.join(dir, "node_modules/sidecar_sdk");
+  fs.mkdirSync(sdk, { recursive: true });
+  fs.writeFileSync(path.join(sdk, "index.js"), [
+    "exports.SidecarApp = class {",
+    "  page(path, fn) { this.pagePath = path; this.html = fn(); }",
+    "  routes = {};",
+    "  api(path, fn, method) { this.routes[path] = { fn, method }; }",
+    "  run() {",
+    "    const send = (path, token, data = {}) => {",
+    "      const { fn, method } = this.routes[path];",
+    "      if (method !== 'GET' && token !== 'test') return 401;",
+    "      return fn(data);",
+    "    };",
+    "    const first = send('/api/live', 'test');",
+    "    const rejected = Object.keys(this.routes).map(path => send(path));",
+    "    const diff = send('/api/live/diff', 'test');",
+    "    const cached = send('/api/live', 'test', {etag:first.etag});",
+    "    delete process.env.ANTIGRAVITY_SIDECAR_UI_TOKEN;",
+    "    const unconfigured = Object.keys(this.routes).map(path => this.routes[path].fn({}).status);",
+    "    console.log(JSON.stringify({ ...this, first, diff, rejected, cached, unconfigured }));",
+    "  }",
+    "};",
+  ].join("\n"));
+  fs.cpSync(live, path.join(dir, "sidecars/live"), { recursive: true });
+  fs.mkdirSync(path.join(dir, "scripts/lib"), { recursive: true });
+  for (const file of ["common.mjs", "live-trace.mjs", "reverse-transcript.mjs"]) fs.copyFileSync(path.join(root, "scripts/lib", file), path.join(dir, "scripts/lib", file));
+  env.ANTIGRAVITY_SIDECAR_UI_TOKEN = "test";
+  const run = spawnSync(process.execPath, ["sidecars/live/main.mjs"], { cwd: dir, env, encoding: "utf8", windowsHide: true });
+  assert.equal(run.status, 0, run.stderr);
+  const app = JSON.parse(run.stdout);
+  assert.equal(app.pagePath, "/");
+  assert.equal(app.html, fs.readFileSync(path.join(live, "index.html"), "utf8"));
+  assert.deepEqual(app.routes, { "/api/live": { method: "POST" }, "/api/live/diff": { method: "POST" } });
+  assert.deepEqual(app.rejected, [401, 401]);
+  assert.deepEqual(app.unconfigured, [401, 401]);
+  assert.equal(app.diff, null);
+  assert.deepEqual(app.first.jobs, []);
+  assert.deepEqual(app.cached, { unchanged: true, etag: app.first.etag });
+  assert(!fs.existsSync(env.PLUGIN_DATA));
+});
+
+// The SDK is supplied by Antigravity. Exercise it directly where installed, without adding a package dependency.
+const loader = path.join(os.homedir(), ".gemini/antigravity/lib/node_modules/sidecar_sdk/register_loader.js");
+if (fs.existsSync(loader)) test("installed sidecar_sdk requires a token on both live POST routes and rejects GET", { timeout: 15000 }, async t => {
+  const { env } = fixture(t);
+  const pluginDataDir = env.PLUGIN_DATA;
+  const dir = path.join(pluginDataDir, "drafts/sample");
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(dir, "metadata.json"), JSON.stringify({
+    id: "sample", owner: "antigravity-codex-pair", source: "/home/demo", latest_preview: "tree",
+  }));
+  fs.writeFileSync(path.join(dir, "tree.patch"), "+token=hidden-value\n+visible\n");
+  const trace = createLiveTrace({ pluginDataDir, jobId: "example", prompt: "public task" });
+  trace.start({ draftId: "sample" });
+  trace.finish("completed");
+  const token = "fixture-token";
+  const child = spawn(process.execPath, ["--import", pathToFileURL(loader).href, "sidecars/live/main.mjs"], {
+    cwd: root, windowsHide: true, env: { ...env, ANTIGRAVITY_LS_ADDRESS: "unused", ANTIGRAVITY_CSRF_TOKEN: "unused",
+      ANTIGRAVITY_SIDECAR_WEB_PORT: "0", ANTIGRAVITY_SIDECAR_UI_TOKEN: token,
+      ANTIGRAVITY_CONVERSATION_ID: "11111111-2222-3333-4444-555555555555" },
+  });
+  try {
+    const [line] = await once(child.stdout, "data", { signal: AbortSignal.timeout(7000) });
+    const origin = "http://" + line.toString().match(/127\.0\.0\.1:\d+/)[0];
+    const api = (route, key, body = {}) => fetch(origin + route, { method: "POST",
+      headers: { "Content-Type": "application/json", ...(key && { "X-Sidecar-Token": key }) }, body: JSON.stringify(body) });
+    for (const route of ["/api/live", "/api/live/diff"]) {
+      assert.equal((await fetch(origin + route)).status, 405);
+      assert.equal((await api(route)).status, 401);
+      assert.equal((await api(route, "wrong")).status, 401);
+    }
+    const auto = await (await api("/api/live", token)).json();
+    assert.equal(auto.job, null);
+    const body = { job_id: "example" };
+    const poll = await api("/api/live", token, body);
+    assert.equal(poll.status, 200);
+    const data = await poll.json();
+    assert.equal(data.job.events[0].text, "public task");
+    assert.equal(data.draft.has_diff, true);
+    assert.equal(data.draft.diff, undefined);
+    const diff = await api("/api/live/diff", token, { ...body, snapshot: data.draft.snapshot });
+    assert.equal(diff.status, 200);
+    assert.equal((await diff.json()).diff, "+[redacted]\n+visible\n");
+    assert.equal(await (await api("/api/live/diff", token, { draft_id: "sample" })).json(), null);
+  } finally {
+    if (child.exitCode === null) {
+      const closed = once(child, "close");
+      child.kill();
+      await closed;
+    }
+  }
+});
+
+test("only named tool parameters and structured results establish durable, scoped bindings", t => {
+  const { PLUGIN_DATA: pluginDataDir } = fixture(t).env;
+  const appDataDir = path.join(pluginDataDir, "host");
+  const conversationId = "v1/realm/actor/leaf";
+  const logDir = path.join(appDataDir, "brain", conversationId, ".system_generated", "logs");
+  fs.mkdirSync(logDir, { recursive: true });
+  const file = path.join(logDir, "transcript.jsonl");
+  const read = (jobId, id = conversationId) => readLiveSnapshot({ pluginDataDir, appDataDir, conversationId: id, jobId });
+  const ids = ["a", "b", "c", "d", "e", "other"];
+  fs.writeFileSync(path.join(pluginDataDir, "jobs-snapshot.json"), JSON.stringify({ jobs:
+    ids.map((job_id, started_at) => ({ job_id, started_at, status: "running", draft_id: "unconfirmed" })) }));
+  assert.equal(readLiveSnapshot({ pluginDataDir }).job.job_id, "other");
+  const call = (ToolName, Arguments) => ({ name: "call_mcp_tool", args: { ToolName, Arguments } });
+  const write = (...entries) => fs.appendFileSync(file, entries.map(e => JSON.stringify(e) + "\n").join(""));
+  write(
+    { type: "PLANNER_RESPONSE", tool_calls: [
+      call("codex_app_start", { prompt: 'job_id: other\n{"job_id":"b"}', title: "a", client_request_key: "c" }),
+      call("codex_app_inspect", { job_id: "a" }), call("codex_app_wait", { job_id: "ab" }),
+      { name: "run_command", args: { job_id: "d" } },
+    ] },
+    { type: "USER_INPUT", content: "job_id: other" },
+    { type: "GENERIC", content: "Called tool \"call_mcp_tool\"\njob_id: other\nthread_id: demo\ndeep_link: codex://threads/demo" },
+    { type: "GENERIC", tool_name: "run_command", content: '{"job_id":"other"}' },
+    { type: "GENERIC", tool_name: "codex_app_wait", result: { reply: '{"job_id":"other"}' } },
+  );
+  const empty = read();
+  assert.equal(empty.job, null);
+  assert.equal(empty.draft, null);
+  assert(empty.jobs.every(j => j.current_conversation === false && j.draft_id === undefined));
+  assert.equal(read("other").job.job_id, "other");
+  for (const id of ["", null, 42, "unknown", "../leaf", "v1/a/../leaf", "v1/a/b/c/d", "v1\\a\\b\\c"]) {
+    assert.equal(read("other", id).job, null);
+  }
+  write(
+    { type: "PLANNER_RESPONSE", tool_calls: [
+      { id: "run1", ...call("codex_app_start", { prompt: "other" }) },
+      call("codex_app_continue", JSON.stringify({ job_id: "b", prompt: "other" })),
+      { name: "codex_app_review", arguments: { job_id: "c" } },
+      { name: "call_mcp_tool", args: { ToolName: "codex_app_wait", ToolArguments: '{"job_id":"d"}' } },
+    ] },
+    { type: "TOOL_RESULT", tool_call_id: "run1", result: { structuredContent: { job_id: "a" } } },
+    { type: "GENERIC", tool_name: "codex_app_control", content: '{"job_id":"e"}' },
+  );
+  assert.deepEqual(read().jobs.filter(j => j.current_conversation).map(j => j.job_id), ["e", "d", "c", "b", "a"]);
+  write({ type: "USER_INPUT", content: "x".repeat(540000) });
+  assert.equal(read().job.job_id, "e");
+  assert.equal(read(undefined, "v1/realm/actor/different").job, null);
+  assert.equal(readLiveSnapshot({ pluginDataDir, conversationId, appDataDir: pluginDataDir }).job, null);
+});
+
+test("host roots and junctions are checked before reading desktop transcripts", t => {
+  const f = fixture(t);
+  const pluginDataDir = f.env.PLUGIN_DATA, conversationId = "11111111-2222-3333-4444-555555555555";
+  const app = path.join(f.dir, "app"), brain = path.join(app, "brain");
+  const outside = path.join(f.dir, "outside");
+  const trace = createLiveTrace({ pluginDataDir, jobId: "task" });
+  trace.finish("completed");
+  const read = () => readLiveSnapshot({ pluginDataDir, conversationId }).job?.job_id;
+  const log = dir => {
+    const logs = path.join(dir, ".system_generated", "logs");
+    fs.mkdirSync(logs, { recursive: true });
+    fs.writeFileSync(path.join(logs, "transcript.jsonl"), JSON.stringify({
+      type: "PLANNER_RESPONSE", tool_calls: [{ name: "codex_app_wait", args: { job_id: "task" } }],
+    }) + "\n");
+  };
+  for (const key of ["ANTIGRAVITY_SIDECAR_APP_DATA_DIR", "ANTIGRAVITY_EXECUTABLE_DATA_DIR"]) {
+    const previous = process.env[key];
+    t.after(() => { if (previous === undefined) delete process.env[key]; else process.env[key] = previous; });
+  }
+  process.env.ANTIGRAVITY_SIDECAR_APP_DATA_DIR = app;
+  fs.mkdirSync(brain, { recursive: true });
+  log(outside);
+  const link = path.join(brain, conversationId);
+  fs.symlinkSync(outside, link, "junction");
+  assert.equal(read(), undefined);
+  fs.unlinkSync(link);
+  log(link);
+  assert.equal(read(), "task");
+  delete process.env.ANTIGRAVITY_SIDECAR_APP_DATA_DIR;
+  process.env.ANTIGRAVITY_EXECUTABLE_DATA_DIR = path.join(app, "sidecar_data", "live", "bin");
+  assert.equal(read(), "task");
+});
+
+test("dispatch metadata binds the task directly, ephemeral threads leave no live body, and peer revert removes only its thread", async t => {
+  const f = fixture(t);
+  const pluginDataDir = f.env.PLUGIN_DATA, conversationId = "v1/team/worker/task";
+  const { data } = await f.connect();
+  const meta = { "com.google.antigravity/conversationId": conversationId };
+  const started = await data("start", { prompt: "sample", wait_seconds: 5 }, { meta });
+  const { thread_id, job_id } = started;
+  const file = id => path.join(pluginDataDir, "live", id + ".json");
+  const snapshot = () => readLiveSnapshot({ pluginDataDir, appDataDir: f.dir, conversationId });
+  assert.equal(snapshot().job.job_id, job_id);
+  assert.equal(snapshot().job.thread_id, undefined);
+  assert.equal(readJson(file(job_id)).thread_id, thread_id);
+  const second = await data("continue", { thread_id, prompt: "follow up", wait_seconds: 5 });
+  const unrelated = await data("start", { prompt: "other", wait_seconds: 5 });
+  const temp = await data("start", { prompt: "[hold]", ephemeral: true });
+  assert(!fs.existsSync(file(temp.job_id)));
+  await data("control", { action: "cancel", job_id: temp.job_id });
+  assert(!fs.existsSync(file(temp.job_id)));
+  const peer = await f.connect();
+  const preview = await peer.data("revert", { action: "preview", thread_id });
+  assert(fs.existsSync(file(job_id)));
+  const reverted = await peer.data("revert", { action: "confirm", thread_id, target_turn_id: preview.target_turn_id });
+  assert.equal(reverted.status, "reverted");
+  assert(!fs.existsSync(file(job_id)) && !fs.existsSync(file(second.job_id)));
+  assert(fs.existsSync(file(unrelated.job_id)));
+  assert.equal(snapshot().job, null);
+  f.env.MOCK_EPHEMERAL = "1";
+  const service = await f.connect();
+  const result = await service.data("start", { prompt: "server ephemeral", wait_seconds: 5 });
+  assert(result.ephemeral);
+  assert(!fs.existsSync(file(result.job_id)));
+});
+
+test("the bridge captures turn-only and revised replies, native reviews and failed partial answers", async t => {
+  const f = fixture(t, { MOCK_REVIEW_PROMPT: "[review]" });
+  const { data } = await f.connect();
+  const read = job => readLiveSnapshot({ pluginDataDir: f.env.PLUGIN_DATA, jobId: job.job_id }).job.events
+    .filter(e => e.type === "agentMessage").map(e => e.text);
+  const updated = await data("start", { prompt: "[revisions]", wait_seconds: 5 });
+  assert.deepEqual(read(updated), ["Latest public reply", "Only at turn completion"]);
+  const review = await data("review", { target: "uncommitted", cwd: f.dir, wait_seconds: 5 });
+  assert.deepEqual(read(review), ["Mock response", "Native review result"]);
+  const failed = await data("start", { prompt: "[fail]", wait_seconds: 5 }, { error: true });
+  assert.deepEqual(read(failed), ["Working"]);
+});
+
+test("public streams survive missing text, corrections, cancellations and native review duplicates", t => {
+  const { PLUGIN_DATA: pluginDataDir } = fixture(t).env;
+  const read = jobId => readLiveSnapshot({ pluginDataDir, jobId }).job.events;
+  for (const status of ["failed", "cancelled"]) {
+    const trace = createLiveTrace({ pluginDataDir, jobId: status });
+    trace.record("item/agentMessage/delta", { itemId: "msg", delta: "partial " });
+    trace.record("item/reasoning/textDelta", { itemId: "private", delta: "hidden" });
+    trace.record("item/agentMessage/delta", { itemId: "msg", delta: "reply" });
+    if (status === "failed") trace.record("item/completed", { item: { id: "msg", type: "agentMessage", text: "" } });
+    trace.finish(status);
+    assert.deepEqual(read(status).map(e => e.text), ["partial reply"]);
+  }
+  const trace = createLiveTrace({ pluginDataDir, jobId: "review" });
+  const msg = (id, text) => ({ id, type: "agentMessage", text });
+  trace.record("item/agentMessage/delta", { itemId: "a", delta: "old" });
+  trace.record("item/completed", { item: msg("a", "completed") });
+  trace.record("item/completed", { item: msg("b", "earlier") });
+  trace.record("turn/completed", { turn: { items: [
+    msg("b", "revised"), msg("c", "missing"),
+    { type: "exitedReviewMode", id: "review", review: "native" },
+    msg("d", "native"), { type: "exitedReviewMode", id: "other", review: "new findings" },
+    { type: "exitedReviewMode", id: "first", review: "revised" },
+  ] } });
+  trace.finish("completed");
+  assert.deepEqual(read("review").map(e => e.text), ["completed", "revised", "missing", "native", "new findings"]);
+});
+
+test("Unicode limits apply at intake, prompt and running steps survive count and byte eviction", t => {
+  const { PLUGIN_DATA: pluginDataDir } = fixture(t).env;
+  const trace = createLiveTrace({ pluginDataDir, jobId: "unicode", prompt: "🧭".repeat(4001) });
+  const complete = item => trace.record("item/completed", { item });
+  trace.steered("🧭".repeat(1601));
+  complete({ type: "reasoning", id: "r", summary: ["🧭".repeat(801)] });
+  complete({ type: "agentMessage", id: "reply", text: "a".repeat(15999) + "🧭end" });
+  complete({ type: "exitedReviewMode", id: "review", review: "🧭".repeat(16001) });
+  trace.record("item/agentMessage/delta", { itemId: "long", delta: "🧭".repeat(100000) });
+  trace.finish("completed");
+  const events = readLiveSnapshot({ pluginDataDir }).job.events;
+  assert.deepEqual(events.map(e => Array.from(e.text).length), [4000, 1600, 800, 16000, 16000, 16000]);
+  assert(events.every(e => e.truncated && e.text.endsWith("🧭")));
+  const many = createLiveTrace({ pluginDataDir, jobId: "many", prompt: "original" });
+  many.record("item/started", { item: { id: "shell", type: "commandExecution", command: "long running" } });
+  for (let i = 0; i < 70; i++) many.record("item/completed", { item: { id: String(i), type: "plan", text: "plan" } });
+  for (let i = 0; i < 30; i++) many.record("item/completed", { item: { id: "reply" + i, type: "agentMessage", text: "x".repeat(16000) } });
+  many.finish("cancelled");
+  const job = readLiveSnapshot({ pluginDataDir, jobId: "many" }).job;
+  assert.equal(job.events[0].text, "original");
+  assert.equal(job.events[1].text, "long running");
+  assert(job.events.every((e, i) => i === 0 || e.seq > job.events[i-1].seq));
+  assert.equal(job.events.length + job.omitted_events, 102);
+  assert(job.events.length < 30);
+  assert(Buffer.byteLength(job.events.map(e => e.text).join("")) <= 256 * 1024);
+});
+
+test("structured redaction runs before short private values without altering normal prose, URLs, fractions or dates", t => {
+  const { PLUGIN_DATA: pluginDataDir } = fixture(t).env;
+  const normal = "basic usage, token count, cookie parsing, sk-short, cat, 方案甲/乙、/丙，6/8，2026/12/17 https://host/home/doc http://localhost:3000/path";
+  const prompt = [
+    normal, "a a1 abc",
+    "Cookie: sid=HIDDEN; session=HIDDEN; second=HIDDEN",
+    "Set-Cookie: user=HIDDEN; Path=/; HttpOnly",
+    "Authorization: Token HIDDEN", "Authorization: Bearer HIDDEN", "Authorization: Basic HIDDEN==",
+    "api_key=HIDDEN token: HIDDEN secret='HIDDEN key' password=HIDDEN",
+    '{"access_token":"HIDDEN value"}', "-----BEGIN RSA PRIVATE KEY-----\nHIDDEN\n-----END RSA PRIVATE KEY-----",
+    "sk-proj-HIDDEN1234567890 ghp_HIDDEN1234567890 github_pat_HIDDEN1234567890 AKIAHIDDEN1234567890 eyJHIDDEN.eyJHIDDEN.HIDDEN",
+    "C:\\Program Files (x86)\\HIDDEN\\tool.exe and https://test.net/home/me，C:\\temp\\my HIDDEN.txt",
+    '"D:\\some dir\\HIDDEN file.txt"', "\\\\host\\share\\HIDDEN",
+    "/home/HIDDEN /root/HIDDEN /private/HIDDEN /var/HIDDEN /Users/HIDDEN /tmp/HIDDEN /etc/HIDDEN /opt/HIDDEN",
+  ].join("\n");
+  const trace = createLiveTrace({ pluginDataDir, jobId: "redact", prompt, privateValues: ["a", "x"] });
+  trace.finish("completed");
+  const text = readLiveSnapshot({ pluginDataDir }).job.events[0].text;
+  assert(text.startsWith(normal + "\n[redacted] a1 abc\n"), text);
+  assert.doesNotMatch(text, /HIDDEN|Program Files|some dir|second=|HttpOnly/);
+  assert(text.includes("[path] and https://test.net/home/me，[path]"));
+  assert.equal(text.match(/\[path\]/g).length, 12);
+});
+
+test("raw output retains credential context across throttled writes and window rollover", async t => {
+  const { PLUGIN_DATA: pluginDataDir } = fixture(t).env;
+  const trace = createLiveTrace({ pluginDataDir, jobId: "tail" });
+  const output = delta => trace.record("item/commandExecution/outputDelta", { itemId: "cmd", delta });
+  const read = () => readJson(path.join(pluginDataDir, "live/tail.json"));
+  const plan = { plan: [{ step: "Check", status: "inProgress" }] };
+  assert.equal(trace.record("turn/plan/updated", plan), true);
+  assert.equal(trace.record("turn/plan/updated", structuredClone(plan)), false);
+  output("o".repeat(5000) + "\nAuthorization: Bearer HIDDEN");
+  await delay(480);
+  const partial = read();
+  assert.doesNotMatch(JSON.stringify(partial), /HIDDEN/);
+  output("SUFFIX\nCookie: key=HIDDEN; key2=");
+  output("SUFFIX\napi_key=" + "x".repeat(10000));
+  output("SUFFIX\nsafe end");
+  const pem = delta => trace.record("item/fileChange/outputDelta", { itemId: "file", delta });
+  pem("-----BEGIN RSA PRIVATE KEY-----\n" + "secret\n".repeat(1400));
+  pem("HIDDEN\n-----END RSA PRIVATE KEY-----\ndone");
+  trace.finish("completed");
+  const saved = read();
+  assert.doesNotMatch(JSON.stringify(saved), /SUFFIX|HIDDEN|rawOutput|secret/);
+  assert(saved.events[0].output.endsWith("safe end"));
+  assert(saved.events[1].output.endsWith("done"));
+});
+
+test("the sidecar uses the same preference override as the bridge", t => {
+  const f = fixture(t);
+  const old = process.env.CODEX_BRIDGE_PREFERENCES_FILE;
+  t.after(() => { if (old === undefined) delete process.env.CODEX_BRIDGE_PREFERENCES_FILE; else process.env.CODEX_BRIDGE_PREFERENCES_FILE = old; });
+  process.env.CODEX_BRIDGE_PREFERENCES_FILE = f.preferences;
+  fs.writeFileSync(f.preferences, JSON.stringify({ advanced: { ui_language: "zh-CN", live_order: "newest_first" } }));
+  const snapshot = readLiveSnapshot({ pluginDataDir: f.env.PLUGIN_DATA });
+  assert.equal(snapshot.ui_language, "zh-CN");
+  assert.equal(snapshot.live_order, "newest_first");
+});

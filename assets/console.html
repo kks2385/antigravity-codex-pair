@@ -8,108 +8,202 @@
 <style>
 :root {
   color-scheme: light;
-  --canvas: #f4f6fa; --card: #fff; --ink: #182437; --sub: #52637b; --line: #dce2ea;
-  --primary: #2452bb; --tint: #e8efff; --ok: #116951; --fresh: #e1f6ef;
-  --warn: #914b04; --sand: #fff1dc; --danger: #b32634; --track: #e5eaf2;
+  --canvas: #f6f7f9; --card: #fff; --well: #f7f8fa;
+  --ink: #19212d; --sub: #5e6979; --line: #e0e5eb; --edge: #d2d9e1;
+  --primary: #08679d; --tint: #edf7fe; --accent: #1983be;
+  --ok: #08735b; --fresh: #e6f7f0; --warn: #925106; --sand: #fff3df;
+  --danger: #af3541; --rose: #fff0f0; --track: #e8edf2; --hunk: #47618b; --slate: #eef3fc;
+  --elevation: 0 1px 2px #1a304209, 0 4px 14px #1a304204;
+  --control: 0 1px 2px #1c32410a;
+  --fg: var(--color-text-primary,var(--vscode-foreground,var(--ink)));
+  --muted: var(--color-text-secondary,var(--vscode-descriptionForeground,var(--sub)));
+  --surface: var(--color-background-primary,var(--vscode-editor-background,var(--card)));
+  --border: var(--color-border-tertiary,var(--line));
+  --mono: var(--font-mono,ui-monospace,"SFMono-Regular",Consolas,"Liberation Mono",monospace);
 }
 :root.dark {
   color-scheme: dark;
-  --canvas: #12161d; --card: #1d232d; --ink: #f2f4f9; --sub: #b4c1d3; --line: #394352;
-  --primary: #a8c6ff; --tint: #243c63; --ok: #83e3c6; --fresh: #153e36;
-  --warn: #ffc481; --sand: #4d321b; --danger: #ffa3ae; --track: #364150;
+  --canvas: #13161b; --card: #1c2027; --well: #171b21;
+  --ink: #eef1f5; --sub: #a5b0bf; --line: #303640; --edge: #3d4551;
+  --primary: #83ceff; --tint: #192f40; --accent: #58b4ed;
+  --ok: #70d6b4; --fresh: #15372e; --warn: #ffca85; --sand: #3c2d1d;
+  --danger: #ff9eaa; --rose: #41242c; --track: #333a45; --hunk: #abc5ed; --slate: #233046;
+  --elevation: 0 1px 3px #0002, inset 0 1px #ffffff04;
+  --control: 0 1px 2px #0002;
 }
 * { box-sizing: border-box }
 [hidden] { display: none !important }
 body {
-  margin: 0; color: var(--color-text-primary,var(--ink)); background: var(--color-background-secondary,var(--canvas));
-  font: 14px/1.5 var(--font-sans,system-ui,"Segoe UI",sans-serif); overflow-wrap: anywhere;
+  margin: 0; color: var(--fg); overflow-wrap: anywhere;
+  background: var(--color-background-secondary,var(--vscode-sideBar-background,var(--canvas)));
+  font: 13px/1.5 var(--font-sans,-apple-system,BlinkMacSystemFont,"Segoe UI","Microsoft YaHei UI",system-ui,sans-serif);
+  -webkit-font-smoothing: antialiased;
 }
-main { max-width: 860px; margin: auto; padding: clamp(10px,3.5vw,22px); display: grid; gap: 12px; grid-template-columns: minmax(0,1fr) }
-header { padding: 2px 0 4px }
-h1,h2,p,pre { margin: 0 }
-h1 { font-size: 17px; font-weight: 680; letter-spacing: -.45px }
-h2,summary { font-weight: 650; font-size: 14px; letter-spacing: -.2px }
-section,details { min-width: 0; border: 1px solid var(--color-border-tertiary,var(--line)); border-radius: 14px; padding: 15px; background: var(--color-background-primary,var(--card)) }
-section > h2,.section-title { margin-bottom: 11px }
-header > .row + .row { margin-top: 10px }
+main { margin: auto; padding: clamp(12px,3.6vw,24px); display: grid; gap: 14px; grid-template-columns: minmax(0,1fr) }
+h1,h2,p,pre,ol { margin: 0 }
+h1 { font-size: 18px; font-weight: 650; letter-spacing: -.5px; line-height: 1.25 }
+h2,summary { font-size: 14px; font-weight: 620; letter-spacing: -.18px; line-height: 1.4 }
+.mark { display: flex; flex: none; width: 40px; height: 40px; margin: 0 -2px 0 -4px }
+.mark svg { width: 100%; height: 100%; filter: drop-shadow(0 1px 1px #16345215) }
+section,details {
+  min-width: 0; border-radius: 13px; border: 1px solid var(--border);
+  background: var(--surface); padding: clamp(13px,3vw,18px); box-shadow: var(--elevation);
+}
 .row,.spread { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; min-width: 0 }
 .spread { justify-content: space-between }
 .grow { flex: 1 1 100px; min-width: 0 }
-.muted,.empty,small,.caption { font-size: 12px; color: var(--color-text-secondary,var(--sub)) }
-.empty { padding: 8px 2px 2px }
-.caption { margin-top: 5px }
-.hint { font-size: 11.5px; color: var(--color-text-secondary,var(--sub)); font-weight: 400; line-height: 1.4 }
-.group-title { font-size: 12px; font-weight: 600; color: var(--color-text-secondary,var(--sub)); letter-spacing: .02em; margin: 16px 0 10px; padding-top: 14px; border-top: 1px solid var(--line) }
-.group-title:first-of-type { margin-top: 0; padding-top: 0; border-top: 0 }
-.version,code,.numeric,time { font-variant-numeric: tabular-nums }
-.version { font-size: 11px; letter-spacing: 0; font-weight: 500 }
-.mark { width: 34px; height: 34px; flex-shrink: 0 }
+.muted,.empty,small,.caption { font-size: 12px; color: var(--muted) }
+code,.numeric,time { font-variant-numeric: tabular-nums }
 button,input,select { font: inherit; color: inherit; min-width: 0; max-width: 100%; accent-color: var(--primary) }
-button,select,input:not([type=checkbox]) { background: var(--color-background-primary,var(--card)); border: 1px solid var(--color-border-secondary,var(--line)); padding: 6px 10px; border-radius: 8px; font-size: 13px; min-height: 33px }
+button,select,input:not([type=checkbox]) {
+  border: 1px solid var(--color-border-secondary,var(--edge)); border-radius: 8px; background: var(--surface);
+  box-shadow: var(--control); padding: 6px 11px; min-height: 32px; font-size: 12.5px;
+}
 button,summary,select,input[type=checkbox] { cursor: pointer }
-button { font-weight: 550; line-height: 1.35 }
-button:hover:enabled { border-color: var(--primary); background: var(--tint); color: var(--primary) }
+button { font-weight: 550; line-height: 1.35; transition: background .15s,border-color .15s,box-shadow .15s }
+button:hover:enabled,select:hover:enabled { border-color: var(--accent); background: var(--tint); color: var(--primary) }
+button:active:enabled { box-shadow: none }
 button:disabled { cursor: default; opacity: .55 }
-button.soft { background: var(--tint); color: var(--primary); border-color: transparent }
-button.danger { color: var(--danger) }
-button.armed,button.armed:hover { background: var(--sand); color: var(--warn); border-color: currentColor }
-button:focus-visible,select:focus-visible,input:focus-visible,summary:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px }
-#language { font-size: 12px; padding: 4px 9px; border-radius: 18px; min-height: 28px }
-#refresh { margin-left: auto }
-#notice { position: sticky; top: 6px; z-index: 1; padding: 9px 12px; background: var(--fresh); color: var(--ok); border-radius: 10px; font-size: 13px; max-height: 24vh; overflow: auto }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px }
+#language { font-size: 12px; padding: 4px 9px; border-radius: 8px; min-height: 28px; color: var(--muted) }
+summary { list-style: none; display: flex; align-items: center; gap: 8px }
+summary::-webkit-details-marker { display: none }
+summary::after {
+  content: ""; flex: none; width: 6px; height: 6px; margin: -3px 3px 0 auto; color: var(--muted);
+  border: solid currentColor; border-width: 0 1.5px 1.5px 0; transform: rotate(45deg);
+}
+details[open] summary::after { transform: rotate(225deg); margin-top: 3px }
+@keyframes pulse { 0%,100% { box-shadow: 0 0 0 0 transparent } 45% { box-shadow: 0 0 0 4px color-mix(in srgb,currentColor 13%,transparent) } }
+@media (prefers-reduced-motion: reduce) { *,*::before,*::after { animation: none !important; transition: none !important } }
+main { max-width: 880px }
+header { padding: 0 2px }
+header > .row + .row { margin-top: 10px; gap: 10px }
+.version {
+  display: inline-block; vertical-align: middle; margin: 0 0 2px 4px; padding: 2px 6px;
+  font: 11px/1.3 var(--mono); letter-spacing: 0; background: var(--track); border-radius: 5px;
+}
+#model { font-family: var(--mono); font-size: 11.5px }
+#refresh,#refreshModels { margin-left: auto; min-height: 28px; font-size: 12px; padding: 5px 10px }
+#notice {
+  position: sticky; top: 8px; z-index: 1; padding: 10px 13px; background: var(--fresh); color: var(--ok);
+  border: 1px solid var(--border); box-shadow: var(--elevation); border-radius: 10px; max-height: 24vh; overflow: auto;
+}
 #notice.problem { color: var(--warn); background: var(--sand) }
-.pill { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 600; line-height: 1.4; padding: 3px 9px; border-radius: 12px; color: var(--sub); background: var(--track) }
-.pill:before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: currentColor; flex-shrink: 0 }
+section > h2,.section-title { margin-bottom: 14px }
+.section-title small { font-variant-numeric: tabular-nums }
+#presetNote,#credits { color: var(--muted); font-weight: 500 }
+.caption { margin-top: 5px }
+.hint { font-size: 12px; color: var(--muted); font-weight: 400; line-height: 1.45 }
+.empty { padding: 15px 10px; text-align: center; border: 1px dashed var(--border); border-radius: 8px; background: var(--well) }
+.pill {
+  display: inline-flex; align-items: center; gap: 7px; padding: 4px 9px; font-size: 11.5px;
+  font-weight: 550; line-height: 1.35; border-radius: 7px; color: var(--muted); background: var(--track);
+}
+.pill::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: currentColor; flex: none }
 .pill.good { color: var(--ok); background: var(--fresh) }
 .pill.live { color: var(--primary); background: var(--tint) }
+.pill.live::before { animation: pulse 2.6s ease-in-out infinite }
 .pill.warn { color: var(--warn); background: var(--sand) }
-#workflow { display: grid; gap: 12px; min-width: 0 }
-.presets { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 8px }
-.presets button { display: grid; align-content: start; gap: 5px; text-align: left; padding: 10px; overflow-wrap: anywhere }
-.presets small { font-weight: 400; line-height: 1.5; color: var(--color-text-secondary,var(--sub)) }
-.presets button[aria-pressed=true] { color: var(--primary); background: var(--tint); border-color: var(--primary) }
-@media (min-width: 361px) and (max-width: 540px) {
-  .presets { grid-template-columns: repeat(2,minmax(0,1fr)) }
-  .presets button:last-child { grid-column: 1 / -1 }
+button.soft { color: var(--primary); background: var(--tint); border-color: transparent; box-shadow: none }
+button.danger,button.danger:hover:enabled { color: var(--danger) }
+button.danger:hover:enabled { background: var(--rose); border-color: currentColor }
+button.armed,button.armed:hover:enabled { background: var(--sand); color: var(--warn); border-color: currentColor }
+
+#workflow { display: grid; gap: 16px; min-width: 0 }
+.presets { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 10px }
+.presets button {
+  position: relative; display: grid; align-content: start; gap: 6px; text-align: left; padding: 14px;
+  border-color: var(--border); border-radius: 10px; overflow-wrap: anywhere; font-size: 13px;
+}
+.presets strong { font-weight: 600; padding-right: 19px }
+.presets small { font-weight: 400; line-height: 1.55 }
+.presets button::before {
+  content: ""; position: absolute; top: 16px; right: 13px; width: 12px; height: 12px; border-radius: 50%;
+  background: var(--surface); border: 1px solid var(--edge);
+}
+.presets button[aria-pressed=true] {
+  color: var(--primary); background: var(--tint); border-color: var(--accent);
+  box-shadow: inset 0 0 0 .5px var(--accent), 0 2px 5px #1676ae0a;
+}
+.presets button[aria-pressed=true]::before { background: var(--primary); border-color: var(--primary) }
+.presets button[aria-pressed=true]::after {
+  content: ""; position: absolute; top: 19px; right: 18px; width: 3px; height: 6px;
+  border: solid var(--surface); border-width: 0 1.5px 1.5px 0; transform: rotate(45deg);
 }
 label { font-size: 13px; display: grid; gap: 6px; min-width: 0 }
-.checks { column-gap: 18px }
-.checks label { display: flex; align-items: center; gap: 7px; cursor: pointer }
-input[type=checkbox] { margin: 0; width: 16px; height: 16px }
-#quota { border-top: 1px solid var(--line); margin-top: 15px; padding-top: 13px }
+.checks { column-gap: 22px; row-gap: 11px }
+.checks label { display: flex; align-items: center; gap: 9px; cursor: pointer }
+input[type=checkbox] {
+  margin: 0; appearance: none; width: 16px; height: 16px; flex: none; border-radius: 5px;
+  display: grid; place-items: center; border: 1px solid var(--edge); background: var(--surface); box-shadow: var(--control);
+}
+input[type=checkbox]:checked { background: var(--primary); border-color: var(--primary) }
+input[type=checkbox]:checked::after {
+  content: ""; width: 4px; height: 8px; border: solid var(--surface); border-width: 0 1.8px 1.8px 0;
+  transform: translateY(-1px) rotate(45deg);
+}
+#quota { border-top: 1px solid var(--border); margin-top: 18px; padding-top: 16px }
 .windows,.fields { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(190px,100%),1fr)); gap: 14px }
-.windows { margin-top: 10px; grid-template-columns: repeat(auto-fit,minmax(min(140px,100%),1fr)); font-size: 12px }
-progress { width: 100%; height: 7px; display: block; margin: 6px 0; appearance: none; border: none; border-radius: 5px; overflow: hidden; background: var(--track); color: var(--primary) }
-progress::-webkit-progress-bar { background: var(--track) }
-progress::-webkit-progress-value { background: currentColor; border-radius: 5px }
-progress::-moz-progress-bar { background: currentColor }
-.week { color: var(--ok) }
-.low { color: var(--warn) }
-article { padding: 13px 0; border-top: 1px solid var(--line); display: grid; gap: 8px; grid-template-columns: minmax(0,1fr) }
-article:last-child { padding-bottom: 0 }
-article strong { font-size: 13px }
-article .row button { font-size: 12px; min-height: 30px }
-article .row { gap: 6px }
-pre { font: 12px/1.5 var(--font-mono,ui-monospace,monospace); white-space: pre; overflow: auto; padding: 12px; max-height: 320px; background: var(--color-background-secondary,var(--canvas)); border-radius: 8px }
-input[readonly] { width: 100%; font-family: monospace }
-summary { list-style-position: inside }
+.windows { margin-top: 13px; gap: 18px; grid-template-columns: repeat(auto-fit,minmax(min(155px,100%),1fr)); font-size: 12px }
+.windows .spread { font-weight: 500 }
+.windows .numeric { font-size: 13px; font-weight: 620 }
+.windows small { font-size: 11.5px }
+progress {
+  --fill: linear-gradient(90deg,#1c79b4,#3ca8d9);
+  display: block; appearance: none; width: 100%; height: 6px; margin: 7px 0;
+  overflow: hidden; border: 0; border-radius: 99px; background: var(--track); color: var(--primary);
+}
+progress.week { --fill: linear-gradient(90deg,#0b987c,#3cbd9f) }
+progress.low { --fill: linear-gradient(90deg,#cd7927,#f3ad55) }
+progress::-webkit-progress-bar { background: var(--track); border-radius: inherit }
+progress::-webkit-progress-value { background: var(--fill); border-radius: 99px; transition: width .25s }
+progress::-moz-progress-bar { background: var(--fill); border-radius: 99px }
+
+article { display: grid; gap: 9px; grid-template-columns: minmax(0,1fr) }
+article + article { padding-top: 15px; margin-top: 15px; border-top: 1px solid var(--border) }
+article strong { font-weight: 600; font-size: 13.5px }
+article .row { gap: 7px }
+article .row button { font-size: 12px; min-height: 29px }
+article .muted { font-variant-numeric: tabular-nums }
+article > .spread code { font: 12px/1.5 var(--mono) }
+input[readonly] { width: 100%; font-family: var(--mono) }
+section.compact > .section-title { margin-bottom: 0 }
+pre {
+  font: 12px/1.6 var(--mono); tab-size: 2; overflow: auto; max-height: min(52vh,420px); margin: 0;
+  border-radius: 9px; border: 1px solid var(--border); background: var(--well); white-space: pre;
+}
+.diff { display: block; min-width: 100%; width: max-content; font: inherit; padding: 5px 0 }
+.diff span { display: block; padding: 0 11px; min-height: 1.6em }
+.diff .file { font-weight: 600; padding-block: 5px; color: var(--fg); background: var(--track) }
+.diff .hunk { color: var(--hunk); background: var(--slate) }
+.diff .add { color: var(--ok); background: var(--fresh) }
+.diff .del { color: var(--danger); background: var(--rose) }
 details[open] summary { margin-bottom: 16px }
-#timeouts { margin: 14px 0 10px }
+.group-title { font-size: 12px; font-weight: 600; color: var(--muted); margin: 17px 0 12px; padding-top: 16px; border-top: 1px solid var(--border) }
+.group-title:first-of-type { margin-top: 0; padding-top: 0; border-top: 0 }
+#settingsInterface label,#settingsOutput label,#settingsCollab label { grid-template-rows: auto 1fr auto }
+#timeouts { margin: 14px 0 12px }
 #timeouts input,select { width: 100% }
 .time-row { display: flex; align-items: center; gap: 8px }
 .time-row input { flex: 1 1 90px }
-.time-hint { font-size: 12px; color: var(--color-text-secondary,var(--sub)); white-space: nowrap }
-#reverse { border-top: 1px solid var(--line); margin-top: 16px; padding-top: 14px; display: grid; gap: 8px; justify-items: start }
+.time-hint { font-size: 12px; color: var(--muted); white-space: nowrap }
+#reverse { border-top: 1px solid var(--border); margin-top: 17px; padding-top: 16px; display: grid; gap: 10px; justify-items: start }
 #reverse .fields,#reverseCustom { width: 100%; min-width: 0 }
-#reverse .fields { margin-top: 6px; gap: 8px }
+#reverse .fields { margin-top: 6px; gap: 10px }
 #reverseModelInfo { overflow-wrap: anywhere; min-width: 0 }
-#refreshModels { font-size: 12px; padding: 4px 9px; min-height: 28px }
-section.compact > .section-title { margin-bottom: 0 }
+@media (max-width: 600px) {
+  .presets { grid-template-columns: minmax(0,1fr); gap: 8px }
+  .presets button { gap: 3px; padding: 11px 33px 11px 12px }
+  .presets strong { padding-right: 0 }
+  .presets button::before { top: 13px }
+  .presets button[aria-pressed=true]::after { top: 16px }
+  .checks { column-gap: 14px }
+  .checks label { font-size: 12px; gap: 7px }
+}
 @media (max-width: 360px) {
-  section,details { padding: 12px }
-  .mark { width: 28px; height: 28px }
-  h1 { font-size: 15px }
-  .presets { grid-template-columns: minmax(0,1fr) }
+  .mark { width: 34px; height: 34px }
+  h1 { font-size: 16px }
+  .version { margin-left: 0; font-size: 10px }
 }
 </style>
 </head>
@@ -117,11 +211,31 @@ section.compact > .section-title { margin-bottom: 0 }
 <main>
   <header>
     <div class="row">
-      <svg class="mark" viewBox="0 0 40 40" aria-hidden="true">
-        <rect width="40" height="40" rx="11" fill="#183a75"/>
-        <path d="M8 27Q20 1 32 27M9 26H31" fill="none" stroke="#eef6ff" stroke-linecap="round" stroke-width="2.7"/>
-        <circle cx="8" cy="27" r="3.4" fill="#5ce0ce"/><circle cx="32" cy="27" r="3.4" fill="#94bdff"/>
-      </svg>
+      <span class="mark" aria-hidden="true">
+<svg xmlns="http:&#47;&#47;www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128" fill="none">
+  <defs>
+    <linearGradient id="cp-bg" x1="16" y1="12" x2="112" y2="116" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF"/>
+      <stop offset="100%" stop-color="#EEF3F9"/>
+    </linearGradient>
+    <linearGradient id="cp-border" x1="64" y1="12" x2="64" y2="116" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#CBD5E1"/>
+      <stop offset="100%" stop-color="#94A3B8"/>
+    </linearGradient>
+    <linearGradient id="cp-primary" x1="28" y1="30" x2="84" y2="94" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#1E293B"/>
+      <stop offset="100%" stop-color="#0F172A"/>
+    </linearGradient>
+    <linearGradient id="cp-accent" x1="28" y1="30" x2="84" y2="94" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#0EA5E9"/>
+      <stop offset="100%" stop-color="#059669"/>
+    </linearGradient>
+  </defs>
+  <rect x="12" y="12" width="104" height="104" rx="24" fill="url(#cp-bg)" stroke="url(#cp-border)" stroke-width="1.8"/>
+  <path d="M 43.5 96 L 26.5 67.5 L 41.5 44.2 C 44.2 40.2 48.2 38.2 53 38.2 L 59.2 38.2 L 51.8 28.5 L 62.5 28.5 L 75.5 47.8 L 65.8 60.4 L 55.2 60.4 L 61.5 52.0 L 52.2 52.0 C 50.2 52.0 48.5 53.0 47.4 54.6 L 39.2 67.5 L 55.2 96 Z" fill="url(#cp-primary)"/>
+  <path d="M 43.5 96 L 26.5 67.5 L 41.5 44.2 C 44.2 40.2 48.2 38.2 53 38.2 L 59.2 38.2 L 51.8 28.5 L 62.5 28.5 L 75.5 47.8 L 65.8 60.4 L 55.2 60.4 L 61.5 52.0 L 52.2 52.0 C 50.2 52.0 48.5 53.0 47.4 54.6 L 39.2 67.5 L 55.2 96 Z" fill="url(#cp-accent)" transform="rotate(180 64 64)"/>
+</svg>
+      </span>
       <h1 class="grow">Codex Pair <span class="muted version">v2.2.0</span></h1>
       <button id="language">中文 / EN</button>
     </div>
@@ -160,6 +274,8 @@ section.compact > .section-title { margin-bottom: 0 }
   </section>
   <details id="advanced">
     <summary data-i="advanced"></summary>
+    <div class="group-title" data-i="groupInterface"></div>
+    <div class="fields" id="settingsInterface"></div>
     <div class="group-title" data-i="groupOutput"></div>
     <div class="fields" id="settingsOutput"></div>
     <div class="group-title" data-i="groupCollab"></div>
@@ -167,8 +283,9 @@ section.compact > .section-title { margin-bottom: 0 }
     <div class="fields" id="timeouts">
       <label><span data-i="total"></span><div class="time-row"><input id="timeout_seconds" type="number" min="10" max="43200" required><span id="timeout_hint" class="time-hint numeric"></span></div></label>
       <label><span data-i="idle"></span><div class="time-row"><input id="idle_timeout_seconds" type="number" min="60" max="7200" required><span id="idle_hint" class="time-hint numeric"></span></div></label>
+      <label><span data-i="maxTasks"></span><input id="max_concurrent_tasks" type="number" min="1" max="20" step="1" required></label>
     </div>
-    <button id="saveTimeouts" data-i="save"></button>
+    <div class="row"><button id="saveTimeouts" data-i="save"></button><small data-i="saveLimit"></small></div>
     <div id="reverse">
       <h2 data-i="reverse"></h2>
       <div id="reverseState" class="pill"></div>
@@ -205,15 +322,26 @@ const words = {
   desc_minimal: ["Use Codex defaults and hide usage.", "沿用 Codex 默认设置，隐藏用量摘要。"],
   desc_custom: ["Custom workflow options active.", "已自定义工作方式，下方选项实时生效。"],
   writes: ["Confirm before writes", "写入前确认"], receipt: ["Compact usage receipt", "显示用量摘要"],
-  quota: ["Quota remaining", "剩余额度"], credits: ["Credits", "点数余额"],
+  quota: ["Codex quota remaining", "Codex 剩余额度"], credits: ["Credits", "点数余额"],
   unlimited: ["Unlimited", "不限"], weekly: ["Weekly", "每周"], primary: ["Primary", "主要时段"],
   secondary: ["Secondary", "次要时段"], hours: ["5 hours", "5 小时"], reset: ["Resets", "重置时间"],
   tasks: ["Running & recent tasks", "运行中与最近任务"], empty: ["No recent tasks", "暂无任务"],
   drafts: ["Draft workspaces", "草稿工作区"], noDrafts: ["None", "暂无"],
   advanced: ["Advanced settings", "高级设置"],
+  groupInterface: ["Interface", "界面"],
   groupOutput: ["Output & search", "输出与搜索"], groupCollab: ["Collaboration & timeouts", "协作与超时"],
+  ui_language: ["Language", "显示语言"],
+  hint_ui_language: ["Display language for the console and Codex Live.", "控制台与 Codex Live 侧栏的显示语言"],
+  auto_lang: ["Auto (follow host)", "自动（跟随宿主）"],
+  "zh-CN": ["简体中文", "简体中文"], en: ["English", "English"],
+  live_order: ["Codex Live order", "Codex Live 记录顺序"],
+  hint_live_order: ["Order of activity entries in Codex Live.", "Codex Live 执行记录的排列顺序"],
+  chronological: ["Oldest first (newest at bottom)", "正序（最新在下）"],
+  newest_first: ["Newest first (top)", "倒序（最新在上）"],
   total: ["Total timeout (10–43200 s)", "总超时（10–43200 秒）"],
   idle: ["Idle timeout (60–7200 s)", "空闲超时（60–7200 秒）"], save: ["Save timeouts", "保存超时设置"],
+  maxTasks: ["Max concurrent tasks (1–20)", "最大并发任务数（1–20）"],
+  saveLimit: ["Saves only the values you changed.", "只保存已修改的值。"],
   reasoning_summary: ["Reasoning summary", "推理摘要"],
   hint_reasoning_summary: ["Controls how much reasoning is summarized.", "控制思考过程的展示粒度"],
   verbosity: ["Response verbosity", "回复详略"],
@@ -278,9 +406,15 @@ const words = {
   removeRecovery: ["Delete draft and recovery files", "删除草稿及恢复文件"],
   passive: ["Waiting for the host", "等待宿主连接"], timeout: ["Request timed out. Refresh before retrying.", "请求超时，请先刷新再重试。"],
 };
-let zh = false, manualLanguage = false, connected = false;
+let hostLocale = navigator.language || "", zh = /^zh/i.test(hostLocale), connected = false;
 const tr = key => Object.hasOwn(words, key) ? words[key][zh ? 1 : 0] : key;
 const state = { jobs: [], drafts: [], preferences: null, reverse_status: null };
+function resolveZh() {
+  const pref = state.preferences?.advanced?.ui_language;
+  if (pref === "zh-CN") return true;
+  if (pref === "en") return false;
+  return /^zh/i.test(hostLocale);
+}
 function node(tag, text, cls) {
   const el = document.createElement(tag);
   if (text != null) el.textContent = text;
@@ -369,9 +503,11 @@ async function call(tool, args) {
   return unwrap(result);
 }
 function read(key, tool, args) {
+  if (key === "preferences" && saving) return;
   if (!shared.has(key)) {
+    const version = key === "preferences" ? ++preferenceVersion : null;
     const entry = call(tool, args).then(data => {
-      if (shared.get(key) !== entry) return;
+      if (shared.get(key) !== entry || (version !== null && preferenceVersion !== version)) return;
       if (key === "jobs") setJobs(data.jobs);
       if (key === "drafts") setDrafts(data.drafts);
       if (key === "preferences") showPreferences(data);
@@ -379,6 +515,7 @@ function read(key, tool, args) {
       if (key === "doctor") health(data);
       if (key === "rate_limits") quota(data);
     }).catch(err => {
+      if (version !== null && preferenceVersion !== version) return;
       if (key === "reverse_status") showReverse({ conflict: true });
       if (key === "doctor") health({ ok: false });
       report(err);
@@ -472,6 +609,10 @@ function quota(data) {
 
 const presets = ["interactive", "default_fast", "minimal"];
 const groups = {
+  settingsInterface: {
+    ui_language: ["auto_lang", "zh-CN", "en"],
+    live_order: ["chronological", "newest_first"],
+  },
   settingsOutput: {
     reasoning_summary: ["inherit", "auto", "concise", "detailed", "none"],
     verbosity: ["inherit", "low", "medium", "high"],
@@ -482,9 +623,11 @@ const groups = {
     draft_workspace: ["off", "auto_on_write"],
   },
 };
-const choices = { ...groups.settingsOutput, ...groups.settingsCollab };
-const seconds = ["timeout_seconds", "idle_timeout_seconds"];
-let saving = false, editingTimes = false;
+const choices = { ...groups.settingsInterface, ...groups.settingsOutput, ...groups.settingsCollab };
+const emptyChoice = key => key === "ui_language" ? "auto_lang" : key === "live_order" ? "chronological" : "inherit";
+const limits = ["timeout_seconds", "idle_timeout_seconds", "max_concurrent_tasks"];
+let saving = false, preferenceVersion = 0;
+const editedLimits = new Set();
 function drawFields() {
   for (const [containerId, fields] of Object.entries(groups)) {
     const container = $(containerId);
@@ -498,7 +641,7 @@ function drawFields() {
         option.value = value;
         select.append(option);
       }
-      select.onchange = () => save({ advanced: { [key]: select.value === "inherit" ? null : select.value } });
+      select.onchange = () => save({ advanced: { [key]: key === "live_order" ? select.value : (select.value === emptyChoice(key) ? null : select.value) } });
       field.append(select);
       container.append(field);
     }
@@ -506,8 +649,16 @@ function drawFields() {
 }
 function showPreferences(p) {
   state.preferences = p;
+  if (!saving) {
+    const nextZh = resolveZh();
+    if (zh !== nextZh) {
+      zh = nextZh;
+      translate();
+      return;
+    }
+  }
   drawModels();
-  for (const id of [...presets, "confirm", "receipt", "saveTimeouts", ...Object.keys(choices), ...seconds]) {
+  for (const id of [...presets, "language", "confirm", "receipt", "saveTimeouts", ...Object.keys(choices), ...limits]) {
     $(id).disabled = !p || saving || !connected;
   }
   if (!p) return;
@@ -516,20 +667,25 @@ function showPreferences(p) {
   for (const key of presets) $(key).setAttribute("aria-pressed", String(p.preset === key));
   $("confirm").checked = p.confirm_before_write;
   $("receipt").checked = p.receipt_card === "compact";
-  for (const key of Object.keys(choices)) $(key).value = p.advanced[key] ?? "inherit";
-  if (!editingTimes) for (const key of seconds) $(key).value = p.advanced[key];
+  for (const key of Object.keys(choices)) $(key).value = p.advanced[key] ?? emptyChoice(key);
+  const values = { max_concurrent_tasks: 10, ...p.advanced };
+  for (const key of limits) if (!editedLimits.has(key)) $(key).value = values[key];
   updateTimeHints();
   if (p.warning) notice(p.warning, true);
 }
 async function save(change) {
-  if (saving) return;
+  if (saving || !connected || !state.preferences) return;
   saving = true;
+  const version = ++preferenceVersion;
   shared.delete("preferences");
   showPreferences(state.preferences);
   try {
-    state.preferences = await call("preferences", { action: "set", ...change });
+    const saved = await call("preferences", { action: "set", ...change });
+    if (version !== preferenceVersion) return;
+    state.preferences = saved;
     if (change.advanced?.reverse_model !== undefined) customEditing = false;
-    if (change.advanced?.timeout_seconds) editingTimes = false;
+    for (const key of Object.keys(change.advanced ?? {})) editedLimits.delete(key);
+    if (zh !== resolveZh()) { zh = resolveZh(); translate(); }
     notice(tr("saved"));
   } catch (err) { report(err); }
   finally { saving = false; showPreferences(state.preferences); }
@@ -537,10 +693,15 @@ async function save(change) {
 for (const preset of presets) $(preset).onclick = () => save({ preset });
 $("confirm").onchange = () => save({ confirm_before_write: $("confirm").checked });
 $("receipt").onchange = () => save({ receipt_card: $("receipt").checked ? "compact" : "off" });
-for (const id of seconds) $(id).oninput = () => { editingTimes = true; updateTimeHints(); };
+for (const id of limits) $(id).oninput = () => {
+  if ($(id).valueAsNumber === (state.preferences?.advanced[id] ?? 10)) editedLimits.delete(id);
+  else editedLimits.add(id);
+  updateTimeHints();
+};
 $("saveTimeouts").onclick = () => {
-  if (seconds.every(id => $(id).reportValidity())) {
-    return save({ advanced: Object.fromEntries(seconds.map(id => [id, $(id).valueAsNumber])) });
+  const fields = [...editedLimits];
+  if (fields.length && fields.every(id => $(id).reportValidity())) {
+    return save({ advanced: Object.fromEntries(fields.map(id => [id, $(id).valueAsNumber])) });
   }
 };
 const levels = ["low", "medium", "high", "xhigh", "max"];
@@ -802,6 +963,15 @@ function setJobs(jobs) {
   if (connected && wasActive && !count) void drafts();
   schedule();
 }
+function renderDiff(pre, text) {
+  const code = node("code", null, "diff");
+  for (const line of text.split(/(?<=\n)/)) {
+    const cls = line.startsWith("diff --git ") ? "file" : line.startsWith("@@") ? "hunk" :
+      line.startsWith("+") ? "add" : line.startsWith("-") ? "del" : "";
+    code.append(node("span", line, cls));
+  }
+  pre.replaceChildren(code);
+}
 function draftCard(draft) {
   const draft_id = draft.draft_id;
   const entry = node("article"), title = node("div", null, "spread"), badge = node("span");
@@ -817,7 +987,7 @@ function draftCard(draft) {
     const data = await call("draft", { action: "diff", draft_id });
     snapshot = data.snapshot;
     count.textContent = tr("changed") + " · " + data.files.length;
-    diff.textContent = (data.diff || tr("noChanges")) + (data.truncated ? "\n\n" + tr("truncated") + " · " + data.patchPath : "");
+    renderDiff(diff, (data.diff || tr("noChanges")) + (data.truncated ? "\n\n" + tr("truncated") + " · " + data.patchPath : ""));
     diff.hidden = false;
     view.textContent = tr("hideDiff");
     return snapshot;
@@ -876,16 +1046,23 @@ function context(ctx = {}) {
     if (/^--(?:color|font|border|spacing|shadow)-[\w-]+$/.test(key) && typeof value === "string" &&
         !/url\s*\(|[;{}\\]/i.test(value)) root.style.setProperty(key, value);
   }
-  if (!manualLanguage && typeof ctx.locale === "string" && zh !== /^zh/i.test(ctx.locale)) {
-    zh = !zh;
-    translate();
+  if (typeof ctx.locale === "string") {
+    hostLocale = ctx.locale;
+    const nextZh = resolveZh();
+    if (zh !== nextZh) {
+      zh = nextZh;
+      translate();
+    }
   }
 }
 function acceptSnapshot(result) {
   if (result?.isError) { report(result.content?.[0]?.text); return; }
   const data = result?.structuredContent;
   if (!data?.preferences || !Array.isArray(data.jobs) || !Array.isArray(data.drafts)) return;
-  if (!saving) showPreferences(data.preferences);
+  if (!saving && (!state.preferences || data.preferences.updated_at > (state.preferences.updated_at || ""))) {
+    ++preferenceVersion;
+    showPreferences(data.preferences);
+  }
   if (!loadingModels && data.reverse_models) acceptModels(data.reverse_models);
   if (data.doctor) health(data.doctor);
   if (data.rate_limits) quota(data.rate_limits);
@@ -935,7 +1112,7 @@ document.addEventListener("visibilitychange", () => {
   schedule();
 });
 $("refresh").onclick = refresh;
-$("language").onclick = () => { manualLanguage = true; zh = !zh; translate(); };
+$("language").onclick = () => save({ advanced: { ui_language: zh ? "en" : "zh-CN" } });
 document.documentElement.classList.toggle("dark", Boolean(window.matchMedia?.("(prefers-color-scheme: dark)").matches));
 translate();
 request("ui/initialize", {

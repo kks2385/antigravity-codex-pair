@@ -11,9 +11,10 @@ const files = [
   "plugin.json", "mcp_config.json", "README.md", "README.zh-CN.md", "CHANGELOG.md", "LICENSE",
   "assets/logo.svg", "assets/console.html", "catalog/reverse-models.json", "rules/AGENTS.md", "scripts/codex-app-mcp.mjs",
   "scripts/antigravity-mcp.mjs", "scripts/lib/common.mjs", "scripts/lib/console.mjs", "scripts/lib/job-snapshots.mjs",
-  "scripts/lib/history.mjs", "scripts/lib/drafts.mjs",
+  "scripts/lib/history.mjs", "scripts/lib/drafts.mjs", "scripts/lib/live-trace.mjs",
   "scripts/lib/reverse-projects.mjs", "scripts/lib/reverse-transcript.mjs", "scripts/lib/reverse-models.mjs",
   "scripts/lib/reverse-client.mjs", "scripts/lib/registration.mjs", "sidecars/reverse/sidecar.json", "sidecars/reverse/main.mjs",
+  "sidecars/live/sidecar.json", "sidecars/live/main.mjs", "sidecars/live/index.html",
   "examples/pm-codex-workflow.md", "examples/pm-codex-workflow.zh-CN.md",
 ];
 const forbidden = /^(?:scripts\/(?:(?:pack-release|check-reverse-models)\.mjs$|\.bridge-)|(?:tests|\.github|\.git|dist)\/|\.gitignore$)/;
@@ -67,6 +68,16 @@ function buildZip(entries) {
   end.writeUInt32LE(index.length, 12);
   end.writeUInt32LE(offset, 16);
   return Buffer.concat([...records, index, end]);
+}
+
+function checkReadme(name, body, entries) {
+  const references = new Map([...body.matchAll(/^\s*\[([^\]]+)\]:\s*<?([^\s>]+)/gm)].map(([, id, url]) => [id, url]));
+  const images = /!\[([^\]]*)\](?:\(\s*<?([^\s)>]+)|\[([^\]]*)\])|<img\b[^>]*?\bsrc\s*=\s*["']?([^\s"'>]+)/gi;
+  for (const [, alt, inline, ref, src] of body.matchAll(images)) {
+    const link = inline ?? src ?? references.get(ref || alt);
+    assert(link && (/^https:\/\//i.test(link) || entries.has(path.posix.normalize(link))),
+      "Missing README image in " + name + ": " + (link ?? ref));
+  }
 }
 
 // This reader checks the exact ZIP subset written above, including contiguous local
@@ -131,6 +142,7 @@ function main() {
     entries.set(name, fs.readFileSync(file));
   }
   const { name, version } = JSON.parse(entries.get("plugin.json").toString("utf8"));
+  for (const file of ["README.md", "README.zh-CN.md"]) checkReadme(file, entries.get(file).toString("utf8"), entries);
   for (const part of [name, version]) {
     assert(typeof part === "string" && /^[a-z0-9][a-z0-9._+-]*$/i.test(part), "Invalid plugin name or version");
   }
@@ -159,7 +171,7 @@ function main() {
     fs.rmdirSync(temp);
   }
   console.log(`Built dist/${path.basename(output)} (${entries.size} files, ${zip.length} bytes).`);
-  if (check) console.log("Verified ZIP directory, exclusions, decompression, CRC32, source contents, JSON manifests and privacy checks.");
+  if (check) console.log("Verified ZIP directory, exclusions, decompression, CRC32, source contents, README images, JSON manifests and privacy checks.");
 }
 
 try {

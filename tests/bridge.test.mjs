@@ -34,6 +34,10 @@ test("MCP negotiates the protocol and exposes nine English tools with fixed sand
   }
   const prefs = tools.find(tool => tool.name === "codex_app_preferences").inputSchema;
   assert.deepEqual(prefs.required, ["action"]);
+  const limit = prefs.properties.advanced.properties.max_concurrent_tasks;
+  assert.deepEqual([limit.type, limit.minimum, limit.maximum, limit.default], ["integer", 1, 20, 10]);
+  assert.deepEqual(prefs.properties.advanced.properties.ui_language.enum, ["zh-CN", "en", null]);
+  assert.deepEqual(prefs.properties.advanced.properties.live_order.enum, ["chronological", "newest_first"]);
   assert.deepEqual(prefs.properties.action.enum, ["get", "set", "reset", "enable_reverse", "disable_reverse"]);
   assert.deepEqual(prefs.properties.preset.enum, ["interactive", "default_fast", "minimal"]);
   assert.match(await call("start", { prompt: "test", sandbox: "danger-full-access" }, { error: true }), /Invalid sandbox/);
@@ -46,7 +50,8 @@ test("preferences persist across sessions, apply overrides, recompute presets an
   const pref = async args => JSON.parse(await first.call("preferences", args));
   const defaults = {
     schema_version: 2, advanced: { reasoning_summary: null, verbosity: null, web_search: null,
-      timeout_seconds: 43200, idle_timeout_seconds: 1200, on_writer_lock: "prompt", draft_workspace: "off", reverse_model: null },
+      timeout_seconds: 43200, idle_timeout_seconds: 1200, max_concurrent_tasks: 10, ui_language: null,
+      live_order: "chronological", on_writer_lock: "prompt", draft_workspace: "off", reverse_model: null },
     initialized: false, preset: "interactive", tier_prompt: "first_turn", receipt_card: "compact",
     confirm_before_write: true, updated_at: null, storage_path: f.preferences,
   };
@@ -67,6 +72,81 @@ test("preferences persist across sessions, apply overrides, recompute presets an
   assert.deepEqual(await pref({ action: "reset" }), defaults);
   assert.deepEqual(await pref({ action: "reset" }), defaults);
   assert.deepEqual(fs.readdirSync(f.dir), []);
+});
+
+test("the default bridge accepts ten simultaneous jobs and blocks the eleventh", async t => {
+  const f = fixture(t);
+  const { data } = await f.connect();
+  const start = () => data("start", { prompt: "[hold]", ephemeral: true, wait_seconds: 0 });
+  const jobs = await Promise.all(Array.from({ length: 10 }, start));
+  assert(jobs.every(job => job.status === "running"));
+  const blocked = await start();
+  assert.equal(blocked.status, "busy");
+  assert.match(blocked.message, /max_concurrent_tasks=10\b/);
+  assert.equal(f.events("turn/start").length, 10);
+});
+
+test("the saved concurrency limit gates new jobs without interrupting active jobs or blocking retries", async t => {
+  const f = fixture(t);
+  const { data, call } = await f.connect();
+  const setLimit = max_concurrent_tasks => data("preferences", { action: "set", advanced: { max_concurrent_tasks } });
+  for (const value of [0, 21, 1.5, "3", null]) {
+    const invalid = await call("preferences", { action: "set", advanced: { max_concurrent_tasks: value } }, { error: true });
+    assert.match(invalid, /max_concurrent_tasks/);
+  }
+  assert(!fs.existsSync(f.preferences));
+  await data("preferences", { action: "set", preset: "minimal" });
+  const legacy = readJson(f.preferences);
+  delete legacy.advanced.max_concurrent_tasks;
+  fs.writeFileSync(f.preferences, JSON.stringify(legacy));
+  const prefs = await data("preferences", { action: "get" });
+  assert.equal(prefs.preset, "minimal");
+  assert.equal(prefs.advanced.max_concurrent_tasks, 10);
+  assert(!Object.hasOwn(readJson(f.preferences).advanced, "max_concurrent_tasks"));
+
+  await setLimit(1);
+  const args = { prompt: "[hold]", client_request_key: "first", wait_seconds: 0 };
+  const first = await data("start", args);
+  assert.equal((await data("start", args)).job_id, first.job_id);
+  const blocked = await data("review", { target: "uncommitted" });
+  assert.equal(blocked.status, "busy");
+  assert.match(blocked.message, /max_concurrent_tasks=1\b/);
+  assert.equal(f.events("review/start").length, 0);
+  await setLimit(2);
+  const second = await data("start", { ...args, client_request_key: "second" });
+  assert.equal(second.status, "running");
+  await setLimit(1);
+  const busy = await data("continue", { thread_id: "other", prompt: "hello" });
+  assert.equal(busy.status, "busy");
+  assert.match(busy.message, /max_concurrent_tasks=1, active=2/);
+  assert.equal((await data("inspect", { action: "jobs" })).jobs.filter(j => j.status === "running").length, 2);
+  await setLimit(20);
+  const peer = await f.connect();
+  assert.equal((await peer.data("preferences", { action: "get" })).advanced.max_concurrent_tasks, 20);
+  assert.equal((await data("preferences", { action: "reset" })).advanced.max_concurrent_tasks, 10);
+});
+
+test("interface-only saves preserve onboarding and invalid stored UI preferences cannot block tasks", async t => {
+  const f = fixture(t);
+  const { data } = await f.connect();
+  const set = advanced => data("preferences", { action: "set", advanced });
+  assert.equal((await set({ ui_language: "zh-CN" })).initialized, false);
+  const order = await set({ live_order: "newest_first" });
+  assert.equal(order.initialized, false);
+  assert.equal(order.advanced.ui_language, "zh-CN");
+  assert.deepEqual(await data("preferences", { action: "get" }), order);
+  await data("preferences", { action: "set", preset: "minimal" });
+  assert.equal((await set({ ui_language: "en" })).initialized, true);
+  const saved = readJson(f.preferences);
+  Object.assign(saved.advanced, { live_order: false, ui_language: "unknown" });
+  fs.writeFileSync(f.preferences, JSON.stringify(saved));
+  const prefs = await data("preferences", { action: "get" });
+  assert.equal(prefs.preset, "minimal");
+  assert.equal(prefs.advanced.ui_language, null);
+  assert.equal(prefs.advanced.live_order, "chronological");
+  assert.match(prefs.warning, /ui_language.*live_order/);
+  assert.equal((await data("start", { prompt: "test", wait_seconds: 5 })).status, "completed");
+  assert.deepEqual(readJson(f.preferences), saved);
 });
 
 test("invalid preferences recover without rewriting and invalid requests cannot mutate storage", async t => {
@@ -360,11 +440,13 @@ test("release check verifies an isolated archive with only the plugin runtime an
     "plugin.json", "mcp_config.json", "README.md", "README.zh-CN.md", "CHANGELOG.md", "LICENSE",
     "assets/logo.svg", "assets/console.html", "catalog/reverse-models.json", "rules/AGENTS.md", "scripts/codex-app-mcp.mjs",
     "scripts/antigravity-mcp.mjs", "scripts/lib/common.mjs", "scripts/lib/console.mjs", "scripts/lib/job-snapshots.mjs",
-    "scripts/lib/history.mjs", "scripts/lib/drafts.mjs",
+    "scripts/lib/history.mjs", "scripts/lib/drafts.mjs", "scripts/lib/live-trace.mjs",
     "scripts/lib/reverse-projects.mjs", "scripts/lib/reverse-transcript.mjs", "scripts/lib/reverse-models.mjs",
     "scripts/lib/reverse-client.mjs", "scripts/lib/registration.mjs", "sidecars/reverse/sidecar.json", "sidecars/reverse/main.mjs",
+    "sidecars/live/sidecar.json", "sidecars/live/main.mjs", "sidecars/live/index.html",
     "examples/pm-codex-workflow.md", "examples/pm-codex-workflow.zh-CN.md",
   ];
+  assert.equal(runtime.length, 30);
   for (const name of [...runtime, "scripts/pack-release.mjs"]) {
     fs.mkdirSync(path.dirname(path.join(dir,name)), { recursive: true });
     fs.copyFileSync(path.join(root,name), path.join(dir,name));
@@ -391,19 +473,33 @@ test("release check verifies an isolated archive with only the plugin runtime an
   }
   assert.equal(zip.readUInt32LE(offset), 0x02014b50);
   assert.deepEqual(names.sort(), runtime.sort());
+  for (const [name, lang] of [["README.md", "en"], ["README.zh-CN.md", "zh"]]) {
+    const readme = path.join(dir, name);
+    const text = fs.readFileSync(readme, "utf8");
+    for (const base of ["workflow", "console-live"]) {
+      const file = base + "-" + lang + ".png";
+      assert(text.includes("https://raw.githubusercontent.com/kks2385/antigravity-codex-pair/main/docs/media/" + file));
+      assert(fs.statSync(path.join(root, "docs/media", file)).isFile());
+    }
+    fs.appendFileSync(readme, "\n![missing](docs/media/missing.png)\n");
+    const bad = spawnSync(process.execPath, [pack, "--check"], { cwd: dir, env, encoding: "utf8", windowsHide: true });
+    assert.equal(bad.status, 1);
+    assert.match(bad.stderr, /Missing README image/);
+    fs.writeFileSync(readme, text);
+  }
 });
 
-test("real total and idle timeouts interrupt silent turns independently", { timeout: 95000 }, async t => {
+test("total and idle timeouts interrupt independently even when the same plan keeps arriving", { timeout: 95000 }, async t => {
   const f = fixture(t);
   const { call } = await f.connect();
-  const start = timeout_seconds => call("start", {
-    prompt: "[hold]", ephemeral: true, wait_seconds: 0, timeout_seconds, idle_timeout_seconds: 60,
+  const start = (timeout_seconds, prompt) => call("start", {
+    prompt, ephemeral: true, wait_seconds: 0, timeout_seconds, idle_timeout_seconds: 60,
   });
   const invalid = await call("start", { prompt: "test", idle_timeout_seconds: 59 }, { error: true });
   assert.match(invalid, /idle_timeout_seconds.*60/);
   // Exercise the public limits concurrently, without test-only timer overrides in the bridge.
-  const idle = await start(90);
-  const total = await start(10);
+  const idle = await start(90, "[repeat-plan]");
+  const total = await start(10, "[hold]");
   const wait = snapshot => call("wait", { job_id: field(snapshot, "job_id"), wait_seconds: 80 }, { error: true, timeout: 85000 });
   const [idleResult, totalResult] = await Promise.all([wait(idle), wait(total)]);
   assert.equal(field(idleResult, "timeout_kind"), "idle");

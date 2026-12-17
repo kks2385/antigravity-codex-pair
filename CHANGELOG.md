@@ -4,11 +4,25 @@ All notable changes to **Codex Pair** (`antigravity-codex-pair`, formerly `antig
 
 ## [2.2.0] - 2026-12-17
 
+### Added
+
+- Added the optional read-only **Codex Live** auxiliary side-pane sidecar (`sidecars/live/`), powered by bounded local live traces (`scripts/lib/live-trace.mjs`), to follow the active conversation's Antigravity prompts, plans, reasoning summaries, collapsible commands, steering messages, responses, edited files and saved draft diffs inside Antigravity without taking a Codex Desktop writer lock.
+- Added `advanced.max_concurrent_tasks` (integer `1–20`, default `10`, previously fixed at `3`), `advanced.ui_language` (`null` for auto, `"zh-CN"`, or `"en"`), and `advanced.live_order` (`"chronological"` default or `"newest_first"`) to the MCP preference schema and the console's **Advanced settings**, sharing interface preferences across both the console and **Codex Live**.
+
 ### Changed
 
 - Unified the plugin package, repository, install directory, default data directory, draft owner, console URI (`ui://antigravity-codex-pair/console.html`), online catalog URL, reverse MCP managed block markers and model patrol issue markers under `antigravity-codex-pair`. The release archive is `antigravity-codex-pair-2.2.0.zip`.
 - Updated the marketplace-ready `displayName`, console title and MCP client title to **Codex Pair** (`plugin.json` description now also reflects Antigravity/Gemini and Codex/GPT bidirectional pairing). The `codex-app` service key and all `codex_app_*` / `antigravity_*` tool names remain unchanged.
+- Redesigned the plugin icon (`assets/logo.svg`) and the bilingual MCP App console (`assets/console.html`) across light and dark themes, adding syntax-colored draft diff rendering and clarifying the quota heading as **Codex quota remaining** / **Codex 剩余额度**.
 - Reorganized the top section of `README.md` and `README.zh-CN.md` around the four core capabilities and an optional recommended collaboration workflow, and rewrote `examples/pm-codex-workflow.md` and `examples/pm-codex-workflow.zh-CN.md` with role division, an end-to-end example and a copyable rules snippet.
+
+### Fixed
+
+- Codex Live follows the current conversation until the user selects another task. It authenticates both POST endpoints through the sidecar SDK and reads redacted draft previews only on demand.
+- Public replies and native reviews now stream into bounded traces with stable step numbers. Temporary threads leave no Live history, and reverting a thread clears its traces across bridge processes.
+- Changing the interface language or activity order preserves first-run setup. The console ignores stale preference reads and saves only the timeout and concurrency values the user changed.
+- Both READMEs use absolute links to the four repository images so the release ZIP stays small.
+- Enabled repository-local `core.longpaths=true` when cloning isolated Git drafts on Windows so nested draft packs do not fail on `MAX_PATH`.
 
 ### Upgrading from `antigravity-codex-bridge` 2.1.x
 

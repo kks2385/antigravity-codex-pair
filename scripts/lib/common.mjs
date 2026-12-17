@@ -2,12 +2,30 @@ import fs from "node:fs";
 import path from "node:path";
 import crypto from "node:crypto";
 import os from "node:os";
+import { fileURLToPath } from "node:url";
 
 export const pluginData = path.resolve(process.env.PLUGIN_DATA ||
   path.join(os.homedir(), ".gemini", "antigravity", "plugin_data", "antigravity-codex-pair"));
 export const daemonFile = path.resolve(process.env.CODEX_BRIDGE_REVERSE_DAEMON_FILE ||
   path.join(pluginData, "reverse-daemon.json"));
 export const conversationFile = path.join(path.dirname(daemonFile), "reverse-conversations.json");
+
+export function dataPath(override, filename, fallback, dir = process.env.PLUGIN_DATA) {
+  if (override) return path.resolve(override);
+  if (dir) return path.resolve(dir, filename);
+  return fileURLToPath(new URL("../" + fallback, import.meta.url));
+}
+
+export const preferencesFile = dir =>
+  dataPath(process.env.CODEX_BRIDGE_PREFERENCES_FILE, "preferences.json", ".bridge-preferences.json", dir);
+
+export function interfacePreferences(advanced) {
+  const { ui_language, live_order } = advanced ?? {};
+  return {
+    ui_language: ["zh-CN", "en"].includes(ui_language) ? ui_language : null,
+    live_order: live_order === "newest_first" ? live_order : "chronological",
+  };
+}
 
 const STATE_LOCK_STALE_MS = 5000;
 const STATE_LOCK_WAIT_MS = 400;

@@ -2,24 +2,18 @@
 
 [简体中文](README.zh-CN.md) · [Recommended Workflow](examples/pm-codex-workflow.md) · [Install](#install-or-upgrade) · [Releases](https://github.com/kks2385/antigravity-codex-pair/releases) · [Changelog](CHANGELOG.md) · [MIT](LICENSE)
 
-> **Codex Pair** (`antigravity-codex-pair` · v2.2.0) — A bidirectional bridge between Antigravity and Codex: delegate tasks from Antigravity with instant Codex Desktop thread links, mid-turn steering, and isolated Git draft diffs, or start and continue Antigravity Desktop conversations from Codex.
+> **Codex Pair** (`antigravity-codex-pair` · v2.2.0) — A bidirectional bridge between Antigravity and Codex: delegate tasks from Antigravity with a native **Codex Live** side pane, instant Codex Desktop thread links, mid-turn steering, and isolated Git draft diffs, or start and continue Antigravity Desktop conversations from Codex.
 
-<!-- Hero Media (uncomment and fill URLs once recordings are ready)
-![Antigravity × Codex Pair 17s workflow demo](<GIF_URL>)
-
-▶ [Watch the 45s full walkthrough](<FULL_VIDEO_URL>)
-
-| Built-in Bilingual Console (live control, quota & workflow) | Isolated Git Drafts (review full diff before applying) |
-|---|---|
-| ![Codex Pair Console](docs/media/console-en.png) | ![Isolated Git Draft Diff Review](docs/media/draft-diff-en.png) |
--->
+![Antigravity × Codex Pair end-to-end workflow: casual request, Antigravity scoping and dispatch, Codex Live side pane, and verified offline dashboard output](https://raw.githubusercontent.com/kks2385/antigravity-codex-pair/main/docs/media/workflow-en.png)
 
 ## Core capabilities
 
-1. **Instant native thread links**: Connects via the official `codex app-server` protocol and posts `codex://threads/…` within seconds, so you can watch progress live in Codex Desktop and **steer** active turns without restarting.
-2. **Isolated Git drafts**: Optionally edit in a private Git copy that preserves visible uncommitted work and non-ignored files, review the full diff, verify conflicts, and apply exact reviewed bytes without touching your staging area or creating extra commits.
+1. **Native progress side pane & instant thread links**: Watch the active conversation's dispatched prompts, plans, reasoning summaries, collapsible commands, and responses inside the read-only **Codex Live** side pane without taking a Desktop writer lock—and still get `codex://threads/…` links within seconds to jump into Codex Desktop or **steer** active turns.
+2. **Isolated Git drafts**: Optionally edit in a private Git copy that preserves visible uncommitted work and non-ignored files, review the syntax-colored full diff, verify conflicts, and apply exact reviewed bytes without touching your staging area or creating extra commits.
 3. **Two-way Desktop collaboration**: Delegate from Antigravity to Codex, or start and continue Antigravity Desktop conversations from Codex with built-in recursion safeguards and native history on both sides.
-4. **Built-in bilingual MCP App console**: Monitor Codex health, remaining quota, running tasks, and pending drafts in the side pane, switching workflow presets with three self-describing cards and zero external dependencies.
+4. **Built-in bilingual MCP App console**: Monitor Codex health, Codex quota remaining, running tasks, and pending drafts in one pane with three self-describing workflow cards and advanced controls (shared language, live order, and up to 20 concurrent tasks) with zero external dependencies.
+
+![Codex Pair bilingual console, syntax-colored isolated Git draft diff, and dark Codex Live side pane](https://raw.githubusercontent.com/kks2385/antigravity-codex-pair/main/docs/media/console-live-en.png)
 
 ## A recommended workflow
 
@@ -75,7 +69,11 @@ You can also open **Codex Pair** from the sidebar or side pane **+** menu. The c
 - **Workflow**: Three cards display each preset’s behavior upfront — **Choose per task** (ask for model, speed and effort per new task with usage receipt), **Standard defaults** (inherit Codex defaults with receipt), and **Minimal defaults** (inherit Codex defaults without receipt). All three default to **Confirm before writes**. Adjusting checkboxes highlights the matching preset or shows **Custom**; switching presets preserves advanced settings.
 - **Running & recent tasks**: Polls every ~2 seconds while visible and active, slows when idle, and pauses when hidden. Supports **Open in Codex App**, **Copy link** (with selectable text fallback), **Steer** on ordinary running turns, and two-click **Cancel**. Closing the pane leaves jobs running; a separate sidebar process still shows job summaries, while control actions belong to the originating chat.
 - **Draft workspaces**: Lists active drafts and changed file counts, with diff preview and two-click apply or discard.
-- **Advanced settings** (collapsed by default): Grouped into **Output & search** (reasoning summary, response verbosity, web search; choose **Inherit Codex default** to clear an override), **Collaboration & timeouts** (writer-lock policy, draft workspace mode, total and idle timeouts), and **Reverse bridge** registration plus default reverse model.
+- **Advanced settings** is collapsed by default. **Interface** sets the shared display language for both the console and Codex Live (auto by default, or fixed to `zh-CN` / `en`) and the Codex Live activity order (chronological by default, with newest-first optional). **Output & search** controls reasoning summaries, response verbosity and web search. Choose **Inherit Codex default** to clear an override. **Collaboration & timeouts** covers writer locks, draft workspaces, timeouts and concurrency. **Reverse bridge** manages registration and the default reverse model.
+
+Under **Collaboration & timeouts**, use **Save timeouts** to save both timeouts and **Max concurrent tasks** together. Each bridge process accepts up to 10 concurrent tasks by default. Set `advanced.max_concurrent_tasks` to an integer from 1 to 20. Lowering the limit leaves existing tasks running.
+
+Open [Codex Live](sidecar://antigravity-codex-pair/live/) to follow the current conversation. If it has no tasks, choose **View tasks from other conversations** to switch manually. Select **Automatically follow this conversation** to return. The pane shows up to 16,000 characters per response or native review. To see a draft, use **View diff** in the console to save a preview, then expand **Draft diff** in the pane. Codex Live reads and redacts up to 64 KiB on demand and leaves the saved patch unchanged.
 
 ---
 
@@ -213,6 +211,7 @@ The sidecar listens on loopback only with a random bearer token and requires no 
 ## Local data and troubleshooting
 
 - **Keep `PLUGIN_DATA` private**: Stores preferences, ownership records, `reverse-catalog.json`, `reverse-models.json`, drafts and recovery copies, reverse conversation metadata and the local daemon connection token. Cross-process `jobs-snapshot.json` shares bounded metadata (title, activity, job ID, owner PID) and excludes prompts, replies and request keys.
+- The bridge keeps up to 32 traces under `PLUGIN_DATA/live/`, including short message excerpts and command output tails. It removes finished traces older than 30 minutes during writes and cleanup. Keep sensitive data out of commands and their output.
 - **Retention and restarts**: Completed results remain available in the originating process for 30 minutes by default. After a restart, use `codex_app_inspect(action="thread_read")` to recover persistent history; steering and cancellation require the originating process.
 - **Troubleshooting**: If the console is missing, check plugin activation and host MCP Apps support. If native links fail, copy the link and verify the Codex Desktop URL handler. For reverse errors, verify **Codex Reverse Bridge** status in Desktop and project registration.
 
