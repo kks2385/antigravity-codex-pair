@@ -65,7 +65,16 @@ button,summary,select,input[type=checkbox] { cursor: pointer }
 button { font-weight: 550; line-height: 1.35; transition: background .15s,border-color .15s,box-shadow .15s }
 button:hover:enabled,select:hover:enabled { border-color: var(--accent); background: var(--tint); color: var(--primary) }
 button:active:enabled { box-shadow: none }
-button:disabled { cursor: default; opacity: .55 }
+button:disabled,select:disabled { cursor: default; opacity: .55 }
+.select-wrap { position: relative; display: block; width: 100%; min-width: 0 }
+.select-wrap > select {
+  display: block; -webkit-appearance: none; appearance: none; width: 100%; padding-right: 34px; text-overflow: ellipsis;
+}
+.select-wrap::after {
+  content: ""; position: absolute; right: 13px; top: 50%; width: 6px; height: 6px; color: var(--muted);
+  border: solid currentColor; border-width: 0 1.5px 1.5px 0; transform: translateY(-70%) rotate(45deg); pointer-events: none;
+}
+.select-wrap:has(> select:disabled)::after { opacity: .55 }
 :focus-visible { outline: 2px solid var(--accent); outline-offset: 3px }
 summary { list-style: none; display: flex; align-items: center; gap: 8px }
 summary::-webkit-details-marker { display: none }
@@ -82,7 +91,7 @@ header .row { flex-wrap: nowrap }
 #workspace { display: grid; gap: 12px; min-width: 0; grid-template-columns: minmax(0,1fr) }
 #task { display: grid; gap: 9px; min-width: 0; margin: 3px 1px 2px }
 #title { font-size: 16px; line-height: 1.4; letter-spacing: -.24px }
-#jobs { font-weight: 550; font-size: 13px; padding-block: 8px; width: 100%; text-overflow: ellipsis }
+#jobs { font-weight: 550; font-size: 13px; padding-block: 8px }
 #meta { gap: 9px; font-size: 12px; color: var(--muted) }
 #project { gap: 5px; flex-wrap: nowrap }
 #project .icon { width: 14px; height: 14px }
@@ -97,13 +106,13 @@ header .row { flex-wrap: nowrap }
 .section-title { margin-bottom: 12px }
 .section-title small { color: var(--muted); font-weight: 500; font-variant-numeric: tabular-nums }
 ol { list-style: none; padding: 0 }
-#steps { display: grid; gap: 10px }
+.steps { display: grid; gap: 10px }
 #steps,#files { max-height: 32vh; overflow: auto }
-#steps li { display: flex; align-items: flex-start; gap: 10px }
-#steps .icon { margin-top: 2px }
-#steps .pending .icon { color: var(--muted); opacity: .68 }
-#steps .completed span { color: var(--muted) }
-#steps .inProgress span { font-weight: 550 }
+.steps li { display: flex; align-items: flex-start; gap: 10px }
+.steps .icon { margin-top: 2px }
+.steps .pending .icon { color: var(--muted); opacity: .68 }
+.steps .completed span { color: var(--muted) }
+.steps .inProgress span { font-weight: 550 }
 #files { display: flex; flex-wrap: wrap; gap: 6px }
 #files code {
   display: inline-flex; align-items: center; gap: 6px; font: 11.5px/1.45 var(--mono); padding: 4px 8px;
@@ -128,10 +137,21 @@ pre {
 .diff .add { color: var(--ok); background: var(--fresh) }
 .diff .del { color: var(--danger); background: var(--rose) }
 
-#events { display: grid; grid-template-columns: minmax(0,1fr) }
-#events > li { position: relative; display: grid; grid-template-columns: 26px minmax(0,1fr); gap: 10px }
-#events > li:not(:last-child) { padding-bottom: 19px }
-#events > li:not(:last-child)::before { content: ""; position: absolute; left: 12px; top: 28px; bottom: 3px; width: 1px; background: var(--border) }
+.timeline { display: grid; grid-template-columns: minmax(0,1fr) }
+.timeline > li:not(.earlier,.process) { position: relative; display: grid; grid-template-columns: 26px minmax(0,1fr); gap: 10px }
+.timeline > li:not(:last-child) { padding-bottom: 19px }
+.timeline > li:not(.earlier,.process):not(:last-child)::before { content: ""; position: absolute; left: 12px; top: 28px; bottom: 3px; width: 1px; background: var(--border) }
+.earlier,.process { grid-column: 1 / -1; min-width: 0 }
+.earlier-fold,.process-fold { padding: 0; border: 0; box-shadow: none }
+:is(.earlier-fold,.process-fold) > summary { padding: 7px 11px; border-radius: 8px; background: var(--well); color: var(--primary); font-size: 12.5px }
+:is(.earlier-fold,.process-fold) > summary:hover { background: var(--tint) }
+:is(.earlier-fold,.process-fold) > .timeline,.process-plan { margin-top: 16px }
+.process-plan { font-size: 12.5px }
+.process-plan h2 { font-size: 13px }
+.reasoning-summary,.reasoning-summary .event-head { font-size: 12px; color: var(--muted) }
+.final-response { scroll-margin-top: 12px }
+.final-response .event-head { font-size: 14px }
+.final-response .symbol { color: var(--primary); background: var(--tint); border-color: transparent }
 .symbol {
   display: grid; place-items: center; background: var(--well); color: var(--muted); border: 1px solid var(--border);
   border-radius: 50%; width: 26px; height: 26px;
@@ -248,7 +268,7 @@ details.prompt-more .prompt-full { margin-top: 6px }
 @media (max-width: 340px) {
   .mark { width: 34px; height: 34px }
   h1 { font-size: 16px }
-  #events > li { gap: 8px }
+  .timeline > li:not(.earlier,.process) { gap: 8px }
 }
 </style>
 </head>
@@ -293,7 +313,7 @@ details.prompt-more .prompt-full { margin-top: 6px }
   </section>
   <div id="workspace" hidden>
     <div id="task">
-      <select id="jobs" hidden></select>
+      <span class="select-wrap" id="jobsWrap" hidden><select id="jobs" hidden></select></span>
       <h2 id="title"></h2>
       <div id="meta" class="row">
         <span id="status" role="status"></span>
@@ -304,13 +324,13 @@ details.prompt-more .prompt-full { margin-top: 6px }
     </div>
     <section id="plan" hidden>
       <div class="spread section-title"><h2 data-i="plan"></h2><small id="done"></small></div>
-      <ol id="steps"></ol>
+      <ol id="steps" class="steps"></ol>
     </section>
     <section id="activity">
       <div class="spread section-title"><h2 data-i="activity"></h2><small id="order"></small></div>
       <p class="muted" id="waiting"></p>
       <p id="omitted" hidden></p>
-      <ol id="events"></ol>
+      <ol id="events" class="timeline"></ol>
     </section>
     <section id="edits" hidden>
       <div class="spread section-title"><h2 data-i="files"></h2><small id="count"></small></div>
@@ -352,6 +372,9 @@ const words = {
   commandExecution: ["Command", "执行命令"], cmdRan: ["Ran", "已运行"],
   cmdRunning: ["Running command…", "正在运行命令…"], editFile: ["Edited", "修改了"],
   agentMessage: ["Response", "回复"], fileChange: ["File edit", "文件修改"], steer: ["Steering", "追加指令"],
+  commentary: ["Progress note", "过程说明"], partial_answer: ["Partial reply", "阶段回复"],
+  final_answer: ["Final response", "最终回复"], reviewResult: ["Review", "评审结果"],
+  process: ["Process", "执行过程"],
   exit: ["Exit", "退出码"], diff: ["Draft diff", "草稿差异"], saved: ["Saved preview", "已保存的预览"],
   truncated: ["First 64 KiB", "仅显示前 64 KiB"], tokens: ["tokens", "个令牌"], cached: ["cached", "已缓存"],
   observed: ["Observed usage", "已观测用量"], usage: ["Turn usage", "本轮用量"],
@@ -475,39 +498,55 @@ function renderDiff(pre, text) {
   }
   pre.replaceChildren(code);
 }
-function duration(ms) {
-  const seconds = Math.max(0, Math.floor(ms / 1000));
-  const pair = n => String(n).padStart(2, "0");
-  const hours = Math.floor(seconds / 3600);
-  return (hours ? hours + ":" : "") + pair(Math.floor(seconds / 60) % 60) + ":" + pair(seconds % 60);
+const pair = n => String(n).padStart(2, "0");
+function elapsedSeconds(job) {
+  const start = job.started_at, end = active(job) ? Date.now() : job.finished_at;
+  if (Number.isFinite(start) && start >= 0 && Number.isFinite(end) && end >= start && end <= 8.64e15) {
+    return Math.floor((end - start) / 1000);
+  }
+  const seconds = job.elapsed_seconds;
+  return Number.isFinite(seconds) && seconds >= 0 ? Math.floor(seconds) : null;
+}
+function duration(job, compact = true) {
+  const elapsed = elapsedSeconds(job);
+  if (elapsed === null) return compact ? "--:--" : tr("process");
+  const h = Math.floor(elapsed / 3600), m = Math.floor(elapsed / 60) % 60, s = elapsed % 60;
+  if (compact) return (h ? h + ":" : "") + pair(m) + ":" + pair(s);
+  const minutes = h ? pair(m) : m, seconds = h || m ? pair(s) : s;
+  return zh
+    ? "执行过程 · 用时 " + (h ? h + " 小时 " : "") + (h || m ? minutes + " 分 " : "") + seconds + " 秒"
+    : "Worked for " + (h ? h + "h " : "") + (h || m ? minutes + "m " : "") + seconds + "s";
 }
 function clockTime(ts) {
   const d = new Date(ts);
   if (!Number.isFinite(d.getTime())) return "";
-  const pair = n => String(n).padStart(2, "0");
   return pair(d.getHours()) + ":" + pair(d.getMinutes()) + ":" + pair(d.getSeconds());
 }
 function tick(job) {
-  if (!job) return;
-  const elapsed = active(job) ? Date.now() - job.started_at : job.finished_at - job.started_at;
-  $("timer").textContent = duration(Number.isFinite(elapsed) ? elapsed : (job.elapsed_seconds || 0) * 1000);
+  if (job) $("timer").textContent = duration(job);
 }
 function renderTask({ job, jobs, draft }) {
   const baseTitle = j => j.title || tr(j.mode || "start");
-  const titleCounts = new Map();
+  const groups = new Map(), titles = new Map();
   for (const j of jobs) {
     const t = baseTitle(j);
-    titleCounts.set(t, (titleCounts.get(t) || 0) + 1);
+    if (!groups.has(t)) groups.set(t, []);
+    groups.get(t).push(j);
   }
-  const title = j => {
-    const t = baseTitle(j);
-    return (titleCounts.get(t) || 0) > 1 ? t + " · " + j.job_id.slice(0, 8) : t;
-  };
+  const start = j => Number.isFinite(j.started_at) && j.started_at > 0 && j.started_at <= 8.64e15 ? j.started_at : Infinity;
+  for (const [t, group] of groups) {
+    if (group.length === 1) continue;
+    group.sort((a, b) => start(a) - start(b) || a.job_id.localeCompare(b.job_id));
+    group.forEach((j, i) => {
+      const time = start(j) === Infinity ? "" : " · " + clockTime(j.started_at).slice(0, 5);
+      titles.set(j.job_id, t + (zh ? "（第 " + (i + 1) + " 轮" + time + "）" : " (Turn " + (i + 1) + time + ")"));
+    });
+  }
+  const title = j => titles.get(j.job_id) ?? baseTitle(j);
   const mine = jobs.filter(j => j.current_conversation);
-  const scoped = conversationId !== undefined || jobs.some(j => j.current_conversation !== undefined);
-  const showSelect = Boolean(selected) || (scoped ? (mine.length > 1 || job.current_conversation === false) : jobs.length > 1);
+  const showSelect = Boolean(selected) || jobs.length > 1;
   const select = $("jobs");
-  select.hidden = !showSelect;
+  $("jobsWrap").hidden = select.hidden = !showSelect;
   $("title").hidden = showSelect;
   $("title").textContent = title(job);
   if (!select.hidden) {
@@ -546,15 +585,19 @@ function renderTask({ job, jobs, draft }) {
       usage.cachedInputTokens != null && tr("cached") + " " + number(usage.cachedInputTokens)].filter(Boolean).join(" · ");
   }
 }
-function renderPlan({ plan, files }) {
-  $("plan").hidden = !plan.length;
-  $("done").textContent = plan.filter(step => step.status === "completed").length + " / " + plan.length;
-  $("steps").replaceChildren(...plan.map(({ step, status }) => {
+function planRows(plan) {
+  return plan.map(({ step, status }) => {
     const row = node("li", null, status);
     row.setAttribute("aria-label", tr(status) + " · " + step);
     row.append(icon(status), node("span", step));
     return row;
-  }));
+  });
+}
+const planCount = plan => plan.filter(step => step.status === "completed").length + " / " + plan.length;
+function renderPlan({ plan, files }, folded) {
+  $("plan").hidden = folded || !plan.length;
+  $("done").textContent = planCount(plan);
+  $("steps").replaceChildren(...(folded ? [] : planRows(plan)));
   $("edits").hidden = !files.length;
   $("count").textContent = files.length;
   $("files").replaceChildren(...files.map(file => {
@@ -637,6 +680,7 @@ function stepStatus(e) {
 }
 function stepFold(event, job) {
   const details = fold("step-fold", [event.seq]);
+  details.dataset.anchor = String(event.seq);
   const summary = node("summary");
   const command = event.type === "commandExecution";
   const status = stepStatus(event);
@@ -669,6 +713,7 @@ function stepFold(event, job) {
 }
 function workGroupRow(items, job, reverse) {
   const row = node("li"), body = node("div");
+  row.dataset.anchor = "group:" + items[0].seq;
   const running = items.some(e => e.status === "running");
   const mark = node("span", null, "symbol " + (running ? "current" : "commandExecution"));
   mark.append(icon(items.some(e => e.type === "commandExecution") ? "commandExecution" : "fileChange"));
@@ -690,12 +735,22 @@ function workGroupRow(items, job, reverse) {
   row.append(mark, body);
   return row;
 }
-function eventRow(event, job) {
+function eventLabel(event, final) {
+  if (event.type === "reasoning" && !event.text?.trim()) return tr("thinking");
+  if (event.type !== "agentMessage") return tr(event.type);
+  if (event.review === true) return tr("reviewResult");
+  if (final) return tr("final_answer");
+  return tr(["commentary", "partial_answer"].includes(event.phase) ? event.phase : "agentMessage");
+}
+function eventRow(event, job, final = false) {
   const row = node("li"), body = node("div"), head = node("div", null, "row event-head");
+  row.dataset.anchor = String(event.seq);
+  if (final) row.className = "final-response";
+  if (event.type === "reasoning" && event.text?.trim()) row.className = "reasoning-summary";
   const current = active(job) && event.status === "running";
   const mark = node("span", null, "symbol " + (current ? "current" : event.type));
   mark.append(icon(event.type));
-  head.append(node("strong", event.type === "reasoning" && !event.text?.trim() ? tr("thinking") : tr(event.type)));
+  head.append(node("strong", eventLabel(event, final)));
   if (current || !["running", "completed"].includes(event.status)) {
     head.append(node("small", tr(event.status), event.status));
   }
@@ -746,10 +801,129 @@ function buildTimeline(events, job) {
   return blocks;
 }
 
-let snapshot, conversationId, selected = "", timer, request, lastRenderedJob, lastEventSig;
+function splitTimeline(blocks, job) {
+  const prompt = blocks[0]?.event?.type === "prompt" ? blocks[0] : null;
+  // A turn can continue with more tools after an earlier final_answer.
+  let end = blocks.length;
+  while (job.status === "completed" && end > 0) {
+    const e = blocks[end - 1].event;
+    if (e?.type !== "agentMessage" || !e.text?.trim() || (e.status && e.status !== "completed") ||
+        (e.phase !== "final_answer" && e.review !== true)) break;
+    end--;
+  }
+  const steps = blocks.slice(prompt ? 1 : 0, end), results = blocks.slice(end);
+  const folded = results.length > 0 && (steps.length > 0 || job.plan.length > 0);
+  return { prompt, steps, results, folded };
+}
+function processRow(steps, job, reverse, row) {
+  const li = node("li", null, "process"), details = fold("process-fold", ["process"]);
+  details.open = processOpen;
+  const count = steps.filter(block => block.event?.type === "steer").length;
+  const suffix = count ? " · " + count + (zh ? " 次追加指令" : " steering") : "";
+  const summary = node("summary", duration(job, false) + suffix);
+  summary.dataset.anchor = "process";
+  details.append(summary);
+  if (job.plan.length) {
+    const plan = node("div", null, "process-plan"), head = node("div", null, "spread section-title");
+    head.append(node("h2", tr("plan")), node("small", planCount(job.plan)));
+    const list = node("ol", null, "steps");
+    list.append(...planRows(job.plan));
+    plan.append(head, list);
+    plan.dataset.anchor = "plan";
+    details.append(plan);
+  }
+  if (steps.length) {
+    const list = node("ol", null, "timeline");
+    list.append(...(reverse ? steps.slice().reverse() : steps).map(row));
+    details.append(list);
+  }
+  li.append(details);
+  return li;
+}
+function timelineRows({ prompt, steps, results, folded }, job, reverse) {
+  const row = block => block.items ? workGroupRow(block.items, job, reverse) : eventRow(block.event, job);
+  const rows = prompt ? [row(prompt)] : [];
+  const recent = 20;
+  if (folded) {
+    rows.push(processRow(steps, job, reverse, row));
+  } else if (steps.length > recent) {
+    const earlier = steps.slice(0, -recent);
+    const li = node("li", null, "earlier");
+    const details = fold("earlier-fold", ["earlier"]);
+    const summary = node("summary");
+    summary.dataset.anchor = "earlier";
+    details.ontoggle = () => {
+      summary.textContent = zh
+        ? (details.open ? "收起" : "展开") + "较早的 " + earlier.length + " 条记录"
+        : (details.open ? "Hide " : "Show ") + earlier.length + " earlier entries";
+    };
+    details.ontoggle();
+    const list = node("ol", null, "timeline");
+    list.append(...(reverse ? earlier.reverse() : earlier).map(row));
+    details.append(summary, list);
+    li.append(details);
+    rows.push(li);
+  }
+  if (!folded) rows.push(...steps.slice(-recent).map(row));
+  for (const { event } of results) rows.push(eventRow(event, job, true));
+  return reverse ? rows.reverse() : rows;
+}
+
+// The same row can move from the main list or an earlier fold into the process.
+// Remember descendants relative to that row, independent of its new ancestors.
+function readingPosition(root, reverse) {
+  const focus = root.contains(document.activeElement) ? document.activeElement : null;
+  const selection = window.getSelection();
+  const selecting = selection && !selection.isCollapsed &&
+    (root.contains(selection.anchorNode) || root.contains(selection.focusNode) || selection.containsNode(root, true));
+  const following = reverse ? window.scrollY <= 80 :
+    window.innerHeight + window.scrollY >= document.documentElement.scrollHeight - 80;
+  if (following && !focus && !selecting) return null;
+
+  function remember(target) {
+    if (!root.contains(target)) return () => target;
+    const path = [];
+    while (target !== root && !target.dataset?.anchor) {
+      path.unshift(Array.prototype.indexOf.call(target.parentNode.childNodes, target));
+      target = target.parentNode;
+    }
+    const key = target.dataset.anchor;
+    return rows => path.reduce((parent, i) => parent?.childNodes[i], key ? rows.get(key) : root);
+  }
+  const focused = remember(focus);
+  const endpoints = selecting && [
+    [remember(selection.anchorNode), selection.anchorOffset],
+    [remember(selection.focusNode), selection.focusOffset],
+  ];
+  let anchor, top;
+  for (const el of root.querySelectorAll("[data-anchor]")) {
+    const rect = el.getBoundingClientRect();
+    if (rect.bottom > 0 && rect.top < window.innerHeight && rect.height) {
+      anchor = el.dataset.anchor;
+      top = rect.top;
+      break;
+    }
+  }
+  return () => {
+    const rows = new Map(Array.from(root.querySelectorAll("[data-anchor]"), el => [el.dataset.anchor, el]));
+    if (!rows.has("earlier") && rows.has("process")) rows.set("earlier", rows.get("process"));
+    focused(rows)?.focus({ preventScroll: true });
+    if (endpoints) {
+      const [[a, start], [b, end]] = endpoints.map(([find, offset]) => [find(rows), offset]);
+      const valid = (el, offset) => el?.isConnected && offset <= (el.length ?? el.childNodes.length);
+      if (valid(a, start) && valid(b, end)) selection.setBaseAndExtent(a, start, b, end);
+    }
+    const rect = rows.get(anchor)?.getBoundingClientRect();
+    if (rect?.height && rect.top !== top) window.scrollBy(0, rect.top - top);
+  };
+}
+
+let snapshot, conversationId, selected = "", timer, request, lastRenderedJob, lastEventSig, processOpen, hadResult;
+const seenMine = new Set();
 function clearTask() {
   openedDetails.clear();
-  lastRenderedJob = lastEventSig = undefined;
+  lastRenderedJob = lastEventSig = processOpen = undefined;
+  hadResult = false;
   $("draft").open = false;
   clearDiff();
   for (const id of ["events", "jobs", "steps", "files", "title", "folder", "usage", "timer", "status"]) $(id).replaceChildren();
@@ -770,9 +944,17 @@ function render() {
     return;
   }
   const reverse = snapshot.live_order === "newest_first";
-  const nearBottom = window.innerHeight + window.scrollY >= document.documentElement.scrollHeight - 80;
+  const root = $("events"), blocks = buildTimeline(job.events, job);
+  const timeline = splitTimeline(blocks, job);
+  const restore = jobChanged ? null : readingPosition(root, reverse);
+  const previous = root.querySelector(".process-fold");
+  // Read the native state synchronously, even if a toggle event is still queued.
+  if (previous) processOpen = previous.open;
+  const entering = timeline.folded && processOpen === undefined;
+  if (entering) processOpen = Boolean(restore);
   const last = job.events.at(-1);
-  const eventSig = JSON.stringify([last?.seq, last?.text, last?.output, last?.status]);
+  const eventSig = JSON.stringify([job.status, last?.seq, last?.text, last?.output, last?.status,
+    last?.phase, last?.review, timeline.folded, processOpen]);
   const eventsChanged = eventSig !== lastEventSig;
   const positions = new Map();
   openedDetails.clear();
@@ -784,19 +966,18 @@ function render() {
       end: el.scrollTop + el.clientHeight >= el.scrollHeight - 2 });
   }
   renderTask(snapshot);
-  renderPlan(job);
+  renderPlan(job, timeline.folded);
   renderDraft(draft);
-  const blocks = buildTimeline(job.events, job);
   $("omitted").hidden = !job.omitted_events;
-  $("omitted").textContent = zh ? "已省略 " + job.omitted_events + " 条较早的记录" : job.omitted_events + " earlier entries omitted";
+  const limit = job.event_limit_reached === false ? "1 MiB" : (zh ? "500 条" : "500 entries");
+  $("omitted").textContent = !job.omitted_events ? "" : zh
+    ? "已达到 " + limit + " 展示上限，" + job.omitted_events + " 条记录未显示。完整记录请在 Codex 桌面端查看。"
+    : "Display limit reached (" + limit + "). " + job.omitted_events + " entries omitted. See Codex Desktop for the full history.";
   $("waiting").hidden = !!blocks.length;
   $("order").hidden = !blocks.length || !reverse;
   $("order").textContent = tr("latest");
   $("waiting").textContent = tr(active(job) ? "waiting" : "noEvents");
-  if (reverse) blocks.reverse();
-  $("events").replaceChildren(...blocks.map(block =>
-    block.items ? workGroupRow(block.items, job, reverse) : eventRow(block.event, job)
-  ));
+  root.replaceChildren(...timelineRows(timeline, job, reverse));
   for (const el of document.querySelectorAll(".output")) {
     const prev = positions.get(el.dataset.seq);
     if (!prev) continue;
@@ -805,9 +986,17 @@ function render() {
   }
   lastRenderedJob = job.job_id;
   lastEventSig = eventSig;
-  if (!reverse && (jobChanged || (eventsChanged && nearBottom))) {
+  const hasResult = timeline.results.length > 0;
+  if (restore) {
+    restore();
+  } else if (hasResult && (!hadResult || entering)) {
+    root.querySelector(".final-response").scrollIntoView({ block: "start" });
+  } else if (jobChanged && reverse) {
+    window.scrollTo(0, 0);
+  } else if (!reverse && !hasResult && (jobChanged || eventsChanged)) {
     window.scrollTo(0, document.documentElement.scrollHeight);
   }
+  hadResult = hasResult;
 }
 function translate() {
   document.documentElement.lang = zh ? "zh-CN" : "en";
@@ -831,6 +1020,7 @@ async function poll(wanted = selected) {
   const chat = context().conversationId;
   if (conversationId !== chat) {
     conversationId = chat;
+    seenMine.clear();
     wanted = selected = "";
     snapshot = undefined;
     clearTask();
@@ -843,6 +1033,15 @@ async function poll(wanted = selected) {
     if (context().conversationId !== chat) return poll();
     if (next.unchanged) tick(snapshot.job);
     else {
+      const mine = next.jobs.filter(j => j.current_conversation === true);
+      const fresh = mine.find(j => active(j) && !seenMine.has(j.job_id));
+      for (const j of mine) seenMine.add(j.job_id);
+      if (fresh && wanted) {
+        wanted = selected = "";
+        // A pinned response contains the old task's events. Ask for the
+        // server's newest active task before changing anything on screen.
+        if (next.job?.job_id !== fresh.job_id) return poll();
+      }
       if (wanted && wanted !== selected && wanted !== next.job?.job_id) throw new Error();
       selected = wanted === next.job?.job_id ? wanted : "";
       snapshot = next;

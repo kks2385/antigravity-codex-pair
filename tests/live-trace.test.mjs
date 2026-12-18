@@ -43,6 +43,7 @@ test("bridge captures only this turn's public activity, acknowledged steering an
   const final = readJson(file);
   assert.equal(final.status, "completed");
   assert.equal(final.events[5].status, "completed");
+  assert.equal(final.events[5].phase, "final_answer");
   assert.equal(final.usage.totalTokens, 140);
   assert.equal(final.usage.cachedInputTokens, 60);
   assert.equal(final.usage_exact, true);
@@ -81,7 +82,7 @@ test("event, output, plan and file limits hold across split credentials and fore
     privateValues: ["do not echo", "retry-123"] });
   trace.start({});
   const complete = item => trace.record("item/completed", { item });
-  for (let i = 0; i < 62; i++) complete({ id: String(i), type: "reasoning", summary: [i + "a".repeat(900)] });
+  for (let i = 0; i < 502; i++) complete({ id: String(i), type: "reasoning", summary: [i + "a".repeat(900)] });
   trace.record("turn/plan/updated", { plan: Array.from({ length: 22 }, () => ({ step: "x".repeat(900) })) });
   complete({ id: "files", type: "fileChange", changes: [
     { path: "C:\\private\\my repo\\src\\a.js", kind: { move_path: "src/b.js" } },
@@ -96,7 +97,9 @@ test("event, output, plan and file limits hold across split credentials and fore
   complete(cmd);
   trace.finish("completed");
   const saved = readJson(path.join(pluginDataDir, "live/bounds.json"));
-  assert.equal(saved.events.length, 60);
+  assert.equal(saved.events.length, 500);
+  assert.equal(saved.omitted_events, 4);
+  assert(saved.event_limit_reached);
   assert.equal(saved.events[0].text[0], "4");
   assert.equal(saved.events[0].text.length, 800);
   assert(saved.events.every(e => e.text.length <= 800));
@@ -336,6 +339,8 @@ if (fs.existsSync(loader)) test("installed sidecar_sdk requires a token on both 
   }
 });
 
+const liveServer = "antigravity-codex-pair_codex-app";
+
 test("only named tool parameters and structured results establish durable, scoped bindings", t => {
   const { PLUGIN_DATA: pluginDataDir } = fixture(t).env;
   const appDataDir = path.join(pluginDataDir, "host");
@@ -348,7 +353,7 @@ test("only named tool parameters and structured results establish durable, scope
   fs.writeFileSync(path.join(pluginDataDir, "jobs-snapshot.json"), JSON.stringify({ jobs:
     ids.map((job_id, started_at) => ({ job_id, started_at, status: "running", draft_id: "unconfirmed" })) }));
   assert.equal(readLiveSnapshot({ pluginDataDir }).job.job_id, "other");
-  const call = (ToolName, Arguments) => ({ name: "call_mcp_tool", args: { ToolName, Arguments } });
+  const call = (ToolName, Arguments) => ({ name: "call_mcp_tool", args: { ServerName: liveServer, ToolName, Arguments } });
   const write = (...entries) => fs.appendFileSync(file, entries.map(e => JSON.stringify(e) + "\n").join(""));
   write(
     { type: "PLANNER_RESPONSE", tool_calls: [
@@ -374,7 +379,7 @@ test("only named tool parameters and structured results establish durable, scope
       { id: "run1", ...call("codex_app_start", { prompt: "other" }) },
       call("codex_app_continue", JSON.stringify({ job_id: "b", prompt: "other" })),
       { name: "codex_app_review", arguments: { job_id: "c" } },
-      { name: "call_mcp_tool", args: { ToolName: "codex_app_wait", ToolArguments: '{"job_id":"d"}' } },
+      { name: "call_mcp_tool", args: { ServerName: liveServer, ToolName: "codex_app_wait", ToolArguments: '{"job_id":"d"}' } },
     ] },
     { type: "TOOL_RESULT", tool_call_id: "run1", result: { structuredContent: { job_id: "a" } } },
     { type: "GENERIC", tool_name: "codex_app_control", content: '{"job_id":"e"}' },
@@ -384,6 +389,97 @@ test("only named tool parameters and structured results establish durable, scope
   assert.equal(read().job.job_id, "e");
   assert.equal(read(undefined, "v1/realm/actor/different").job, null);
   assert.equal(readLiveSnapshot({ pluginDataDir, conversationId, appDataDir: pluginDataDir }).job, null);
+});
+
+function liveTranscript(t, ids) {
+  const { PLUGIN_DATA: pluginDataDir } = fixture(t).env;
+  const conversationId = "11111111-2222-3333-4444-555555555555";
+  const appDataDir = path.join(pluginDataDir, "desktop");
+  const dir = path.join(appDataDir, "brain", conversationId, ".system_generated", "logs");
+  fs.mkdirSync(dir, { recursive: true });
+  const jobs = ids.map(job_id => ({ job_id, thread_id: "thread-" + job_id, status: "running", started_at: 1 }));
+  fs.writeFileSync(path.join(pluginDataDir, "jobs-snapshot.json"), JSON.stringify({ jobs }));
+  const write = (...entries) => fs.appendFileSync(path.join(dir, "transcript.jsonl"),
+    entries.map(e => JSON.stringify(e) + "\n").join(""));
+  const mine = () => readLiveSnapshot({ pluginDataDir, appDataDir, conversationId }).jobs
+    .filter(j => j.current_conversation).map(j => j.job_id).sort();
+  return { write, mine, conversationId };
+}
+
+const wrapped = (tool, params, server = liveServer) => ({ name: "call_mcp_tool", args: {
+  ToolName: JSON.stringify("codex_app_" + tool), ServerName: JSON.stringify(server), Arguments: JSON.stringify(params),
+} });
+const planner = (step_index, ...tool_calls) => ({ type: "PLANNER_RESPONSE", source: "MODEL", step_index, tool_calls });
+const created = "Created At: 2026-12-18T01:14:49+08:00\n";
+const times = created + "Completed At: 2026-12-18T01:14:53+08:00\n";
+const generic = (step_index, content, fields) => ({ type: "GENERIC", step_index, source: "MODEL", status: "DONE", content, ...fields });
+const receipt = (id, thread = "thread-" + id) => times + "deep_link: codex://threads/" + thread +
+  "\njob_id: " + id + "\nthread_id: " + thread + "\nturn_id: turn\nstatus: running";
+
+test("compact and full tool arguments bind exact jobs, never prompts, other servers or a whole thread", t => {
+  const { write, mine } = liveTranscript(t, ["compact", "full", "direct", "quoted", "wrong", "other", "unknown"]);
+  write(planner(0,
+    wrapped("wait", { job_id: "compact" }),
+    { name: "call_mcp_tool", args: { ServerName: "antigravity-codex-bridge_codex-app",
+      ToolName: "codex_app_control", Arguments: { job_id: "full" } } },
+    { name: "codex_app_wait", args: { job_id: '"direct"', thread_id: '"thread-direct"' } },
+    wrapped("continue", { prompt: "job_id: quoted\n" + receipt("quoted"), thread_id: "thread-quoted" }),
+    wrapped("wait", { job_id: "wrong", thread_id: "thread-direct" }),
+    wrapped("wait", { job_id: "other" }, "unrelated_codex-app"),
+    { name: "call_mcp_tool", args: { ToolName: "codex_app_wait", Arguments: { job_id: "unknown" } } }),
+  { type: "USER_INPUT", content: receipt("quoted") });
+  assert.deepEqual(mine(), ["compact", "direct", "full"]);
+});
+
+test("anonymous receipts use the planner step slots even when shell and launch responses arrive out of order", t => {
+  const { write, mine } = liveTranscript(t, ["launch", "review", "late", "shell", "spoof", "wrong", "other", "orphan"]);
+  const launch = wrapped("continue", {});
+  launch.args.Arguments = '{"prompt":"job_id: spoof\n<truncated 4533 bytes>';
+  write({ ...planner(387, { name: "run_command" }, launch, wrapped("review", {})), truncated_fields: ["tool_calls"] },
+    generic(389, receipt("launch") + "\n\n" + receipt("spoof")),
+    generic(390, times + receipt("review").replace("job_id:", "draft_id: draft\njob_id:").replace(/\n/g, "\r\n")),
+    generic(388, receipt("shell")),
+    planner(391, wrapped("start", {})), generic(392, receipt("shell"), { exit_code: 0 }),
+    planner(393, wrapped("start", {})), generic(394, "Command output:\n" + receipt("spoof")),
+    planner(395, wrapped("start", {})), generic(396, receipt("wrong", "thread-launch")),
+    planner(397, wrapped("start", {}, "unrelated_codex-app")), generic(398, receipt("other")),
+    generic(399, receipt("orphan")),
+    planner(400, wrapped("continue", { thread_id: "thread-review" })), generic(401, receipt("wrong")),
+    planner(402, wrapped("start", {})), generic(403, receipt("spoof").replace("threads/thread-spoof", "threads/thread-other")),
+    generic(404, receipt("shell"), { tool_name: "codex_app_start", exit_code: 1 }),
+    planner(405, wrapped("continue", { thread_id: "thread-late" })),
+    planner(407, { name: "run_command" }), generic(408, receipt("shell"), { exit_code: 0 }),
+    generic(406, receipt("late")), generic(406, receipt("spoof")));
+  assert.deepEqual(mine(), ["late", "launch", "review"]);
+});
+
+test("background wait requires the matching server, task, conversation and tool slot", t => {
+  const { write, mine, conversationId } = liveTranscript(t, ["waited", "other"]);
+  const task = (step, job_id, server = liveServer, id = conversationId, fields = {}) => generic(step,
+    created + "Tool is running as a background task with task id: " + id + "/task-" + step +
+    '\nTask Description: Called tool "call_mcp_tool" with arguments ' +
+    JSON.stringify({ Arguments: { job_id }, ServerName: server, ToolName: "codex_app_wait" }) +
+    "\nTask logs are available at: file:///logs/task-" + step + ".log", { status: "RUNNING", ...fields });
+  const wait = wrapped("wait", { thread_id: "thread-waited" });
+  write(planner(1, wait), task(2, "waited"),
+    planner(3, wrapped("wait", {})), task(4, "other", "wrong-server"),
+    planner(5, wrapped("wait", {})), task(6, "other", liveServer, "different"),
+    planner(7, { name: "run_command" }), task(8, "other"),
+    planner(9, wrapped("wait", {})), task(10, "other", liveServer, conversationId, { exit_code: 0 }),
+    task(11, "other"));
+  assert.deepEqual(mine(), ["waited"]);
+});
+
+test("cold snapshots backfill across 512 KiB boundaries without scanning past the 4 MiB cap", t => {
+  const { write, mine } = liveTranscript(t, ["early", "recent", "too-far"]);
+  write(planner(0, wrapped("wait", { job_id: "too-far" })),
+    { type: "USER_INPUT", content: "x".repeat(4 * 1024 * 1024) },
+    planner(2, wrapped("start", {})), generic(3, receipt("early")),
+    { type: "USER_INPUT", content: "跨段".repeat(180000) },
+    planner(5, wrapped("wait", { job_id: "recent" })));
+  assert.deepEqual(mine(), ["early", "recent"]);
+  write({ type: "USER_INPUT", content: "x".repeat(540000) });
+  assert.deepEqual(mine(), ["early", "recent"]);
 });
 
 test("host roots and junctions are checked before reading desktop transcripts", t => {
@@ -465,6 +561,51 @@ test("the bridge captures turn-only and revised replies, native reviews and fail
   assert.deepEqual(read(failed), ["Working"]);
 });
 
+test("message phases follow item IDs from the first delta through completion and turn revisions", async t => {
+  const { PLUGIN_DATA: pluginDataDir } = fixture(t).env;
+  const jobId = "phases", trace = createLiveTrace({ pluginDataDir, jobId });
+  const read = () => readLiveSnapshot({ pluginDataDir, jobId }).job.events;
+  const msg = (id, phase) => ({ type: "agentMessage", id, phase });
+  trace.start({});
+  for (const [id, phase] of [["a", "commentary"], ["b", "partial_answer"], ["c", "final_answer"], ["d", "review"]]) {
+    trace.record("item/started", { item: msg(id, phase) });
+    trace.record("item/agentMessage/delta", { itemId: id, delta: id });
+  }
+  await delay(480);
+  assert.deepEqual(read().map(e => e.phase), ["commentary", "partial_answer", "final_answer", undefined]);
+  trace.record("item/completed", { item: msg("a") });
+  trace.record("item/completed", { item: msg("b", "final_answer") });
+  trace.record("item/completed", { item: msg("c", "unknown") });
+  trace.record("turn/completed", { turn: { items: [msg("b", null), { ...msg("d", "review"), review: true }] } });
+  trace.finish("completed");
+  const events = read();
+  assert.deepEqual(events.map(e => [e.text, e.phase]), [
+    ["a", "commentary"], ["b", "final_answer"], ["c", "final_answer"], ["d", undefined],
+  ]);
+  assert(!Object.hasOwn(events[3], "phase") && events.every(e => !Object.hasOwn(e, "review")));
+});
+
+test("only public string and summary_text parts replace streamed reasoning", t => {
+  const { PLUGIN_DATA: pluginDataDir } = fixture(t).env;
+  const jobId = "summaries", trace = createLiveTrace({ pluginDataDir, jobId });
+  const part = text => ({ type: "summary_text", text });
+  const complete = (id, summary) => trace.record("item/completed", { item: {
+    type: "reasoning", id, summary, content: ["private"], raw_content: ["private"],
+  } });
+  const hidden = [null, "", "   ", part(" "), part(42), { type: "text", text: "private" }, { text: "private" }];
+  trace.record("item/reasoning/textDelta", { itemId: "x", delta: "private" });
+  complete("x", hidden);
+  trace.record("item/reasoning/summaryTextDelta", { itemId: "y", delta: "draft" });
+  complete("y", ["First", ...hidden, part("Second")]);
+  complete("z", [part("Third")]);
+  trace.record("item/reasoning/summaryTextDelta", { itemId: "kept", delta: "Fourth" });
+  complete("kept", hidden);
+  trace.finish("completed");
+  const events = readLiveSnapshot({ pluginDataDir, jobId }).job.events;
+  assert.deepEqual(events.map(e => e.text), ["First\nSecond", "Third", "Fourth"]);
+  assert.doesNotMatch(JSON.stringify(events), /private|raw_content|\[object Object\]/);
+});
+
 test("public streams survive missing text, corrections, cancellations and native review duplicates", t => {
   const { PLUGIN_DATA: pluginDataDir } = fixture(t).env;
   const read = jobId => readLiveSnapshot({ pluginDataDir, jobId }).job.events;
@@ -483,16 +624,35 @@ test("public streams survive missing text, corrections, cancellations and native
   trace.record("item/completed", { item: msg("a", "completed") });
   trace.record("item/completed", { item: msg("b", "earlier") });
   trace.record("turn/completed", { turn: { items: [
-    msg("b", "revised"), msg("c", "missing"),
+    { ...msg("b", "revised"), phase: "final_answer" }, msg("c", "missing"),
     { type: "exitedReviewMode", id: "review", review: "native" },
-    msg("d", "native"), { type: "exitedReviewMode", id: "other", review: "new findings" },
+    { ...msg("d", "native"), phase: "partial_answer" }, { type: "exitedReviewMode", id: "other", review: "new findings" },
     { type: "exitedReviewMode", id: "first", review: "revised" },
   ] } });
   trace.finish("completed");
-  assert.deepEqual(read("review").map(e => e.text), ["completed", "revised", "missing", "native", "new findings"]);
+  assert.deepEqual(read("review").map(e => [e.text, e.phase, e.review]), [
+    ["completed", undefined, undefined], ["revised", "final_answer", true], ["missing", undefined, undefined],
+    ["native", "partial_answer", true], ["new findings", undefined, true],
+  ]);
 });
 
-test("Unicode limits apply at intake, prompt and running steps survive count and byte eviction", t => {
+test("review deduplication compares full replies and preserves ordinary repeated messages", t => {
+  const { PLUGIN_DATA: pluginDataDir } = fixture(t).env;
+  const jobId = "long-review", trace = createLiveTrace({ pluginDataDir, jobId });
+  const text = "a".repeat(16000);
+  const complete = item => trace.record("item/completed", { item });
+  for (const id of ["a", "b"]) complete({ type: "agentMessage", id, text: "update", phase: "commentary" });
+  complete({ type: "agentMessage", id: "c", text: text + "1", phase: "final_answer" });
+  complete({ type: "exitedReviewMode", id: "d", review: text + "2" });
+  complete({ type: "agentMessage", id: "e", text: text + "2" });
+  trace.finish("completed");
+  const events = readLiveSnapshot({ pluginDataDir, jobId }).job.events;
+  assert.deepEqual(events.map(e => [e.seq, e.phase, e.review]), [
+    [1, "commentary", undefined], [2, "commentary", undefined], [3, "final_answer", undefined], [4, undefined, true],
+  ]);
+});
+
+test("Unicode limits apply at intake and normal tasks keep their prompt, running steps and replies", t => {
   const { PLUGIN_DATA: pluginDataDir } = fixture(t).env;
   const trace = createLiveTrace({ pluginDataDir, jobId: "unicode", prompt: "🧭".repeat(4001) });
   const complete = item => trace.record("item/completed", { item });
@@ -514,9 +674,82 @@ test("Unicode limits apply at intake, prompt and running steps survive count and
   assert.equal(job.events[0].text, "original");
   assert.equal(job.events[1].text, "long running");
   assert(job.events.every((e, i) => i === 0 || e.seq > job.events[i-1].seq));
-  assert.equal(job.events.length + job.omitted_events, 102);
-  assert(job.events.length < 30);
-  assert(Buffer.byteLength(job.events.map(e => e.text).join("")) <= 256 * 1024);
+  assert.equal(job.events.length, 102);
+  assert.equal(job.omitted_events, 0);
+});
+
+test("empty activity never displaces a real event, including at the 500-event boundary", async t => {
+  const { PLUGIN_DATA: pluginDataDir } = fixture(t).env;
+  const jobId = "empty";
+  const trace = createLiveTrace({ pluginDataDir, jobId });
+  const send = (method, id, type, rest) => trace.record(method, { item: { id, type, ...rest } });
+  const read = () => readJson(path.join(pluginDataDir, "live/empty.json"));
+  send("item/started", "thought", "reasoning");
+  await delay(450);
+  assert.equal(read().events[0].status, "running");
+  trace.record("item/reasoning/summaryTextDelta", { itemId: "thought", delta: "visible" });
+  send("item/completed", "thought", "reasoning", { summary: [] });
+  for (let i = 1; i < 500; i++) send("item/completed", i, "commandExecution", { command: "step " + i });
+  for (const type of ["plan", "reasoning"]) {
+    for (let i = 0; i < 50; i++) {
+      const id = type + i;
+      send("item/started", id, type);
+      send("item/completed", id, type, { text: " ", summary: ["  "] });
+    }
+    send("item/started", "unfinished-" + type, type);
+  }
+  trace.finish("cancelled");
+  const saved = read();
+  assert.equal(saved.omitted_events, 0);
+  assert.equal(saved.events.length, 500);
+  assert.deepEqual(saved.events.filter(e => e.type !== "commandExecution").map(e => e.text), ["visible"]);
+});
+
+test("completed command and edit tails use the redacted size, then shed oldest output before steps", t => {
+  const { PLUGIN_DATA: pluginDataDir } = fixture(t).env;
+  const jobId = "tails";
+  const trace = createLiveTrace({ pluginDataDir, jobId, prompt: "keep prompt", privateValues: ["secret-value"] });
+  const complete = item => trace.record("item/completed", { item });
+  trace.steered("keep steering");
+  complete({ id: "reply", type: "agentMessage", text: "keep reply" });
+  for (let i = 0; i < 300; i++) {
+    const id = "cmd" + i;
+    complete({ id, type: "commandExecution", command: i + "步".repeat(800),
+      aggregatedOutput: "长".repeat(9000) + " secret-value" });
+  }
+  trace.record("item/fileChange/outputDelta", { itemId: "edit", delta: "z".repeat(9000) + " later-private" });
+  complete({ id: "edit", type: "fileChange", changes: [{ path: "edit.js" }] });
+  trace.protect("later-private");
+  trace.finish("completed");
+  const job = readLiveSnapshot({ pluginDataDir, jobId }).job;
+  assert.equal(job.omitted_events, 0);
+  assert.equal(job.events.length, 304);
+  assert.deepEqual(job.events.slice(0, 3).map(e => e.text), ["keep prompt", "keep steering", "keep reply"]);
+  assert.equal(job.events[3].output, undefined);
+  assert.match(job.events[3].text, /^0步/);
+  assert.equal(job.events.at(-2).output.length, 800);
+  assert.equal(job.events.at(-1).output.length, 800 - "later-private".length + "[redacted]".length);
+  for (const item of job.events.slice(-2)) assert(item.output.endsWith("[redacted]"));
+  assert.doesNotMatch(JSON.stringify(job.events), /secret-value|later-private|rawOutput/);
+  assert(job.events.reduce((sum, e) => sum + Buffer.byteLength(e.text) + Buffer.byteLength(e.output || ""), 0) <= 1024 * 1024);
+});
+
+test("the byte limit can trim steps when no outputs remain, protecting core messages and running work", t => {
+  const { PLUGIN_DATA: pluginDataDir } = fixture(t).env;
+  const jobId = "byte-limit";
+  const trace = createLiveTrace({ pluginDataDir, jobId, prompt: "original" });
+  trace.steered("steer");
+  trace.record("item/started", { item: { type: "commandExecution", id: "running", command: "unfinished" } });
+  trace.record("item/completed", { item: { type: "agentMessage", id: "reply", text: "keep" } });
+  for (let i = 0; i < 450; i++) {
+    trace.record("item/completed", { item: { type: "plan", id: i, text: "步".repeat(800) } });
+  }
+  trace.finish("completed");
+  const job = readLiveSnapshot({ pluginDataDir, jobId }).job;
+  assert(job.omitted_events > 0 && job.events.length + job.omitted_events === 454);
+  assert.equal(job.event_limit_reached, false);
+  assert.deepEqual(job.events.slice(0, 4).map(e => e.text), ["original", "steer", "unfinished", "keep"]);
+  assert(Buffer.byteLength(job.events.map(e => e.text).join("")) <= 1024 * 1024);
 });
 
 test("structured redaction runs before short private values without altering normal prose, URLs, fractions or dates", t => {

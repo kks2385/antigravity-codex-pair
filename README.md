@@ -2,7 +2,7 @@
 
 [简体中文](README.zh-CN.md) · [Recommended Workflow](examples/pm-codex-workflow.md) · [Install](#install-or-upgrade) · [Releases](https://github.com/kks2385/antigravity-codex-pair/releases) · [Changelog](CHANGELOG.md) · [MIT](LICENSE)
 
-> **Codex Pair** (`antigravity-codex-pair` · v2.2.0) — A bidirectional bridge between Antigravity and Codex: delegate tasks from Antigravity with a native **Codex Live** side pane, instant Codex Desktop thread links, mid-turn steering, and isolated Git draft diffs, or start and continue Antigravity Desktop conversations from Codex.
+> **Codex Pair** (`antigravity-codex-pair` · v2.2.1) — A bidirectional bridge between Antigravity and Codex: delegate tasks from Antigravity with a native **Codex Live** side pane, instant Codex Desktop thread links, mid-turn steering, and isolated Git draft diffs, or start and continue Antigravity Desktop conversations from Codex.
 
 ![Antigravity × Codex Pair end-to-end workflow: casual request, Antigravity scoping and dispatch, Codex Live side pane, and verified offline dashboard output](https://raw.githubusercontent.com/kks2385/antigravity-codex-pair/main/docs/media/workflow-en.png)
 
@@ -38,7 +38,7 @@ See [Recommended Workflow for Antigravity × Codex Pair](examples/pm-codex-workf
 
 Requirements: Antigravity Desktop with plugin support, Node.js 18 or later (20+ recommended), and a signed-in local Codex CLI (`@openai/codex`). Git is required for isolated drafts; the console requires MCP Apps support; native deep links require a registered Codex Desktop URL handler.
 
-1. Download `antigravity-codex-pair-2.2.0.zip` from [GitHub Releases](https://github.com/kks2385/antigravity-codex-pair/releases) (or clone/build from source). Create `~/.gemini/config/plugins/antigravity-codex-pair` (`%USERPROFILE%\.gemini\config\plugins\antigravity-codex-pair` on Windows).
+1. Download `antigravity-codex-pair-2.2.1.zip` from [GitHub Releases](https://github.com/kks2385/antigravity-codex-pair/releases) (or clone/build from source). Create `~/.gemini/config/plugins/antigravity-codex-pair` (`%USERPROFILE%\.gemini\config\plugins\antigravity-codex-pair` on Windows).
 2. Extract the archive so `plugin.json` sits directly inside `antigravity-codex-pair`. Before upgrading, let active jobs finish and preserve existing plugin data (especially drafts and recovery files).
 3. Enable the plugin in **Customizations / Plugins**, reload Antigravity, and run the built-in health checks from the plugin directory:
 
@@ -226,7 +226,7 @@ node --test
 node scripts/pack-release.mjs --check
 ```
 
-- **Release check**: Re-reads `dist/antigravity-codex-pair-2.2.0.zip` to verify all 26 runtime files, decompression, CRC32, JSON manifests and privacy constraints (excluding tests, build/patrol scripts, CI and local state).
+- **Release check**: Re-reads `dist/antigravity-codex-pair-2.2.1.zip` to verify all 30 runtime files, decompression, CRC32, JSON manifests and privacy constraints (excluding tests, build/patrol scripts, CI and local state).
 - **Scheduled model patrol**: A repository GitHub Actions workflow checks four public Antigravity sources every Monday and Thursday at 02:17 UTC (plus manual runs) and maintains a single marked review issue. Maintainers review changes, update `catalog/reverse-models.json` and increment `revision`. Run `node scripts/check-reverse-models.mjs` locally for a read-only report.
 
 See also: [Recommended workflow](examples/pm-codex-workflow.md) · [Agent usage rules](rules/AGENTS.md)

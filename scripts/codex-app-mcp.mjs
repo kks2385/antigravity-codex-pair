@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Codex Pair (antigravity-codex-pair) v2.2.0 runs ephemeral and persistent turns through Codex app-server over stdio.
+// Codex Pair (antigravity-codex-pair) v2.2.1 runs ephemeral and persistent turns through Codex app-server over stdio.
 
 import { spawn, execFile } from "node:child_process";
 import crypto from "node:crypto";
@@ -163,7 +163,7 @@ function spawnAppServer(launch, cwd) {
 
 const SERVER_INFO = {
   name: "antigravity-codex-pair",
-  version: "2.2.0",
+  version: "2.2.1",
 };
 const CLIENT_INFO = { ...SERVER_INFO, title: "Codex Pair" };
 

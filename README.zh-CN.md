@@ -2,7 +2,7 @@
 
 [English](README.md) · [推荐协作方式](examples/pm-codex-workflow.zh-CN.md) · [安装与升级](#安装与升级) · [版本下载](https://github.com/kks2385/antigravity-codex-pair/releases) · [更新记录](CHANGELOG.md) · [MIT](LICENSE)
 
-> **Codex Pair**（`antigravity-codex-pair` · v2.2.0）——连接 Antigravity 与 Codex 的双向协作桥：在 Antigravity 中委派任务，通过原生 **Codex Live** 侧栏实时查看进展或直达 Codex 桌面端追加指令，结合隔离 Git 草稿先审后写；也可在 Codex 中反向发起并续聊 Antigravity 桌面对话。
+> **Codex Pair**（`antigravity-codex-pair` · v2.2.1）——连接 Antigravity 与 Codex 的双向协作桥：在 Antigravity 中委派任务，通过原生 **Codex Live** 侧栏实时查看进展或直达 Codex 桌面端追加指令，结合隔离 Git 草稿先审后写；也可在 Codex 中反向发起并续聊 Antigravity 桌面对话。
 
 ![Antigravity × Codex 搭档完整协作流程：口语化提需求、Antigravity 拆解派单、Codex Live 实时追踪与离线看板交付](https://raw.githubusercontent.com/kks2385/antigravity-codex-pair/main/docs/media/workflow-zh.png)
 
@@ -38,7 +38,7 @@
 
 环境要求：支持插件的 Antigravity 桌面端、Node.js 18 或更高版本（建议 20 以上），以及已在本机登录的 Codex CLI（`@openai/codex`）。隔离草稿需要 Git；控制台需要客户端支持 MCP Apps；从链接直接跳转线程需要 Codex 桌面应用已注册 URL 处理程序。
 
-1. 从 [GitHub Releases](https://github.com/kks2385/antigravity-codex-pair/releases) 下载 `antigravity-codex-pair-2.2.0.zip`（或自行克隆/打包）。新建 `~/.gemini/config/plugins/antigravity-codex-pair` 目录（Windows 为 `%USERPROFILE%\.gemini\config\plugins\antigravity-codex-pair`）。
+1. 从 [GitHub Releases](https://github.com/kks2385/antigravity-codex-pair/releases) 下载 `antigravity-codex-pair-2.2.1.zip`（或自行克隆/打包）。新建 `~/.gemini/config/plugins/antigravity-codex-pair` 目录（Windows 为 `%USERPROFILE%\.gemini\config\plugins\antigravity-codex-pair`）。
 2. 将压缩包解压到该目录，确保 `plugin.json` 直接位于 `antigravity-codex-pair` 根目录。升级前请先等待运行中的任务结束，并保留插件数据目录（尤其是未应用的草稿与恢复文件）。
 3. 在 Antigravity 的 **Customizations / Plugins** 中启用插件并重新加载 Antigravity，然后进入插件目录运行体检命令：
 
@@ -226,7 +226,7 @@ node --test
 node scripts/pack-release.mjs --check
 ```
 
-- **发行包校验**：重新读取 `dist/antigravity-codex-pair-2.2.0.zip`，核对 26 个运行时文件清单、解压内容、CRC32、JSON 清单与隐私规则（自动排除测试、巡检脚本、打包脚本与本地状态）。
+- **发行包校验**：重新读取 `dist/antigravity-codex-pair-2.2.1.zip`，核对 30 个运行时文件清单、解压内容、CRC32、JSON 清单与隐私规则（自动排除测试、巡检脚本、打包脚本与本地状态）。
 - **模型目录定期巡检**：仓库内置 GitHub Actions 工作流于每周一、周四 UTC 02:17（北京时间 10:17）自动巡检四个官方公开数据源（也支持手动触发），有变化时只维护同一条带固定标记的审核 Issue，由维护者核对更新 `catalog/reverse-models.json` 并递增 `revision`。源码目录可执行 `node scripts/check-reverse-models.mjs` 查看只读巡检报告。
 
 另见：[Antigravity × Codex 推荐协作方式](examples/pm-codex-workflow.zh-CN.md) · [代理内置规则](rules/AGENTS.md)

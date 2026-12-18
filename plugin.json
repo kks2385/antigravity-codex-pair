@@ -1,7 +1,7 @@
 {
   "name": "antigravity-codex-pair",
   "displayName": "Codex Pair",
-  "version": "2.2.0",
+  "version": "2.2.1",
   "description": "Pair Antigravity (Gemini) and Codex (GPT) in both directions: clarify fuzzy requirements and summarize outcomes in Antigravity, delegate deep coding and verification to Codex with live Desktop links, isolated Git drafts, code review, and a built-in bilingual console.",
   "author": {
     "name": "kks2385",

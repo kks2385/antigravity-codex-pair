@@ -140,6 +140,24 @@ test("pane correlates out-of-order replies, limits concurrency, translates and a
   assert.equal(h.get("notice").textContent, "Saved");
 });
 
+test("both model selectors and all dynamic preferences keep their native select inside the arrow wrapper", async () => {
+  assert.match(html, /\.select-wrap::after\s*\{[^}]*right: 13px;[^}]*pointer-events: none/);
+  assert.match(html, /\.select-wrap > select\s*\{[^}]*appearance: none;[^}]*padding-right: 34px/);
+  for (const id of ["reverseModel", "reverseEffort"]) {
+    assert(html.includes('<span class="select-wrap"><select id="' + id + '"></select></span>'));
+  }
+  const h = pane();
+  await h.start();
+  for (const id of ["ui_language", "live_order", "reasoning_summary", "verbosity", "web_search", "on_writer_lock", "draft_workspace"]) {
+    const select = h.get(id);
+    assert.equal(select.tag, "select");
+    assert.equal(select.parent.className, "select-wrap");
+    assert.equal(select.parent.parent.tag, "label");
+    assert.equal(select.disabled, false);
+    assert.equal(typeof select.onchange, "function");
+  }
+});
+
 test("the console saves only edited limits and preserves pending edits across language changes", async () => {
   const h = pane();
   await h.start();

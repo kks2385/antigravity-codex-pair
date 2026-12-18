@@ -18,8 +18,26 @@ class Element {
     this.scrollHeight = 300;
   }
   setAttribute(name, value) { this[name] = value; }
-  append(...items) { this.children.push(...items); }
-  replaceChildren(...items) { this.text = ""; this.children = items; }
+  append(...items) {
+    for (const item of items) item.parentNode = this;
+    this.children.push(...items);
+  }
+  replaceChildren(...items) {
+    this.text = "";
+    this.children = [];
+    this.append(...items);
+  }
+  get childNodes() { return this.children; }
+  get length() { return this.tag === "#text" ? this.text.length : undefined; }
+  get isConnected() { return this.document?.getElementById("events").contains(this); }
+  contains(el) { return this === el || this.children.some(child => child.contains(el)); }
+  querySelectorAll(selector) {
+    return selector === "[data-anchor]" ? this.all().filter(el => el.dataset.anchor) : this.byClass(selector.slice(1));
+  }
+  querySelector(selector) { return this.querySelectorAll(selector)[0] ?? null; }
+  getBoundingClientRect() { return this.document.bounds(this); }
+  focus() { this.document.activeElement = this; }
+  scrollIntoView(options) { this.document.scrolls.push(["into", this.dataset.anchor, options.block]); }
   set textContent(text) { this.replaceChildren(); this.text = String(text); }
   get textContent() { return this.text + this.children.map(el => el.textContent).join(""); }
   all() { return [this, ...this.children.flatMap(el => el.all())]; }
@@ -31,14 +49,27 @@ function pane() {
   const elements = new Map(), requests = [];
   for (const [, tag, id] of html.matchAll(/<(\w+)[^>]*?\bid="([^"]+)"/g)) elements.set(id, new Element(tag));
   const get = id => elements.get(id);
+  const make = (tag, text) => Object.assign(new Element(tag, text), { document });
+  const selection = {
+    isCollapsed: true, containsNode: () => false,
+    setBaseAndExtent(anchorNode, anchorOffset, focusNode, focusOffset) {
+      Object.assign(this, { anchorNode, anchorOffset, focusNode, focusOffset, isCollapsed: false });
+    },
+  };
   const document = {
-    getElementById: get, documentElement: {}, addEventListener() {},
-    createElement: tag => new Element(tag), createElementNS: (_, tag) => new Element(tag),
-    createTextNode: text => new Element("#text", text),
+    getElementById: get, documentElement: { scrollHeight: 1600 }, addEventListener() {},
+    activeElement: null, scrolls: [], bounds: () => ({ height: 0, top: 0, bottom: 0 }),
+    createElement: tag => make(tag), createElementNS: (_, tag) => make(tag),
+    createTextNode: text => make("#text", text),
     querySelectorAll: query => query === ".output" ? get("events").byClass("output") :
       query === "#events details[open]" ? get("events").byTag("details").filter(el => el.open) : [],
   };
-  const window = { scrollTo() {}, __ANTIGRAVITY_SIDECAR_CONFIG__: { token: "injected", conversationId: "chat1" } };
+  const window = {
+    innerHeight: 600, scrollY: 0, getSelection: () => selection,
+    scrollTo(x, y) { this.scrollY = Math.min(y, document.documentElement.scrollHeight - this.innerHeight); document.scrolls.push(["to", y]); },
+    scrollBy(x, y) { this.scrollY += y; document.scrolls.push(["by", y]); },
+    __ANTIGRAVITY_SIDECAR_CONFIG__: { token: "injected", conversationId: "chat1" },
+  };
   const location = { search: "?conversationId=chat3&token=query" };
   const api = vm.createContext({ window, document, location, navigator: { language: "zh-CN" },
     URLSearchParams, AbortController, setTimeout() {}, clearTimeout() {},
@@ -51,13 +82,22 @@ function pane() {
     }),
   });
   script.runInContext(api);
-  return { get, window, location, requests, events: get("events"), last: () => requests.at(-1),
+  return { get, window, document, selection, location, requests, events: get("events"), last: () => requests.at(-1),
     poll: () => vm.runInContext("poll()", api), state: () => vm.runInContext("({ selected, snapshot })", api) };
 }
 
 const job = (id, events = []) => ({ job_id: id, title: "Same title", status: "running", events, plan: [], files: [] });
 const snapshot = (job, rest = {}) => ({ job, jobs: job ? [job] : [], etag: "v1", ui_language: "zh-CN", ...rest });
 const event = (seq, type, text, rest) => ({ seq, type, text, status: "completed", ...rest });
+const message = (seq, text, phase, rest) => event(seq, "agentMessage", text, { phase, ...rest });
+const finished = (events, rest) => ({ ...job("task", events), status: "completed", ...rest });
+const processFold = h => h.events.querySelector(".process-fold");
+const headings = h => h.events.byClass("event-head").map(head => head.children[0].textContent);
+async function refresh(h, data) {
+  h.poll();
+  await h.last().respond(data);
+  assert(h.get("offline").hidden);
+}
 
 test("safe Markdown applies to both prompt views, steering, reasoning and responses without parsing markup", async () => {
   const h = pane();
@@ -84,7 +124,7 @@ test("safe Markdown applies to both prompt views, steering, reasoning and respon
   assert.equal(root.byTag("img").length + root.byTag("script").length, 0);
   assert.match(root.byClass("truncation")[0].textContent, /16,000/);
   assert(h.get("order").hidden);
-  assert(h.get("jobs").hidden && !h.get("title").hidden);
+  assert(h.get("jobsWrap").hidden && h.get("jobs").hidden && !h.get("title").hidden);
   assert.equal(h.get("title").textContent, "Same title");
   const more = root.byClass("prompt-more")[0];
   more.open = true;
@@ -111,7 +151,9 @@ test("empty state, explicit selection, failed switch, reset and lazy authenticat
   const select = h.get("jobs");
   assert.equal(select.value, "alpha");
   assert.equal(select.byTag("option")[0].textContent, "自动跟随当前对话");
-  assert.match(select.textContent, /alpha.*beta/);
+  assert.match(select.textContent, /Same title（第 1 轮）.*Same title（第 2 轮）/);
+  assert.doesNotMatch(select.textContent, /alpha|beta/);
+  assert.deepEqual(select.byTag("option").map(o => o.value), ["", "alpha", "beta"]);
   assert.equal(h.requests.length, 2);
   h.get("draft").open = true;
   h.get("draft").ontoggle();
@@ -132,6 +174,77 @@ test("empty state, explicit selection, failed switch, reset and lazy authenticat
   assert(h.get("workspace").hidden && !h.get("empty").hidden);
   assert.equal(h.get("patch").textContent, "");
   assert.equal(h.state().selected, "");
+});
+
+test("the switcher numbers duplicate titles by local start time and stays accessible with one peer", async () => {
+  assert.match(html, /<span class="select-wrap" id="jobsWrap" hidden><select id="jobs" hidden>/);
+  assert.match(html, /\.select-wrap::after\s*\{[^}]*right: 13px;[^}]*pointer-events: none/);
+  const h = pane();
+  const first = { ...job("aaaabbbb"), started_at: new Date(2026, 5, 2, 7, 3).getTime(), current_conversation: true };
+  const second = { ...job("ccccdddd"), started_at: new Date(2026, 5, 2, 13, 47).getTime(), current_conversation: false };
+  const select = h.get("jobs");
+  await h.last().respond(snapshot(first, { jobs: [first, second] }));
+  assert(!select.hidden && !h.get("jobsWrap").hidden && h.get("title").hidden);
+  assert.deepEqual(select.byTag("optgroup").map(g => g.label), ["当前对话", "其他对话"]);
+  assert.match(select.textContent, /Same title（第 1 轮 · 07:03）.*Same title（第 2 轮 · 13:47）/);
+  assert.doesNotMatch(select.textContent, /aaaabbbb|ccccdddd/);
+  h.poll();
+  const latest = { ...second, current_conversation: true };
+  const unknown = { ...job("bad-time"), started_at: "invalid", current_conversation: true };
+  await h.last().respond(snapshot(latest, { jobs: [latest, first, unknown], ui_language: "en" }));
+  assert.match(select.textContent, /Same title \(Turn 2 · 13:47\).*Same title \(Turn 1 · 07:03\).*Same title \(Turn 3\)/);
+  assert.equal(select.value, latest.job_id);
+  h.poll();
+  await h.last().respond(snapshot(first));
+  assert(select.hidden && h.get("jobsWrap").hidden && !h.get("title").hidden);
+});
+
+test("a new active turn overrides a pin once, ignores peers and resets seen IDs on chat change", async () => {
+  const h = pane(), select = h.get("jobs");
+  const mine = (id, status) => ({ ...job(id), current_conversation: true, status });
+  const old = mine("old", "completed"), second = mine("second", "running");
+  const peer = { ...job("peer"), current_conversation: false };
+  const jobs = [second, old];
+  await h.last().respond(snapshot(second, { jobs }));
+  async function pin() {
+    select.value = "old";
+    select.onchange();
+    await h.last().respond(snapshot(old, { jobs }));
+    assert.equal(h.state().selected, "old");
+  }
+  await pin();
+  jobs.push(peer, mine("historical", "completed"));
+  h.poll();
+  await h.last().respond(snapshot(old, { jobs }));
+  assert.equal(h.state().selected, "old");
+  for (const status of ["starting", "running"]) {
+    const fresh = mine("new-" + status, status);
+    jobs.unshift(fresh);
+    h.poll();
+    const pinned = h.last();
+    assert.equal(pinned.body.job_id, "old");
+    await pinned.respond(snapshot(old, { jobs }));
+    assert.equal(h.state().selected, "");
+    assert.equal(h.last().body.job_id, "");
+    await h.last().respond(snapshot(fresh, { jobs }));
+    assert.equal(select.value, fresh.job_id);
+    fresh.status = "running";
+    await pin();
+    h.poll();
+    await h.last().respond(snapshot(old, { jobs }));
+    assert.equal(h.state().selected, "old");
+  }
+  h.window.__ANTIGRAVITY_SIDECAR_CONFIG__.conversationId = "chat2";
+  h.poll();
+  await h.last().respond(snapshot(old, { jobs: [old, peer] }));
+  select.value = "peer";
+  select.onchange();
+  await h.last().respond(snapshot(peer, { jobs: [old, peer] }));
+  h.poll();
+  await h.last().respond(snapshot(peer, { jobs: [second, old, peer] }));
+  assert.equal(h.last().body.job_id, "");
+  await h.last().respond(snapshot(second, { jobs: [second, old, peer] }));
+  assert.equal(select.value, "second");
 });
 
 test("context is reread at every poll and stale requests cannot restore an old conversation or patch", async () => {
@@ -172,6 +285,249 @@ test("context is reread at every poll and stale requests cannot restore an old c
   await h.last().respond(snapshot(null));
 });
 
+test("live labels distinguish public summaries and progress from the trailing completed answers", async () => {
+  const h = pane();
+  const events = [
+    event(1, "prompt", "request"), message(2, "note", "commentary"),
+    event(3, "reasoning", "short public summary"), message(4, "partial", "partial_answer"),
+    message(5, "premature", "final_answer"), event(6, "fileChange", "later.js"),
+    message(7, "legacy"), event(8, "reasoning", "", { status: "running" }),
+    message(9, "answer A", "final_answer"), message(10, "answer B", "final_answer", { status: "running" }),
+  ];
+  await h.last().respond(snapshot(job("task", events)));
+  assert.deepEqual(headings(h), ["Antigravity 指令", "过程说明", "推理摘要", "阶段回复", "回复", "回复", "正在思考…", "回复", "回复"]);
+  assert(!processFold(h));
+  const summary = h.events.querySelector(".reasoning-summary");
+  assert.match(summary.textContent, /short public summary/);
+  assert.equal(summary.byTag("details").length, 0);
+  events.at(-1).status = "completed";
+  await refresh(h, snapshot(job("task", events)));
+  assert(!processFold(h));
+  await refresh(h, snapshot(finished(events)));
+  assert.deepEqual(headings(h), ["Antigravity 指令", "过程说明", "推理摘要", "阶段回复", "回复", "回复", "最终回复", "最终回复"]);
+  assert.match(processFold(h).textContent, /premature.*later\.js.*legacy/);
+  assert.doesNotMatch(processFold(h).textContent, /answer [AB]|正在思考/);
+  assert.deepEqual(h.events.byClass("final-response").map(row => row.dataset.anchor), ["9", "10"]);
+  await refresh(h, snapshot(finished(events), { ui_language: "en" }));
+  assert.deepEqual(headings(h), ["Antigravity prompt", "Progress note", "Reasoning summary", "Partial reply",
+    "Response", "Response", "Final response", "Final response"]);
+});
+
+test("a process needs a successful turn, an unambiguous trailing result and some work or a plan", async () => {
+  const h = pane(), prompt = event(1, "prompt", "task"), work = event(2, "commandExecution", "work");
+  const final = message(3, "result", "final_answer");
+  const plan = [{ step: "check", status: "completed" }];
+  await h.last().respond(snapshot(finished([prompt, final])));
+  assert(!processFold(h));
+  assert.equal(headings(h).at(-1), "最终回复");
+  for (const status of ["starting", "running", "failed", "interrupted", "cancelled"]) {
+    await refresh(h, snapshot(finished([prompt, work, final], { status, plan })));
+    assert(!processFold(h) && !h.get("plan").hidden, status);
+    assert.equal(headings(h).at(-1), "回复");
+    assert.match(h.get("steps").textContent, /check/);
+  }
+  for (const last of [
+    message(4, "old snapshot"), message(4, "note", "commentary"), message(4, "part", "partial_answer"),
+    message(4, "  ", "final_answer"), message(4, "stream", "final_answer", { status: "running" }),
+    message(4, "fake", "review", { review: "true" }),
+    ...["fileChange", "commandExecution", "reasoning", "steer", "plan"].map(type => event(4, type, "later")),
+  ]) {
+    await refresh(h, snapshot(finished([prompt, work, final, last], { plan })));
+    assert(!processFold(h) && !h.get("plan").hidden, last.type);
+    assert(!headings(h).includes("最终回复"));
+  }
+  for (const phase of ["commentary", "partial_answer", undefined]) {
+    await refresh(h, snapshot(finished([work, message(3, "only", phase)])));
+    assert(!processFold(h));
+  }
+  const review = message(3, "findings", undefined, { review: true });
+  await refresh(h, snapshot(finished([prompt, review], { job_id: "native-review", plan })));
+  assert(processFold(h) && !processFold(h).open && h.get("plan").hidden);
+  assert.equal(h.get("steps").children.length, 0);
+  assert.equal(processFold(h).querySelector(".steps").textContent, "check");
+  assert.equal(headings(h).at(-1), "评审结果");
+  await refresh(h, snapshot(finished([work, { ...review, phase: "final_answer" }]), { ui_language: "en" }));
+  assert.equal(headings(h).at(-1), "Review");
+  assert.equal(h.events.children.length, 2);
+  assert(!processFold(h).querySelector(".process-plan"));
+});
+
+test("duration and steering labels use the timer's clock, valid fallback seconds and both locales", async () => {
+  const h = pane();
+  await h.last().respond(snapshot(null));
+  for (const [times, timer, zh, en] of [
+    [{ started_at: 1000, finished_at: 329990, elapsed_seconds: 777 }, "05:28", "执行过程 · 用时 5 分 28 秒", "Worked for 5m 28s"],
+    [{ started_at: 2000, finished_at: 1000, elapsed_seconds: 18.6 }, "00:18", "执行过程 · 用时 18 秒", "Worked for 18s"],
+    [{ started_at: null, finished_at: 4000, elapsed_seconds: 3725 }, "1:02:05", "执行过程 · 用时 1 小时 02 分 05 秒", "Worked for 1h 02m 05s"],
+    [{ elapsed_seconds: 0 }, "00:00", "执行过程 · 用时 0 秒", "Worked for 0s"],
+    [{ started_at: 800, finished_at: null, elapsed_seconds: -1 }, "--:--", "执行过程", "Process"],
+    [{ started_at: "1", finished_at: 12345, elapsed_seconds: Infinity }, "--:--", "执行过程", "Process"],
+  ]) {
+    const events = [event(1, "reasoning", "public"), message(4, "done", "final_answer")];
+    await refresh(h, snapshot(finished(events, times)));
+    assert.equal(h.get("timer").textContent, timer);
+    assert.equal(processFold(h).children[0].textContent, zh);
+    await refresh(h, snapshot(finished(events, times), { ui_language: "en" }));
+    assert.equal(processFold(h).children[0].textContent, en);
+  }
+});
+
+test("the process replaces earlier entries, keeps steering in order and retains manual states only for this task", async () => {
+  const h = pane(), prompt = event(1, "prompt", "request");
+  const steps = [
+    event(2, "commandExecution", "first"), event(3, "fileChange", "second.js"),
+    event(4, "steer", "adjust"), ...Array.from({ length: 21 }, (_, i) => event(i + 5, "reasoning", "summary-" + i)),
+    event(26, "steer", "confirm"),
+  ];
+  const events = [prompt, ...steps, message(27, "result", "final_answer")];
+  const task = finished(events, { plan: [{ step: "verify", status: "completed" }], files: ["second.js"], elapsed_seconds: 18 });
+  const draft = { has_diff: true, snapshot: "tree" };
+  const show = (task, flags = {}) => snapshot(task, { draft, ...flags });
+  await h.last().respond(show({ ...task, status: "running" }));
+  assert(h.events.querySelector(".earlier-fold") && !processFold(h));
+  await refresh(h, show({ ...task, status: "failed" }));
+  assert(h.events.querySelector(".earlier-fold") && !processFold(h));
+  await refresh(h, show(task));
+  const fold = processFold(h);
+  assert(!fold.open && !h.events.querySelector(".earlier-fold"));
+  assert.equal(h.events.children.length, 3);
+  assert.equal(h.events.children[1].className, "process");
+  assert.match(h.events.children[0].textContent, /request/);
+  assert.match(h.events.children[2].textContent, /最终回复.*result/);
+  assert.equal(fold.children[0].textContent, "执行过程 · 用时 18 秒 · 2 次追加指令");
+  assert.equal(fold.byClass("reasoning-summary").length, 21);
+  assert.match(fold.textContent, /verify.*first.*second\.js.*adjust.*summary-0.*summary-20.*confirm/);
+  assert(h.get("plan").hidden && !h.get("edits").hidden && !h.get("draft").hidden);
+  assert.equal(h.get("files").textContent, "second.js");
+  fold.open = fold.querySelector(".work-group").open = fold.byClass("step-fold")[0].open = true;
+  await refresh(h, { unchanged: true });
+  assert.equal(processFold(h), fold);
+  await refresh(h, show(task, { live_order: "newest_first", ui_language: "en" }));
+  const reversed = processFold(h);
+  assert(reversed.open && reversed.querySelector(".work-group").open && reversed.byClass("step-fold")[1].open);
+  assert.equal(reversed.children[0].textContent, "Worked for 18s · 2 steering");
+  assert.match(reversed.textContent, /verify.*confirm.*summary-20.*summary-0.*adjust.*second\.js.*first/);
+  assert.match(h.events.children[0].textContent, /Final response.*result/);
+  assert.match(h.events.children[2].textContent, /request/);
+  assert(!reversed.querySelector(".earlier-fold"));
+  reversed.open = false;
+  await refresh(h, show(task));
+  assert(!processFold(h).open && processFold(h).byClass("step-fold")[0].open);
+  processFold(h).open = true;
+  await refresh(h, show({ ...task, job_id: "other" }));
+  assert(!processFold(h).open && !processFold(h).querySelector(".work-group").open);
+  processFold(h).open = true;
+  h.window.__ANTIGRAVITY_SIDECAR_CONFIG__.conversationId = "other-chat";
+  await refresh(h, show({ ...task, job_id: "other" }));
+  assert(!processFold(h).open);
+});
+
+test("followers land at the final heading on completion in either order, without jumping again", async () => {
+  for (const reverse of [false, true]) {
+    const h = pane(), flags = { live_order: reverse ? "newest_first" : "chronological" };
+    const events = [event(1, "commandExecution", "work"), message(2, "long ".repeat(2000), "final_answer")];
+    await h.last().respond(snapshot(job("task", events), flags));
+    h.window.scrollY = reverse ? 25 : 975;
+    h.document.scrolls.length = 0;
+    await refresh(h, snapshot(finished(events), flags));
+    assert(!processFold(h).open);
+    assert.deepEqual(h.document.scrolls, [["into", "2", "start"]]);
+    processFold(h).open = true;
+    await refresh(h, snapshot(finished(events), flags));
+    assert(processFold(h).open);
+    assert.equal(h.document.scrolls.length, 1);
+    await refresh(h, snapshot(finished(events, { job_id: "fresh" }), flags));
+    assert(!processFold(h).open);
+  }
+});
+
+test("reading history, focusing a command or selecting text keeps the process open and the same row in view", async () => {
+  for (const mode of ["history", "reverse", "focus", "selection", "outside"]) {
+    const h = pane(), flags = { live_order: mode === "reverse" ? "newest_first" : "chronological" };
+    const events = [event(1, "commandExecution", "work"), event(2, "reasoning", "summary"),
+      message(3, "answer", "final_answer")];
+    await h.last().respond(snapshot(job("task", events), flags));
+    h.window.scrollY = ["history", "reverse"].includes(mode) ? 420 : 990;
+    h.document.scrolls.length = 0;
+    const group = h.events.querySelector(".work-group"), step = h.events.querySelector(".step-fold");
+    group.open = step.open = true;
+    if (mode === "focus") step.children[0].focus();
+    const selected = () => h.events.querySelector(".reasoning-summary").byTag("#text")[0];
+    if (mode === "selection") h.selection.setBaseAndExtent(selected(), 1, selected(), 4);
+    if (mode === "outside") {
+      h.document.activeElement = h.get("jobs");
+      h.selection.setBaseAndExtent(h.get("title"), 0, h.get("title"), 1);
+    }
+    h.document.bounds = el => {
+      const top = processFold(h) ? 130 : 50;
+      return el.dataset.anchor === "2" ? { top, bottom: top + 20, height: 20 } : { height: 0 };
+    };
+    await refresh(h, snapshot(finished(events), flags));
+    if (mode === "outside") {
+      assert(!processFold(h).open);
+      assert.deepEqual(h.document.scrolls, [["into", "3", "start"]]);
+      continue;
+    }
+    assert(processFold(h).open, mode);
+    assert.deepEqual(h.document.scrolls, [["by", 80]]);
+    assert(h.events.querySelector(".work-group").open && h.events.querySelector(".step-fold").open);
+    if (mode === "focus") assert.equal(h.document.activeElement, h.events.querySelector(".step-fold").children[0]);
+    if (mode === "selection") {
+      assert.equal(h.selection.anchorNode, selected());
+      assert.equal(h.selection.focusNode, selected());
+      assert.deepEqual([h.selection.anchorOffset, h.selection.focusOffset], [1, 4]);
+    }
+    processFold(h).open = false;
+    await refresh(h, snapshot(finished(events), flags));
+    assert(!processFold(h).open);
+  }
+});
+
+test("earlier entries fold after grouping, keep nested steps open and reverse independently of the prompt", async () => {
+  const h = pane();
+  const prompt = event(1, "prompt", "request");
+  const work = [event(2, "commandExecution", "one"), event(3, "fileChange", "two.js")];
+  const messages = Array.from({ length: 21 }, (_, i) => event(i + 4, "agentMessage", "reply-" + (i + 1)));
+  const show = (n, reverse = false, withPrompt = true) => snapshot(job("task",
+    [...(withPrompt ? [prompt] : []), ...work, event(40, "reasoning", ""), ...messages.slice(0, n)]),
+    { live_order: reverse ? "newest_first" : "chronological", ui_language: reverse ? "en" : "zh-CN" });
+  const earlier = () => h.events.byClass("earlier-fold")[0];
+  await h.last().respond(show(19));
+  assert.equal(earlier(), undefined);
+  assert.equal(h.events.children.length, 21);
+  assert(h.get("omitted").hidden);
+  h.events.byClass("work-group")[0].open = h.events.byClass("step-fold")[1].open = true;
+  h.poll();
+  await h.last().respond(show(20));
+  assert.equal(h.events.children.length, 22);
+  assert.match(h.events.children[0].textContent, /request/);
+  assert.equal(h.events.children[1].children[0], earlier());
+  assert.match(h.events.children[2].textContent, /reply-1$/);
+  assert(!earlier().open);
+  assert.equal(earlier().children[0].textContent, "展开较早的 1 条记录");
+  earlier().open = true;
+  earlier().ontoggle();
+  assert.equal(earlier().children[0].textContent, "收起较早的 1 条记录");
+  h.poll();
+  await h.last().respond(show(21, true));
+  assert(earlier().open && earlier().byClass("work-group")[0].open);
+  assert(earlier().byClass("step-fold")[0].open);
+  assert.equal(earlier().children[0].textContent, "Hide 2 earlier entries");
+  assert.match(earlier().textContent, /reply-1.*two\.js.*one/);
+  assert.match(h.events.children[0].textContent, /reply-21$/);
+  assert.equal(h.events.children[20].children[0], earlier());
+  assert.match(h.events.children[21].textContent, /request/);
+  earlier().open = false;
+  earlier().ontoggle();
+  assert.equal(earlier().children[0].textContent, "Show 2 earlier entries");
+  h.poll();
+  await h.last().respond(show(21, false, false));
+  assert(!earlier().open && earlier().byClass("step-fold")[1].open);
+  assert.equal(h.events.children[0].children[0], earlier());
+  assert.match(earlier().textContent, /one.*two\.js.*reply-1/);
+  assert.equal(h.get("omitted").textContent, "");
+});
+
 test("stable event sequences retain nested folds and scroll positions across eviction and reversed work order", async () => {
   const h = pane();
   const prompt = event(1, "prompt", "a".repeat(400));
@@ -194,7 +550,7 @@ test("stable event sequences retain nested folds and scroll positions across evi
   assert.match(labels()[3], /拒绝.*file/);
   assert.match(labels()[4], /正在运行.*cmd/);
   assert.match(labels()[5], /已运行.*old/);
-  assert.match(h.get("omitted").textContent, /1/);
+  assert.match(h.get("omitted").textContent, /500.*1 条记录.*Codex 桌面端/);
   byClass("work-group")[0].open = byClass("prompt-more")[0].open = true;
   folds()[3].open = folds()[4].open = true;
   const outputs = () => byClass("output");

@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
-<title>Codex Pair v2.2.0</title>
+<title>Codex Pair v2.2.1</title>
 <style>
 :root {
   color-scheme: light;
@@ -63,7 +63,16 @@ button,summary,select,input[type=checkbox] { cursor: pointer }
 button { font-weight: 550; line-height: 1.35; transition: background .15s,border-color .15s,box-shadow .15s }
 button:hover:enabled,select:hover:enabled { border-color: var(--accent); background: var(--tint); color: var(--primary) }
 button:active:enabled { box-shadow: none }
-button:disabled { cursor: default; opacity: .55 }
+button:disabled,select:disabled { cursor: default; opacity: .55 }
+.select-wrap { position: relative; display: block; width: 100%; min-width: 0 }
+.select-wrap > select {
+  display: block; -webkit-appearance: none; appearance: none; width: 100%; padding-right: 34px; text-overflow: ellipsis;
+}
+.select-wrap::after {
+  content: ""; position: absolute; right: 13px; top: 50%; width: 6px; height: 6px; color: var(--muted);
+  border: solid currentColor; border-width: 0 1.5px 1.5px 0; transform: translateY(-70%) rotate(45deg); pointer-events: none;
+}
+.select-wrap:has(> select:disabled)::after { opacity: .55 }
 :focus-visible { outline: 2px solid var(--accent); outline-offset: 3px }
 #language { font-size: 12px; padding: 4px 9px; border-radius: 8px; min-height: 28px; color: var(--muted) }
 summary { list-style: none; display: flex; align-items: center; gap: 8px }
@@ -183,7 +192,7 @@ details[open] summary { margin-bottom: 16px }
 .group-title:first-of-type { margin-top: 0; padding-top: 0; border-top: 0 }
 #settingsInterface label,#settingsOutput label,#settingsCollab label { grid-template-rows: auto 1fr auto }
 #timeouts { margin: 14px 0 12px }
-#timeouts input,select { width: 100% }
+#timeouts input { width: 100% }
 .time-row { display: flex; align-items: center; gap: 8px }
 .time-row input { flex: 1 1 90px }
 .time-hint { font-size: 12px; color: var(--muted); white-space: nowrap }
@@ -236,7 +245,7 @@ details[open] summary { margin-bottom: 16px }
   <path d="M 43.5 96 L 26.5 67.5 L 41.5 44.2 C 44.2 40.2 48.2 38.2 53 38.2 L 59.2 38.2 L 51.8 28.5 L 62.5 28.5 L 75.5 47.8 L 65.8 60.4 L 55.2 60.4 L 61.5 52.0 L 52.2 52.0 C 50.2 52.0 48.5 53.0 47.4 54.6 L 39.2 67.5 L 55.2 96 Z" fill="url(#cp-accent)" transform="rotate(180 64 64)"/>
 </svg>
       </span>
-      <h1 class="grow">Codex Pair <span class="muted version">v2.2.0</span></h1>
+      <h1 class="grow">Codex Pair <span class="muted version">v2.2.1</span></h1>
       <button id="language">中文 / EN</button>
     </div>
     <div class="row">
@@ -292,8 +301,8 @@ details[open] summary { margin-bottom: 16px }
       <p id="reverseHint" class="muted"></p>
       <div id="reverseAction"></div>
       <div class="fields">
-        <label><span data-i="reverseDefault"></span><select id="reverseModel"></select></label>
-        <label id="effortField" hidden><span data-i="thinkingLevel"></span><select id="reverseEffort"></select></label>
+        <label><span data-i="reverseDefault"></span><span class="select-wrap"><select id="reverseModel"></select></span></label>
+        <label id="effortField" hidden><span data-i="thinkingLevel"></span><span class="select-wrap"><select id="reverseEffort"></select></span></label>
       </div>
       <div class="row" id="reverseCustom" hidden>
         <input id="reverseModelId" class="grow" maxlength="120" placeholder="gemini-4-neon-xhigh">
@@ -642,7 +651,9 @@ function drawFields() {
         select.append(option);
       }
       select.onchange = () => save({ advanced: { [key]: key === "live_order" ? select.value : (select.value === emptyChoice(key) ? null : select.value) } });
-      field.append(select);
+      const wrap = node("span", null, "select-wrap");
+      wrap.append(select);
+      field.append(wrap);
       container.append(field);
     }
   }
@@ -1116,7 +1127,7 @@ $("language").onclick = () => save({ advanced: { ui_language: zh ? "en" : "zh-CN
 document.documentElement.classList.toggle("dark", Boolean(window.matchMedia?.("(prefers-color-scheme: dark)").matches));
 translate();
 request("ui/initialize", {
-  protocolVersion: "2026-01-26", appInfo: { name: "antigravity-codex-pair", version: "2.2.0" }, appCapabilities: {},
+  protocolVersion: "2026-01-26", appInfo: { name: "antigravity-codex-pair", version: "2.2.1" }, appCapabilities: {},
 }, 15000).then(host => {
   context(host.hostContext);
   connected = true;

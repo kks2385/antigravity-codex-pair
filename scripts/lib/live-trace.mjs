@@ -8,15 +8,18 @@ const lifetime = 30 * 60_000;
 const maxTraces = 32;
 const maxText = 800;
 const limits = { prompt: 4000, steer: 1600, agentMessage: 16_000 };
-const eventBudget = 256 * 1024;
+const eventLimit = 500;
+const eventBudget = 1024 * 1024;
 const patchLimit = 64 * 1024;
 const transcriptTailLimit = 512 * 1024;
+const transcriptScanLimit = 4 * 1024 * 1024;
 const validId = id => typeof id === "string" && /^[\w-]{1,128}$/.test(id);
 const validConvId = id => typeof id === "string" &&
   (/^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/i.test(id) || /^v1(?:\/[\w-]{1,160}){3}$/.test(id));
 const active = row => row.status === "running" || row.status === "starting";
 const recentFirst = (a, b) => Number(active(b)) - Number(active(a)) || (b.started_at || 0) - (a.started_at || 0);
 const types = new Set(["reasoning", "commandExecution", "fileChange", "agentMessage", "plan", "exitedReviewMode"]);
+const messagePhases = new Set(["commentary", "partial_answer", "final_answer"]);
 export const liveDeltas = new Map([
   ["item/agentMessage/delta", "agentMessage"],
   ["item/reasoning/summaryTextDelta", "reasoning"],
@@ -184,19 +187,27 @@ export function createLiveTrace({ pluginDataDir = pluginData, jobId, mode, title
     try {
       const visible = [], replies = new Map();
       for (const e of events.values()) {
+        let key;
         if (e.type === "agentMessage") {
-          const key = e.truncated ? e.fullKey ?? e.seq : e.text.trim();
-          if (replies.has(key) && (e.review || replies.get(key))) continue;
-          replies.set(key, e.review);
+          key = e.truncated ? e.fullKey ?? e.seq : e.text.trim();
+          const previous = replies.get(key);
+          if (previous && (e.review || previous.review)) {
+            // Merge only the snapshot. A streamed duplicate can still change.
+            previous.review = true;
+            previous.phase ??= e.phase;
+            continue;
+          }
         }
         const limit = limits[e.type] ?? maxText;
         const text = clean(e.text).replace(/[\uD800-\uDBFF]$/, "");
         const shown = prefix(text, limit);
         visible.push({
           seq: e.seq, type: e.type, at: e.at, status: e.status, exit_code: e.exit_code,
+          phase: e.phase, review: e.review,
           text: shown, truncated: e.truncated || shown.length < text.length || undefined,
-          output: outputTail(e, clean),
+          output: e.output ?? outputTail(e, clean),
         });
+        if (key !== undefined) replies.set(key, visible.at(-1));
       }
       updateJsonFile(file, () => ({
         ...state, updated_at: lastWrite, title: prefix(clean(title), 120),
@@ -216,7 +227,7 @@ export function createLiveTrace({ pluginDataDir = pluginData, jobId, mode, title
   }
   function event(id, type) {
     if (!events.has(id)) {
-      events.set(id, { seq: ++seq, type, at: Date.now(), status: "running", text: "", bytes: 0 });
+      events.set(id, { id, seq: ++seq, type, at: Date.now(), status: "running", text: "", bytes: 0 });
     }
     return events.get(id);
   }
@@ -232,19 +243,49 @@ export function createLiveTrace({ pluginDataDir = pluginData, jobId, mode, title
   }
   function bound(e) {
     bytes -= e.bytes;
-    e.bytes = Buffer.byteLength(e.text) + Buffer.byteLength(e.rawOutput ?? "");
+    if ((e.type === "reasoning" || e.type === "plan") && !e.text.trim()) {
+      if (e.status !== "running" || e.type === "plan") {
+        events.delete(e.id);
+        return;
+      }
+      e.text = "";
+    }
+    if (e.status !== "running" && e.rawOutput !== undefined) {
+      e.output = outputTail(e, clean);
+      delete e.rawOutput;
+    }
+    e.bytes = Buffer.byteLength(e.text) + Buffer.byteLength(e.output ?? e.rawOutput ?? "");
     bytes += e.bytes;
-    while (events.size > 60 || bytes > eventBudget) {
+    // Reclaim completed output tails before sacrificing any steps.
+    if (bytes > eventBudget) {
+      for (const item of events.values()) {
+        if (!item.output) continue;
+        const size = Buffer.byteLength(item.output);
+        bytes -= size;
+        item.bytes -= size;
+        delete item.output;
+        if (bytes <= eventBudget) break;
+      }
+    }
+    // A transient "Thinking…" must not evict the oldest real step at the limit.
+    let count = events.size;
+    if (count > eventLimit) {
+      for (const item of events.values()) {
+        if (item.type !== "reasoning" || item.text) continue;
+        if (events.size > 2 * eventLimit) events.delete(item.id);
+        count--;
+      }
+    }
+    while (count > eventLimit || bytes > eventBudget) {
       let victim;
-      for (const entry of events) {
-        const item = entry[1];
-        if (item.status === "running" || item.type === "prompt" || item === e) continue;
-        victim ??= entry;
-        if (item.type !== "agentMessage" && item.type !== "steer") { victim = entry; break; }
+      for (const item of events.values()) {
+        if (item.status === "running" || item.type === "prompt") continue;
+        if (item.type !== "agentMessage" && item.type !== "steer") { victim = item; break; }
+        victim ??= item;
       }
       if (!victim) {
         // Only in-flight items remain. Preserve the existing steps and their identities.
-        if (events.size <= 60) {
+        if (count <= eventLimit) {
           bytes -= e.bytes;
           e.text = "";
           e.rawOutput = undefined;
@@ -252,10 +293,12 @@ export function createLiveTrace({ pluginDataDir = pluginData, jobId, mode, title
           e.truncated = true;
           break;
         }
-        victim = [...events].at(-1);
+        victim = e;
       }
-      events.delete(victim[0]);
-      bytes -= victim[1].bytes;
+      events.delete(victim.id);
+      bytes -= victim.bytes;
+      state.event_limit_reached ||= count > eventLimit;
+      count--;
       state.omitted_events++;
     }
   }
@@ -297,19 +340,19 @@ export function createLiveTrace({ pluginDataDir = pluginData, jobId, mode, title
     const review = item.type === "exitedReviewMode";
     if (review && (typeof item.review !== "string" || !item.review.trim())) return;
     const e = event(item.id ?? item.type, review ? "agentMessage" : item.type);
+    if (item.type === "agentMessage" && messagePhases.has(item.phase)) e.phase = item.phase;
     if (done) e.status = item.status === "rejected" ? "declined" :
       ["failed", "declined", "cancelled", "interrupted"].includes(item.status) ? item.status : "completed";
     switch (item.type) {
       case "reasoning":
-        if (Array.isArray(item.summary) && item.summary.length) setText(e, item.summary.join("\n"));
+        if (Array.isArray(item.summary)) {
+          const parts = item.summary.map(part => part?.type === "summary_text" ? part.text : part)
+            .filter(text => typeof text === "string" && text.trim());
+          if (parts.length) setText(e, parts.join("\n"));
+        }
         break;
       case "commandExecution":
         setText(e, item.command);
-        if (item.aggregatedOutput) {
-          e.rawOutput = "";
-          e.inKey = e.partialLine = false;
-          appendOutput(e, item.aggregatedOutput);
-        }
         if (Number.isInteger(item.exitCode)) e.exit_code = item.exitCode;
         break;
       case "fileChange": {
@@ -338,6 +381,11 @@ export function createLiveTrace({ pluginDataDir = pluginData, jobId, mode, title
       default:
         if (typeof item.text === "string" && item.text.trim()) setText(e, item.text);
     }
+    if ((item.type === "commandExecution" || item.type === "fileChange") && item.aggregatedOutput) {
+      e.rawOutput = "";
+      e.inKey = e.partialLine = false;
+      appendOutput(e, item.aggregatedOutput);
+    }
     bound(e);
     schedule();
   }
@@ -351,7 +399,15 @@ export function createLiveTrace({ pluginDataDir = pluginData, jobId, mode, title
   }
   flush();
   return {
-    record, protect,
+    record,
+    protect(value) {
+      protect(value);
+      // Unconfirmed steering can mark text private after a command finished.
+      for (const e of events.values()) if (e.output) {
+        e.output = Array.from(clean(e.output)).slice(-maxText).join("");
+        bound(e);
+      }
+    },
     forget() {
       ephemeral = true;
       clearTimeout(timer);
@@ -380,7 +436,9 @@ export function createLiveTrace({ pluginDataDir = pluginData, jobId, mode, title
       state.status = status;
       state.finished_at = Date.now();
       for (const e of events.values()) {
-        if (e.status === "running") e.status = status === "completed" && e.type !== "agentMessage" ? "interrupted" : status;
+        if (e.status !== "running") continue;
+        e.status = status === "completed" && e.type !== "agentMessage" ? "interrupted" : status;
+        bound(e);
       }
       if (usage) {
         const keys = ["inputTokens", "cachedInputTokens", "outputTokens", "reasoningOutputTokens", "totalTokens"];
@@ -437,6 +495,7 @@ function readDraft(root, id, withDiff = false) {
 }
 
 const liveTools = new Set(["codex_app_start", "codex_app_continue", "codex_app_review", "codex_app_wait", "codex_app_control"]);
+const liveServers = new Set(["antigravity-codex-pair_codex-app", "antigravity-codex-bridge_codex-app"]);
 const bindings = new Map();
 
 function parseObject(value) {
@@ -444,69 +503,142 @@ function parseObject(value) {
   try { return JSON.parse(value); } catch { return null; }
 }
 
-// Never scan arbitrary strings (including prompts, replies, tool inputs and shell stdout) for IDs.
-function matchTranscript(lines, accept) {
-  const calls = new Set();
+// Compact transcripts JSON-encode each argument separately. Full logs already
+// contain native values. Decode only fields belonging to the tool protocol.
+const scalar = value => typeof value === "string" && value.startsWith('"') ? parseObject(value) : value;
+function liveCall(name, value) {
+  const args = parseObject(value);
+  const wrapped = name === "call_mcp_tool";
+  const tool = wrapped ? scalar(args?.ToolName) : name;
+  if (!liveTools.has(tool)) return;
+  const server = scalar(args?.ServerName);
+  if ((wrapped || server !== undefined) && !liveServers.has(server)) return;
+  // A long launch prompt can truncate Arguments. The tool and server remain
+  // independently verifiable, but no value may be recovered from the fragment.
+  const params = wrapped ? parseObject(args.Arguments ?? args.ToolArguments ?? args.arguments) : args;
+  return { tool, server, job: scalar(params?.job_id), thread: scalar(params?.thread_id) };
+}
+
+const timeHeader = /^(?:Created At: \d{4}-\d\d-\d\dT[\d:.+Z-]+\r?\nCompleted At: \d{4}-\d\d-\d\dT[\d:.+Z-]+\r?\n){1,2}(?:Duration: [^\r\n]*\r?\n)?/;
+const receipt = /^(?:deep_link: codex:\/\/threads\/([\w-]+)\r?\n)?(?:draft_id: [^\r\n]*\r?\n)?(?:archive_status: [^\r\n]*\r?\n)?job_id: ([\w-]+)(?:\r?\n|$)(?:thread_id: ([\w-]+)(?:\r?\n|$))?/;
+const background = /^Created At: \d{4}-\d\d-\d\dT[\d:.+Z-]+\r?\nTool is running as a background task with task id: ([\w/-]+)\/task-(\d+)\r?\nTask Description: Called tool "call_mcp_tool" with arguments (\{[^\r\n]*\})(?:\r?\n|$)/;
+
+function matchTranscript(lines, conversationId, accept) {
+  const calls = new Map(), steps = new Map();
+  let single;
   function result(value) {
-    const data = parseObject(value);
-    accept(data?.structuredContent?.job_id ?? data?.structured_content?.job_id ?? data?.job_id);
+    const parsed = parseObject(value);
+    const data = parsed?.structuredContent ?? parsed?.structured_content ?? parsed;
+    if (data?.status !== "busy") accept(data?.job_id, data?.thread_id);
   }
   for (const line of lines) {
     const entry = parseObject(line);
-    if (entry?.type === "PLANNER_RESPONSE" && Array.isArray(entry.tool_calls)) {
-      for (const call of entry.tool_calls) {
-        const args = parseObject(call?.args ?? call?.arguments);
-        const wrapper = call?.name === "call_mcp_tool";
-        if (!liveTools.has(wrapper ? args?.ToolName : call?.name)) continue;
-        const params = wrapper ? parseObject(args.Arguments ?? args.ToolArguments ?? args.arguments ?? args) : args;
-        accept(params?.job_id);
+    // The host assigns a result step to every tool, including shell calls.
+    // Completion order can differ even across batches. Without step numbers
+    // only a single call immediately followed by its result is unambiguous.
+    const pending = steps.get(entry?.step_index) ?? single;
+    steps.delete(entry?.step_index);
+    single = undefined;
+    if (entry?.type === "PLANNER_RESPONSE") {
+      if ((entry.source && entry.source !== "MODEL") || !Array.isArray(entry.tool_calls)) continue;
+      for (const [index, call] of entry.tool_calls.entries()) {
+        const info = liveCall(call?.name, call?.args ?? call?.arguments);
+        if (!info) continue;
+        if (Number.isInteger(entry.step_index)) steps.set(entry.step_index + index + 1, info);
+        else if (entry.tool_calls.length === 1) single = info;
+        accept(info.job, info.thread);
         result(call.result ?? call.structuredContent);
-        if (call.id) calls.add(call.id);
+        if (call.id) calls.set(call.id, info);
       }
-    } else if (entry?.type === "GENERIC" || entry?.type === "TOOL_RESULT") {
-      const name = entry.tool_name ?? entry.toolName ?? entry.name;
-      const wrapped = name === "call_mcp_tool";
-      const tool = wrapped ? parseObject(entry.args)?.ToolName : name;
-      if (tool ? !liveTools.has(tool) : !calls.has(entry.tool_call_id)) continue;
+      continue;
+    }
+    if (entry?.type !== "GENERIC" && entry?.type !== "TOOL_RESULT") continue;
+    if (Object.hasOwn(entry, "exit_code") || entry.error) continue;
+    const name = entry.tool_name ?? entry.toolName ?? entry.name;
+    const text = typeof entry.content === "string" ? entry.content : "";
+    const body = text.replace(timeHeader, "");
+    if (name != null || entry.tool_call_id != null) {
+      const info = name != null ? liveCall(name, entry.args) : calls.get(entry.tool_call_id);
+      if (!info) continue;
       result(entry);
       result(entry.result);
-      result(entry.content);
-      // The text form of a named bridge result has a fixed header before the reply.
-      if (typeof entry.content === "string") {
-        const header = /^(?:(?:deep_link|draft_id|archive_status): [^\r\n]*\r?\n)*job_id: ([\w-]+)(?:\r?\n|$)/.exec(entry.content);
-        if (header) accept(header[1]);
-      }
+      result(body || entry.content);
+      const header = receipt.exec(body);
+      if (header) accept(header[2], header[3] ?? header[1]);
+      continue;
+    }
+    if (!pending || entry.type !== "GENERIC" || (entry.source && entry.source !== "MODEL")) continue;
+    if (pending.tool === "codex_app_wait") {
+      const task = background.exec(text);
+      if (!task || task[1] !== conversationId || (entry.status && entry.status !== "RUNNING") ||
+          (entry.step_index != null && Number(task[2]) !== entry.step_index)) continue;
+      const info = liveCall("call_mcp_tool", task[3]);
+      if (info?.tool !== pending.tool || info.server !== pending.server || (pending.job && pending.job !== info.job) ||
+          (pending.thread && info.thread && pending.thread !== info.thread)) continue;
+      accept(info.job, info.thread ?? pending.thread);
+    } else if (pending.tool !== "codex_app_control" && body !== text && (!entry.status || entry.status === "DONE")) {
+      const header = receipt.exec(body);
+      if (!header?.[1] || header[1] !== header[3] || (pending.thread && pending.thread !== header[3]) ||
+          (pending.job && pending.job !== header[2])) continue;
+      accept(header[2], header[3]);
     }
   }
 }
 
-function conversationJobIds(id, knownIds, appDataDir) {
+function conversationJobIds(id, rows, appDataDir) {
   const root = path.join(appDataDir ?? desktopDataDir(process.env), "brain");
   const file = path.resolve(root, id, ".system_generated", "logs", "transcript.jsonl");
-  // Keep only confirmed associations to still-visible jobs, not transcript text.
-  for (const [key, ids] of bindings) {
-    for (const job of ids) if (!knownIds.has(job)) ids.delete(job);
-    if (!ids.size) bindings.delete(key);
+  // Cache only job IDs and file metadata, never transcript text.
+  for (const [key, cache] of bindings) {
+    for (const job of cache.checked) if (!rows.has(job)) {
+      cache.checked.delete(job);
+      cache.matched.delete(job);
+    }
+    if (!cache.checked.size) bindings.delete(key);
   }
-  const matched = bindings.get(file) ?? new Set();
-  if (!knownIds.size) return matched;
+  let cached = bindings.get(file);
   try {
     const stat = fs.lstatSync(file);
     if (!stat.isFile() || stat.nlink !== 1 ||
         path.relative(fs.realpathSync(root), fs.realpathSync(file)) !== path.relative(root, file)) return new Set();
-    const start = Math.max(0, stat.size - transcriptTailLimit);
-    const buf = Buffer.alloc(stat.size - start);
     const fd = fs.openSync(file, "r");
     try {
       const opened = fs.fstatSync(fd);
       if (opened.ino !== stat.ino || opened.dev !== stat.dev) return new Set();
-      const lines = buf.toString("utf8", 0, fs.readSync(fd, buf, 0, buf.length, start)).split("\n");
-      if (start) lines.shift();
-      matchTranscript(lines, job => { if (knownIds.has(job)) matched.add(job); });
-      if (matched.size) bindings.set(file, matched);
+      if (!cached || cached.ino !== opened.ino || cached.size > opened.size) {
+        cached = { ino: opened.ino, matched: new Set(), checked: new Set() };
+      }
+      const { matched, checked } = cached;
+      function scan(buf, start) {
+        const lines = buf.toString("utf8").split("\n");
+        if (start) lines.shift();
+        matchTranscript(lines, id, (job, thread) => {
+          const row = rows.get(job);
+          if (row && (thread == null || (validId(thread) && (!row.thread_id || row.thread_id === thread)))) matched.add(job);
+        });
+      }
+      let start = opened.size;
+      function previous() {
+        const buf = Buffer.alloc(Math.min(start, transcriptTailLimit));
+        start -= buf.length;
+        if (fs.readSync(fd, buf, 0, buf.length, start) !== buf.length) throw new Error("Transcript changed");
+        return buf;
+      }
+      const tail = previous();
+      scan(tail, start);
+      // Backfill once per unseen job. Join bytes before decoding so a chunk
+      // boundary cannot split a UTF-8 character, a JSON line or a call batch.
+      if (start && [...rows.keys()].some(job => !matched.has(job) && !checked.has(job))) {
+        const chunks = [tail];
+        while (start && opened.size - start < transcriptScanLimit) chunks.unshift(previous());
+        scan(Buffer.concat(chunks), start);
+      }
+      cached.size = opened.size;
+      cached.checked = new Set(rows.keys());
+      bindings.set(file, cached);
     } finally { fs.closeSync(fd); }
   } catch { /* A missing transcript cannot establish a new association. */ }
-  return matched;
+  return cached?.matched ?? new Set();
 }
 
 export function readLiveSnapshot(options = {}) {
@@ -518,8 +650,8 @@ export function readLiveSnapshot(options = {}) {
   for (const row of Array.isArray(feed) ? feed : []) {
     if (!validId(row?.job_id) || row.expires_at <= now || (active(row) && expired(row, now))) continue;
     // Only a successfully started trace can link to a draft. Never trust a requested feed ID.
-    const { job_id, title, mode, status, phase, started_at, elapsed_seconds } = row;
-    rows.set(job_id, { job_id, title, mode, status, phase, started_at, elapsed_seconds });
+    const { job_id, thread_id, title, mode, status, phase, started_at, elapsed_seconds } = row;
+    rows.set(job_id, { job_id, thread_id, title, mode, status, phase, started_at, elapsed_seconds });
   }
   for (const trace of traces(path.join(pluginDataDir, "live"))) {
     if (expired(trace, now)) continue;
@@ -530,7 +662,7 @@ export function readLiveSnapshot(options = {}) {
   }
   const scoped = conversationId !== undefined;
   if (scoped && !validConvId(conversationId)) rows.clear();
-  const mine = scoped && rows.size ? conversationJobIds(conversationId, new Set(rows.keys()), appDataDir) : new Set();
+  const mine = scoped && rows.size ? conversationJobIds(conversationId, rows, appDataDir) : new Set();
   for (const row of rows.values()) if (scoped && row.conversation_id === conversationId) mine.add(row.job_id);
   const rank = (a, b) => Number(mine.has(b.job_id)) - Number(mine.has(a.job_id)) || recentFirst(a, b);
   const jobs = [...rows.values()].sort(rank).map(row => ({
@@ -544,7 +676,8 @@ export function readLiveSnapshot(options = {}) {
     (scoped ? jobs.find(row => row.current_conversation) : jobs[0]);
   const trace = rows.get(selected?.job_id);
   const job = selected ? { ...selected, plan: trace.plan ?? [], files: trace.files ?? [],
-    events: trace.events ?? [], omitted_events: trace.omitted_events ?? 0, usage: trace.usage, usage_exact: trace.usage_exact } : null;
+    events: trace.events ?? [], omitted_events: trace.omitted_events ?? 0, event_limit_reached: trace.event_limit_reached,
+    usage: trace.usage, usage_exact: trace.usage_exact } : null;
   const draft = readDraft(pluginDataDir, job?.draft_id);
   const snapshot = { ...prefs, jobs, job, draft };
   const etag = createHash("sha256").update(JSON.stringify(snapshot)).digest("base64url").slice(0, 16);

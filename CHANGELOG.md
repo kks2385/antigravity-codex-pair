@@ -2,6 +2,20 @@
 
 All notable changes to **Codex Pair** (`antigravity-codex-pair`, formerly `antigravity-codex-bridge`) are documented in this file.
 
+## [2.2.1] - 2026-12-18
+
+### Improved
+
+- **Codex Live completion hierarchy**: Preserves `agentMessage.phase` (`commentary`, `partial_answer`, `final_answer`) and independent `review` flags across bidirectional deduplication, renders non-empty public reasoning summaries directly inline in a quieter secondary style, and collapses intermediate steps plus the completed plan into an expandable **Worked for … / 执行过程 · 用时 …** summary above the final response once a turn finishes with an unambiguous final result.
+- **Reading & scroll protection**: Auto-collapses and scrolls to the start of the final response when following a live run to completion, keeps the process expanded and preserves scroll position, focus and text selection if the user is reading earlier steps, and keeps manual toggle state across polls.
+- **Expandable long histories & retention**: Stopped storing empty completed `reasoning` and `plan` placeholders, released raw command output buffers after completion, raised trace retention to `500` real events / `1 MiB` (reclaiming oldest command outputs before dropping any step), and replaced the unclickable earlier-omitted notice on long running/unfolded timelines with a clickable **Show/Hide N earlier entries** fold (mutually exclusive with the completed process fold).
+- **Multi-turn switching & round labels**: Same-title tasks now display chronological round numbers with local start times (`Title (Turn 1 · HH:MM)` / `标题（第 1 轮 · HH:MM）`) instead of 8-character job IDs, newly started active turns in the current conversation auto-switch once without fighting manual switches back to earlier turns, and the task switcher remains visible whenever more than one task exists.
+
+### Fixed
+
+- **Conversation binding in real Antigravity transcripts**: Decodes per-field JSON-encoded `ToolName`, `ServerName` and `Arguments` in compact `transcript.jsonl` logs, pairs anonymous `GENERIC` dispatch receipts and background `codex_app_wait` rows strictly by planner step slots and trusted server names (rejecting shell `exit_code` outputs and prompt text references), and performs bounded backward backfill (up to `4 MiB`) on cold starts for transcripts larger than `512 KiB`.
+- **Dropdown chevron spacing**: Wrapped all 10 `<select>` controls across Codex Live and the MCP App console in a CSP-safe pure CSS `.select-wrap` with an inset `::after` chevron (`13px` from the right edge, `34px` text clearance, disabled opacity styling and synchronized `#jobsWrap` visibility).
+
 ## [2.2.0] - 2026-12-17
 
 ### Added
