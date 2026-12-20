@@ -1,5 +1,10 @@
 # Antigravity × Codex Pair
 
+[![Latest Release](https://img.shields.io/github/v/release/kks2385/antigravity-codex-pair?label=Release)](https://github.com/kks2385/antigravity-codex-pair/releases/latest)
+[![Total Downloads](https://img.shields.io/github/downloads/kks2385/antigravity-codex-pair/total?label=Downloads&color=brightgreen)](https://github.com/kks2385/antigravity-codex-pair/releases)
+[![CI](https://img.shields.io/github/actions/workflow/status/kks2385/antigravity-codex-pair/ci.yml?branch=main&label=CI)](https://github.com/kks2385/antigravity-codex-pair/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/github/license/kks2385/antigravity-codex-pair)](LICENSE)
+
 [简体中文](README.zh-CN.md) · [Recommended Workflow](examples/pm-codex-workflow.md) · [Install](#install-or-upgrade) · [Releases](https://github.com/kks2385/antigravity-codex-pair/releases) · [Changelog](CHANGELOG.md) · [MIT](LICENSE)
 
 > **Codex Pair** (`antigravity-codex-pair` · v2.2.1) — A bidirectional bridge between Antigravity and Codex: delegate tasks from Antigravity with a native **Codex Live** side pane, instant Codex Desktop thread links, mid-turn steering, and isolated Git draft diffs, or start and continue Antigravity Desktop conversations from Codex.
