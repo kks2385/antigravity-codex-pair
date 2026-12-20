@@ -3,9 +3,9 @@
 [![最新版本](https://img.shields.io/github/v/release/kks2385/antigravity-codex-pair?label=%E6%9C%80%E6%96%B0%E7%89%88%E6%9C%AC)](https://github.com/kks2385/antigravity-codex-pair/releases/latest)
 [![累计下载](https://img.shields.io/github/downloads/kks2385/antigravity-codex-pair/total?label=%E7%B4%AF%E8%AE%A1%E4%B8%8B%E8%BD%BD&color=brightgreen)](https://github.com/kks2385/antigravity-codex-pair/releases)
 [![CI 状态](https://img.shields.io/github/actions/workflow/status/kks2385/antigravity-codex-pair/ci.yml?branch=main&label=CI)](https://github.com/kks2385/antigravity-codex-pair/actions/workflows/ci.yml)
-[![开源协议](https://img.shields.io/github/license/kks2385/antigravity-codex-pair?label=%E5%8D%8F%E8%AE%AE)](LICENSE)
+[![协议: MITNC-1.0](https://img.shields.io/badge/%E5%8D%8F%E8%AE%AE-MITNC--1.0-red.svg)](LICENSE)
 
-[English](README.md) · [推荐协作方式](examples/pm-codex-workflow.zh-CN.md) · [安装与升级](#安装与升级) · [版本下载](https://github.com/kks2385/antigravity-codex-pair/releases) · [更新记录](CHANGELOG.md) · [MIT](LICENSE)
+[English](README.md) · [推荐协作方式](examples/pm-codex-workflow.zh-CN.md) · [安装与升级](#安装与升级) · [版本下载](https://github.com/kks2385/antigravity-codex-pair/releases) · [更新记录](CHANGELOG.md) · [MITNC-1.0](LICENSE)
 
 > **Codex Pair**（`antigravity-codex-pair` · v2.2.1）——连接 Antigravity 与 Codex 的双向协作桥：在 Antigravity 中委派任务，通过原生 **Codex Live** 侧栏实时查看进展或直达 Codex 桌面端追加指令，结合隔离 Git 草稿先审后写；也可在 Codex 中反向发起并续聊 Antigravity 桌面对话。
 
