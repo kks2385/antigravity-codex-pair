@@ -57,13 +57,15 @@ agy plugin install https://github.com/kks2385/antigravity-codex-pair
 & ([scriptblock]::Create((Invoke-RestMethod -UseBasicParsing -ErrorAction Stop -Uri 'https://raw.githubusercontent.com/kks2385/antigravity-codex-pair/main/scripts/install.ps1')))
 ```
 
+If Windows blocks a rename because the plugin directory is in use, the script backs up the directory and updates files in place. If a file is locked, disable Codex Pair in Antigravity or close Antigravity, then retry.
+
 **macOS / Linux · sh or bash, curl and Python 3** · [Review install.sh](https://github.com/kks2385/antigravity-codex-pair/blob/main/scripts/install.sh)
 
 ```sh
 script=$(curl -fsSL https://raw.githubusercontent.com/kks2385/antigravity-codex-pair/main/scripts/install.sh) && sh -c "$script"
 ```
 
-The installer checks the ZIP and root `plugin.json` in a temporary directory, backs up the current installation and restores it if the switch fails. It only replaces a nonempty directory if its manifest identifies Codex Pair. Save any local edits to plugin files before upgrading. The installer leaves `PLUGIN_DATA`, drafts and older plugins in place. Enable **Codex Pair** in **Customizations / Plugins** and reload Antigravity.
+The installer checks the ZIP and root `plugin.json` in a temporary directory, backs up the current installation and attempts to restore it if the update fails. It only replaces a nonempty directory if its manifest identifies Codex Pair. Save any local edits to plugin files before upgrading. The installer leaves `PLUGIN_DATA`, drafts and older plugins in place. Enable **Codex Pair** in **Customizations / Plugins** and reload Antigravity.
 
 To choose a version or install offline, save the script locally and pass these options to `.\install.ps1` or `sh install.sh`. A local ZIP takes precedence over the version. Use only trusted ZIPs.
 

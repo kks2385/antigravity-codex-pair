@@ -1,11 +1,11 @@
 import assert from "node:assert/strict";
-import { execFile, execFileSync } from "node:child_process";
+import { execFile, execFileSync, spawn } from "node:child_process";
 import { once } from "node:events";
 import fs from "node:fs";
 import http from "node:http";
 import path from "node:path";
 import test from "node:test";
-import { promisify } from "node:util";
+import { promisify, stripVTControlCharacters } from "node:util";
 import { fixture, identity, readJson, root } from "./fixture.mjs";
 
 const run = promisify(execFile);
@@ -91,6 +91,55 @@ function sentinel(folder) {
   return () => assert.equal(fs.readFileSync(file, "utf8"), "keep this draft");
 }
 
+function protectData({ target, dir, env }) {
+  const parent = path.dirname(target);
+  const checks = [env.PLUGIN_DATA, path.join(dir, ".gemini/antigravity/plugin_data", plugin),
+    path.join(dir, ".gemini/antigravity/plugin_data/antigravity-codex-pair"),
+    ...oldNames.map(old => path.join(parent, old))].map(sentinel);
+  return () => {
+    for (const check of checks) check();
+    assert.deepEqual(fs.readdirSync(parent).sort(), [...oldNames, plugin].sort());
+  };
+}
+
+// Windows keeps the child's current directory open. Optionally lock a file as well.
+async function withDirectoryLock({ target, env }, action, file = "") {
+  const child = spawn("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", `
+    $ErrorActionPreference = 'Stop'
+    if ($env:LOCK_FILE) { $lock = [IO.File]::Open($env:LOCK_FILE, 'Open', 'Read', 'None') }
+    [Console]::Write('ready')
+    [void][Console]::ReadLine()
+  `], { cwd: target, env: { ...env, LOCK_FILE: file }, windowsHide: true });
+  const closed = once(child, "close");
+  try {
+    const [ready] = await Promise.race([once(child.stdout, "data"), closed]);
+    assert.equal(ready?.toString(), "ready");
+    await action();
+  } finally {
+    child.stdin.end();
+    await closed;
+  }
+}
+
+function oldPlugin(target) {
+  fs.mkdirSync(path.join(target, "scripts/lib"), { recursive: true });
+  fs.writeFileSync(path.join(target, "scripts/lib/common.mjs"), "old code");
+  fs.writeFileSync(path.join(target, "plugin.json"), JSON.stringify({ name: plugin, version: "1.0.0" }));
+  fs.writeFileSync(path.join(target, "keys"), "obsolete");
+  fs.mkdirSync(path.join(target, "obsolete/empty"), { recursive: true });
+  fs.writeFileSync(path.join(target, "obsolete/old.bin"), Buffer.from([0, 255]));
+  // Both directions of a file/directory change across releases.
+  fs.writeFileSync(path.join(target, "assets"), "old file");
+  sentinel(path.join(target, "mcp_config.json"));
+}
+
+function snapshot(dir) {
+  return Object.fromEntries(fs.readdirSync(dir, { withFileTypes: true }).map(entry => {
+    const file = path.join(dir, entry.name);
+    return [entry.name, entry.isDirectory() ? snapshot(file) : fs.readFileSync(file)];
+  }));
+}
+
 test("offline installers", async t => {
   const zip = releases(t);
   const shell = findCommand("sh") || findCommand("bash");
@@ -108,11 +157,9 @@ test("offline installers", async t => {
     const name = path.basename(command);
     const setup = t => installer(t, command, ps, zip);
     await t.test(name + " installs the release, replaces stale files and leaves data and legacy plugins intact", async t => {
-      const { install, target, dir, env, events } = setup(t);
-      const parent = path.dirname(target);
-      const checks = [env.PLUGIN_DATA, path.join(dir, ".gemini/antigravity/plugin_data", plugin),
-        path.join(dir, ".gemini/antigravity/plugin_data/antigravity-codex-pair"),
-        ...oldNames.map(old => path.join(parent, old))].map(sentinel);
+      const f = setup(t);
+      const { install, target, events } = f;
+      const check = protectData(f);
       const output = await install();
       assert.match(output, /Customizations \/ Plugins/);
       for (const old of oldNames) assert(output.includes(old));
@@ -121,13 +168,118 @@ test("offline installers", async t => {
       for (const file of ["install.sh", "install.ps1"]) assert(!fs.existsSync(path.join(target, "scripts", file)));
       fs.writeFileSync(path.join(target, "obsolete"), "old");
       fs.writeFileSync(path.join(target, "plugin.json"), JSON.stringify({ name: plugin, version: "1.0.0" }));
-      await install();
+      assert.doesNotMatch(await install(), /updating files in place/i);
       assert.equal(readJson(path.join(target, "plugin.json")).version, identity.version);
       assert(!fs.existsSync(path.join(target, "obsolete")));
-      for (const check of checks) check();
-      assert.deepEqual(fs.readdirSync(parent).sort(), [...oldNames, plugin].sort());
+      check();
       assert.deepEqual(events(), []);
     });
+
+    if (ps) {
+      await t.test(name + " updates a busy directory in place and removes obsolete files and empty directories", async t => {
+        const f = setup(t);
+        const { target, install, dir } = f;
+        oldPlugin(target);
+        const check = protectData(f);
+        const clean = path.join(dir, "clean");
+        await install({ dir: clean });
+        await withDirectoryLock(f, async () => {
+          const output = await install();
+          assert.match(output, /updating files in place/i);
+          assert.deepEqual(snapshot(target), snapshot(clean));
+          check();
+        });
+      });
+
+      await t.test(name + " leaves the installation untouched if a locked file prevents backup", async t => {
+        const f = setup(t);
+        oldPlugin(f.target);
+        const before = snapshot(f.target);
+        await withDirectoryLock(f, () => assert.rejects(f.install(), /Could not back up the plugin/i),
+          path.join(f.target, "scripts/lib/common.mjs"));
+        assert.deepEqual(snapshot(f.target), before);
+        assert.deepEqual(fs.readdirSync(path.dirname(f.target)), [plugin]);
+      });
+
+      await t.test(name + " rolls back a failed stale file deletion and cleans up read-only backup copies", async t => {
+        const f = setup(t);
+        oldPlugin(f.target);
+        const file = path.join(f.target, "obsolete/old.bin");
+        fs.chmodSync(file, 0o444);
+        const before = snapshot(f.target);
+        try {
+          await withDirectoryLock(f, () => assert.rejects(f.install(), /In-place update failed/i));
+          assert.deepEqual(snapshot(f.target), before);
+          assert.equal(fs.statSync(file).mode & 0o200, 0);
+          assert.deepEqual(fs.readdirSync(path.dirname(f.target)), [plugin]);
+        } finally {
+          fs.chmodSync(file, 0o666);
+        }
+      });
+
+      for (const failRollback of [false, true]) {
+        const expected = failRollback ? "retains a complete backup if rollback is blocked" : "rolls back a partial update";
+        await t.test(name + " " + expected + " after an exclusive file lock", async t => {
+          const f = setup(t);
+          const { target, dir, install } = f;
+          oldPlugin(target);
+          const before = snapshot(target);
+          // FileShare.None also prevents backup reads. Acquire real locks in a disposable
+          // script after backup, stale removal and the installation of the root files.
+          const script = path.join(dir, "install.ps1");
+          const original = fs.readFileSync(path.join(scripts, "install.ps1"), "utf8");
+          const loop = "foreach ($name in $incoming.psbase.Keys) {";
+          assert(original.includes(loop));
+          fs.writeFileSync(script, original.replace(loop, () => loop + `
+            if ($name -eq 'scripts\\lib\\common.mjs') {
+                $lock = [IO.File]::Open((Join-Path $Target $name), 'Open', 'Read', 'None')
+                ${failRollback ? "$second = [IO.File]::Open((Join-Path $Target 'README.md'), 'Open', 'Read', 'None')" : ""}
+                Write-Host 'Exclusive lock acquired'
+            }`));
+          await withDirectoryLock(f, async () => {
+            await assert.rejects(install({ script }), error => {
+              assert.match(error.stdout, /updating files in place/i);
+              assert.match(error.stdout, /Exclusive lock acquired/);
+              // PowerShell 7 may wrap long errors onto lines prefixed with "|".
+              const message = stripVTControlCharacters(error.stderr).replace(/\r?\n\s*\|?\s*/g, " ");
+              assert.match(message, /close Antigravity/i);
+              const parent = path.dirname(target);
+              if (failRollback) {
+                const work = fs.readdirSync(parent).filter(name => name.startsWith(".codex-pair-"));
+                assert.equal(work.length, 1);
+                const backup = path.join(parent, work[0], "old");
+                assert(message.replace(/\s/g, "").includes(backup.replace(/\s/g, "")), message);
+                assert.deepEqual(snapshot(backup), before);
+              } else {
+                assert.match(message, /Restored the previous installation/i);
+                assert.deepEqual(snapshot(target), before);
+                assert.deepEqual(fs.readdirSync(parent), [plugin]);
+              }
+              return true;
+            });
+          });
+        });
+      }
+
+      await t.test(name + " rejects a nested junction without writing through it", async t => {
+        const f = setup(t);
+        const { target, env, install } = f;
+        const keep = sentinel(env.PLUGIN_DATA);
+        const manifest = JSON.stringify({ name: plugin, version: "1.0.0" });
+        fs.mkdirSync(path.join(target, "scripts"), { recursive: true });
+        fs.writeFileSync(path.join(target, "plugin.json"), manifest);
+        const link = path.join(target, "scripts/lib");
+        fs.symlinkSync(env.PLUGIN_DATA, link, "junction");
+        await withDirectoryLock(f, async () => {
+          await assert.rejects(install(), /link or junction/i);
+          assert(fs.lstatSync(link).isSymbolicLink());
+          assert.equal(fs.readFileSync(path.join(target, "plugin.json"), "utf8"), manifest);
+          keep();
+          assert.deepEqual(fs.readdirSync(env.PLUGIN_DATA), ["draft.txt"]);
+          assert.deepEqual(fs.readdirSync(path.dirname(target)), [plugin]);
+        });
+      });
+    }
 
     await t.test(name + " refuses damaged or unsafe archives and protects the original installation", async t => {
       const { install, dir, env } = setup(t);

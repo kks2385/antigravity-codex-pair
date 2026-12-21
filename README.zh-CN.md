@@ -57,13 +57,15 @@ agy plugin install https://github.com/kks2385/antigravity-codex-pair
 & ([scriptblock]::Create((Invoke-RestMethod -UseBasicParsing -ErrorAction Stop -Uri 'https://raw.githubusercontent.com/kks2385/antigravity-codex-pair/main/scripts/install.ps1')))
 ```
 
+在 Windows 上，插件目录因被占用而无法重命名时，脚本会先备份整个目录，再逐个更新其中的文件。如果文件仍被占用，请在 Antigravity 中停用 Codex Pair 或关闭 Antigravity，然后重试。
+
 **macOS / Linux · 需要 sh 或 bash、curl 和 Python 3** · [查看 install.sh](https://github.com/kks2385/antigravity-codex-pair/blob/main/scripts/install.sh)
 
 ```sh
 script=$(curl -fsSL https://raw.githubusercontent.com/kks2385/antigravity-codex-pair/main/scripts/install.sh) && sh -c "$script"
 ```
 
-脚本会在临时目录中解压并校验 ZIP，检查根目录下的 `plugin.json`。如果目标目录非空，脚本会先确认其中安装的是 Codex Pair，再备份并替换整个目录。切换失败时，脚本会自动还原旧版。请提前另存对插件文件的本地修改。脚本会保留 `PLUGIN_DATA`、草稿和旧插件目录。安装完成后，请在 **Customizations / Plugins** 中启用 **Codex Pair**，然后重新加载 Antigravity。
+脚本会在临时目录中解压并校验 ZIP，检查根目录下的 `plugin.json`。如果目标目录非空，脚本会先确认其中安装的是 Codex Pair，再备份并更新插件。更新失败时，脚本会尝试还原旧版。请提前另存对插件文件的本地修改。脚本会保留 `PLUGIN_DATA`、草稿和旧插件目录。安装完成后，请在 **Customizations / Plugins** 中启用 **Codex Pair**，然后重新加载 Antigravity。
 
 如需指定版本或离线安装，可将脚本保存到本地，在 `.\install.ps1` 或 `sh install.sh` 后加上以下参数。指定本地 ZIP 后，脚本会优先使用该文件并跳过下载。请只使用来源可信的安装包。
 

@@ -21,16 +21,22 @@ function Get-LocalPath([string]$Path) {
     return $full.TrimEnd([IO.Path]::DirectorySeparatorChar)
 }
 
+function Assert-NoLinks([string]$Path) {
+    for ($item = [IO.DirectoryInfo]::new($Path); $item; $item = $item.Parent) {
+        # Attributes is -1 for a path that has not been created yet.
+        $attributes = $item.Attributes
+        if ([int]$attributes -ne -1 -and ($attributes -band [IO.FileAttributes]::ReparsePoint)) {
+            throw "Choose an installation path without links or junctions: $item"
+        }
+    }
+}
+
 function Assert-InstallTarget([string]$Path) {
     $dir = [IO.DirectoryInfo]::new($Path)
     if (!$dir.Parent -or $legacy -contains $dir.Name -or [IO.File]::Exists($Path)) {
         throw "Unsafe installation directory: $Path"
     }
-    for ($item = $dir; $item; $item = $item.Parent) {
-        if ($item.Exists -and ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
-            throw "Choose an installation path without links or junctions: $item"
-        }
-    }
+    Assert-NoLinks $Path
     $defaultData = Join-Path $profileDir ".gemini/antigravity/plugin_data"
     foreach ($data in $defaultData, $env:PLUGIN_DATA) {
         if (!$data) { continue }
@@ -47,6 +53,7 @@ function Assert-InstallTarget([string]$Path) {
 
 function Assert-PluginManifest([string]$Path) {
     $file = Join-Path $Path 'plugin.json'
+    Assert-NoLinks $file
     if (![IO.File]::Exists($file)) { throw "Missing plugin.json in $Path" }
     $json = [IO.File]::ReadAllText($file, [Text.UTF8Encoding]::new($false, $true))
     $manifest = ConvertFrom-Json -InputObject $json
@@ -54,6 +61,93 @@ function Assert-PluginManifest([string]$Path) {
         $manifest.name -isnot [string] -or $manifest.name -cne $plugin) {
         throw "Expected plugin.json with name '$plugin' in $Path"
     }
+}
+
+# Inspect one directory at a time so a junction is rejected before descending.
+# Parents precede children. Each relative path maps to whether it is a directory.
+function Get-InstallTree([string]$Root) {
+    $tree = [Collections.Specialized.OrderedDictionary]::new([StringComparer]::Ordinal)
+    $pending = [Collections.Generic.Stack[IO.DirectoryInfo]]::new()
+    $pending.Push([IO.DirectoryInfo]::new($Root))
+    while ($pending.Count) {
+        $dir = $pending.Pop()
+        Assert-NoLinks $dir.FullName
+        foreach ($item in $dir.GetFileSystemInfos()) {
+            if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) {
+                throw "Refusing to replace a link or junction: $($item.FullName)"
+            }
+            $isDirectory = $item -is [IO.DirectoryInfo]
+            $tree.Add($item.FullName.Substring($Root.Length + 1), $isDirectory)
+            if ($isDirectory) { $pending.Push($item) }
+        }
+    }
+    return $tree
+}
+
+function Add-InstallEntry($Source, $Destination, $Name, $IsDirectory, [switch]$Move) {
+    $from = [IO.Path]::Combine($Source, $Name)
+    $to = [IO.Path]::Combine($Destination, $Name)
+    Assert-NoLinks $from
+    Assert-NoLinks $to
+    if ($IsDirectory) { [void][IO.Directory]::CreateDirectory($to) }
+    elseif ($Move) { [IO.File]::Move($from, $to) }
+    else { [IO.File]::Copy($from, $to) }
+}
+
+function Remove-InstallEntry($Root, $Name, $IsDirectory) {
+    $path = [IO.Path]::Combine($Root, $Name)
+    Assert-NoLinks $path
+    if ($IsDirectory) { [IO.Directory]::Delete($path) }
+    else { [IO.File]::Delete($path) }
+}
+
+function Install-InPlace($Target, $Stage, $Backup, $Original, [ref]$KeepBackup) {
+    $retry = 'Disable Codex Pair in Antigravity or close Antigravity, then retry.'
+    $incoming = Get-InstallTree $Stage
+    # A file named "keys" would shadow the dictionary's Keys property.
+    $names = @($Original.psbase.Keys)
+    try {
+        [void][IO.Directory]::CreateDirectory($Backup)
+        foreach ($name in $names) {
+            Add-InstallEntry $Target $Backup $name $Original[$name]
+        }
+    } catch { throw "Could not back up the plugin. Installation unchanged. $retry $_" }
+
+    # Record only completed changes. A locked file that could not be removed
+    # is still the original and must not block restoration of other files.
+    $removed = [Collections.Generic.Stack[string]]::new()
+    $added = [Collections.Generic.Stack[string]]::new()
+    $KeepBackup.Value = $true
+    try {
+        # Remove stale entries and file/directory conflicts, children first.
+        [array]::Reverse($names)
+        foreach ($name in $names) {
+            if ($incoming[$name] -eq $Original[$name]) { continue }
+            Remove-InstallEntry $Target $name $Original[$name]
+            $removed.Push($name)
+        }
+        foreach ($name in $incoming.psbase.Keys) {
+            if ($Original[$name] -eq $incoming[$name]) {
+                if ($incoming[$name]) { continue }
+                Remove-InstallEntry $Target $name $false
+                $removed.Push($name)
+            }
+            # Same-volume moves avoid leaving partially copied files on failure.
+            Add-InstallEntry $Stage $Target $name $incoming[$name] -Move
+            $added.Push($name)
+        }
+    } catch {
+        $failure = "Could not update '$name'. $_"
+        try {
+            foreach ($name in $added) { Remove-InstallEntry $Target $name $incoming[$name] }
+            foreach ($name in $removed) { Add-InstallEntry $Backup $Target $name $Original[$name] }
+        } catch {
+            throw "In-place update and rollback failed. Recover the previous installation from '$Backup'. $retry $failure Could not restore '$name'. $_"
+        }
+        $KeepBackup.Value = $false
+        throw "In-place update failed. Restored the previous installation. $retry $failure"
+    }
+    $KeepBackup.Value = $false
 }
 
 function Assert-DownloadUrl([uri]$Url) {
@@ -144,7 +238,9 @@ $work = Join-Path $parent ('.codex-pair-' + [guid]::NewGuid().ToString('N'))
 $stage = Join-Path $work 'new'
 $backup = Join-Path $work 'old'
 [void][IO.Directory]::CreateDirectory($stage)
-$installed = $false
+$moved = $false
+$inPlace = $false
+$keepBackup = $false
 try {
     if ($ZipPath) { $zip = Get-LocalPath $ZipPath } else {
         $zip = Join-Path $work 'release.zip'
@@ -153,15 +249,46 @@ try {
     Expand-PluginZip $zip $stage
     # Recheck just before replacing anything, as the download may take time.
     Assert-InstallTarget $target
-    if ([IO.Directory]::Exists($target)) { [IO.Directory]::Move($target, $backup) }
-    [IO.Directory]::Move($stage, $target)
-    $installed = $true
+    if ([IO.Directory]::Exists($target)) {
+        $original = Get-InstallTree $target
+        try {
+            [IO.Directory]::Move($target, $backup)
+            $moved = $true
+        } catch [IO.IOException], [UnauthorizedAccessException] {
+            # Win32 access denied, sharing violation or lock violation only.
+            $cause = $_.Exception.GetBaseException()
+            if (($cause -isnot [UnauthorizedAccessException] -and ($cause.HResult -band 0xffff) -notin 5, 32, 33) -or
+                ![IO.Directory]::Exists($target) -or [IO.Directory]::Exists($backup)) { throw }
+            Write-Warning "Plugin directory in use or access denied. Backing up and updating files in place."
+            $inPlace = $true
+        }
+    }
+    if ($inPlace) {
+        Install-InPlace $target $stage $backup $original ([ref]$keepBackup)
+    } else {
+        [IO.Directory]::Move($stage, $target)
+        $moved = $false
+    }
 } finally {
-    if (!$installed -and [IO.Directory]::Exists($backup)) {
+    if ($moved) {
         try { [IO.Directory]::Move($backup, $target) }
         catch { throw "Could not restore the previous installation. Recover it from $backup. $_" }
     }
-    [IO.Directory]::Delete($work, $true)
+    if (!$keepBackup) {
+        try {
+            # File.Copy preserves read-only flags. Clear them only on disposable copies.
+            if ($inPlace) {
+                foreach ($name in $original.psbase.Keys) {
+                    $copy = [IO.FileInfo]::new([IO.Path]::Combine($backup, $name))
+                    if ($copy.Exists -and $copy.IsReadOnly) {
+                        Assert-NoLinks $copy.FullName
+                        $copy.IsReadOnly = $false
+                    }
+                }
+            }
+            [IO.Directory]::Delete($work, $true)
+        } catch { Write-Warning "Could not remove the temporary directory $work. $_" }
+    }
 }
 
 Write-Host "Installed $plugin in $target"
