@@ -1,0 +1,63 @@
+name: Bug 反馈 / Bug Report
+description: 反馈安装失败、运行报错、界面异常或桥接行为不符预期 / Report an installation issue, runtime error, or unexpected behavior
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        感谢反馈！提交前请先在插件目录运行 `node scripts/codex-app-mcp.mjs --doctor --json` 以便快速定位环境问题。  
+        **隐私提醒**：请勿在内容中粘贴个人 Token、私有代码正文或敏感本地路径。
+
+  - type: dropdown
+    id: area
+    attributes:
+      label: 问题所属模块 / Area
+      options:
+        - 安装与升级 / Install & Upgrade
+        - Antigravity → Codex（正向委派 / Forward bridge）
+        - Codex → Antigravity（反向调用 / Reverse bridge）
+        - 控制台 / Codex Live 侧栏 UI
+        - 隔离 Git 草稿 / Isolated Git Drafts
+        - 其他 / Other
+    validations:
+      required: true
+
+  - type: dropdown
+    id: os
+    attributes:
+      label: 操作系统 / Operating System
+      options:
+        - Windows
+        - macOS
+        - Linux
+        - WSL
+    validations:
+      required: true
+
+  - type: input
+    id: versions
+    attributes:
+      label: 插件与环境版本 / Plugin & Environment Versions
+      placeholder: "例如：Codex Pair v2.2.1 · Node v22.14.0 · Codex CLI 0.x"
+    validations:
+      required: true
+
+  - type: textarea
+    id: description
+    attributes:
+      label: 问题描述与复现步骤 / What happened & how to reproduce
+      placeholder: |
+        1. 你执行了什么操作或指令
+        2. 实际发生了什么（可附错误提示）
+        3. 你期望的结果是什么
+    validations:
+      required: true
+
+  - type: textarea
+    id: doctor
+    attributes:
+      label: 体检输出（强烈建议提供） / Output of --doctor --json
+      description: 在插件目录执行 `node scripts/codex-app-mcp.mjs --doctor --json`（如含不想公开的用户名路径可先脱敏）。
+      render: json
+    validations:
+      required: false

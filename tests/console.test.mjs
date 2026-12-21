@@ -55,9 +55,12 @@ test("UI negotiation gates both discovery and invocation and an empty launch doe
     assert.deepEqual(snapshot.drafts, []);
     assert.equal(snapshot.reverse_status.registered, false);
     const { models, sources, revision } = snapshot.reverse_models;
-    assert.equal(revision, 1);
-    assert.equal(models.length, 28);
-    assert.equal(models.filter(m => m.visibility === "primary").length, 17);
+    assert.equal(revision, 2);
+    assert.equal(models.length, 32);
+    assert.equal(models.filter(m => m.visibility === "primary").length, 21);
+    const helium = models.filter(m => m.family === "gemini-helium");
+    assert.deepEqual(helium.map(m => m.id), ["low", "medium", "high", "xhigh"].map(level => "gemini-helium-" + level));
+    assert(helium.every(m => m.label === "Gemini Helium" && m.visibility === "primary" && m.default_effort === "high"));
     assert.equal(models.filter(m => m.kind === "orchestrator" && m.visibility === "reference").length, 2);
     assert(!models.some(m => /^(pro|flash|flash_lite)$/.test(m.id)));
     assert.equal(sources.remote_catalog.status, "not_loaded");

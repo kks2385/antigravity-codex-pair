@@ -41,11 +41,38 @@ See [Recommended Workflow for Antigravity × Codex Pair](examples/pm-codex-workf
 
 ## Install or upgrade
 
-Requirements: Antigravity Desktop with plugin support, Node.js 18 or later (20+ recommended), and a signed-in local Codex CLI (`@openai/codex`). Git is required for isolated drafts; the console requires MCP Apps support; native deep links require a registered Codex Desktop URL handler.
+Let active jobs finish before upgrading. Run the same command for a fresh install or an upgrade. It runs the installer from `main` and downloads the ZIP attached to the latest GitHub Release.
 
-1. Download `antigravity-codex-pair-2.2.1.zip` from [GitHub Releases](https://github.com/kks2385/antigravity-codex-pair/releases) (or clone/build from source). Create `~/.gemini/config/plugins/antigravity-codex-pair` (`%USERPROFILE%\.gemini\config\plugins\antigravity-codex-pair` on Windows).
-2. Extract the archive so `plugin.json` sits directly inside `antigravity-codex-pair`. Before upgrading, let active jobs finish and preserve existing plugin data (especially drafts and recovery files).
-3. Enable the plugin in **Customizations / Plugins**, reload Antigravity, and run the built-in health checks from the plugin directory:
+**Windows · PowerShell 5.1 or 7+** · [Review install.ps1](https://github.com/kks2385/antigravity-codex-pair/blob/main/scripts/install.ps1)
+
+```powershell
+& ([scriptblock]::Create((Invoke-RestMethod -UseBasicParsing -ErrorAction Stop -Uri 'https://raw.githubusercontent.com/kks2385/antigravity-codex-pair/main/scripts/install.ps1')))
+```
+
+**macOS / Linux · sh or bash, curl and Python 3** · [Review install.sh](https://github.com/kks2385/antigravity-codex-pair/blob/main/scripts/install.sh)
+
+```sh
+script=$(curl -fsSL https://raw.githubusercontent.com/kks2385/antigravity-codex-pair/main/scripts/install.sh) && sh -c "$script"
+```
+
+The installer checks the ZIP and root `plugin.json` in a temporary directory, backs up the current installation and restores it if the switch fails. It only replaces a nonempty directory if its manifest identifies Codex Pair. Save any local edits to plugin files before upgrading. The installer leaves `PLUGIN_DATA`, drafts and older plugins in place. Enable **Codex Pair** in **Customizations / Plugins** and reload Antigravity.
+
+To choose a version or install offline, save the script locally and pass these options to `.\install.ps1` or `sh install.sh`. A local ZIP takes precedence over the version. Use only trusted ZIPs.
+
+| Option | PowerShell | macOS / Linux |
+|---|---|---|
+| Release tag | `-Version v2.2.1` | `--version v2.2.1` |
+| Plugin directory | `-InstallDir PATH` | `--dir PATH` |
+| Local ZIP | `-ZipPath FILE` | `--zip FILE` |
+| Skip version and health checks | `-SkipDoctor` | `--skip-doctor` |
+
+For offline tests, set `CODEX_PAIR_RELEASES_API` to the local server's releases endpoint, such as `http://127.0.0.1:8080/releases`. The installer appends `/latest` or `/tags/<version>`.
+
+To **install manually**, back up any existing installation and download `antigravity-codex-pair-*.zip` from [GitHub Releases](https://github.com/kks2385/antigravity-codex-pair/releases). Extract it into the default plugin directory, `~/.gemini/config/plugins/antigravity-codex-pair` (`%USERPROFILE%\.gemini\config\plugins\antigravity-codex-pair` on Windows). Make sure `plugin.json` is directly inside that directory. Enable the plugin and reload Antigravity.
+
+**Running Codex Pair** requires Antigravity Desktop with plugin support, Node.js 18 or later (20+ recommended), and a signed-in local Codex CLI (`@openai/codex`). Git is required for isolated drafts. The console requires MCP Apps support and native deep links require a registered Codex Desktop URL handler.
+
+With Node.js available the installer runs the first two commands below. If a check fails, the installation stays in place. Review the output, check your Codex CLI sign-in and rerun the checks from the plugin directory. The third command returns JSON.
 
 ```sh
 node scripts/codex-app-mcp.mjs --version
@@ -155,13 +182,14 @@ You can add this guidance to your project instructions. Enabling the reverse bri
 Configure the default model for new Desktop conversations under **Advanced settings → Reverse bridge**:
 
 - **Automatic (no specific model)** stores `null` and sends `pro` for Desktop to route independently of the current Desktop picker.
-- The primary picker lists **Gemini 4 Neon / Carbon / Hydrogen** and **Claude Opus 5.5 / Sonnet 5.5**. A newly discovered ID earns **Bridge verified** only when the initial reply in a new conversation reports the exact requested ID.
+- The primary picker lists **Gemini Neon, Gemini Carbon, Gemini Hydrogen, Gemini Helium, Claude Opus 5.5 and Claude Sonnet 5.5**. Earlier names such as `Gemini 4 Neon` still work. A newly discovered ID earns **Bridge verified** only when the initial reply in a new conversation reports the exact requested ID.
 - Enterprise models, Orchestrator and other discoveries stay collapsed behind **Show enterprise and other reference models** (toggled locally with zero extra requests). Actual access depends on plan and administrator policy; see the [model guide](https://antigravity.google/docs/models.md) and [enterprise model identifiers and levels](https://antigravity.google/docs/business/models/).
 
 When invoking `antigravity_start`, pass English or Chinese names and thinking levels in `model` and optional `effort` (prompt text is never scanned):
 
 | `antigravity_start` arguments | Request sent to Desktop |
 |---|---|
+| `"model": "Helium"` or `"model": "氦"` | `gemini-helium-high` (defaults to `high`) |
 | `"model": "Neon Extra"` or `"model": "Neon 超高"` | `gemini-4-neon-xhigh` |
 | `"model": "Carbon high"` | `gemini-4-carbon-high` (Carbon lists `low`, `medium`, `high`) |
 | `"model": "Claude Opus 5.5"` | `claude-opus-5-5-medium` (uses catalog default and adds a notice) |
@@ -231,7 +259,7 @@ node --test
 node scripts/pack-release.mjs --check
 ```
 
-- **Release check**: Re-reads `dist/antigravity-codex-pair-2.2.1.zip` to verify all 30 runtime files, decompression, CRC32, JSON manifests and privacy constraints (excluding tests, build/patrol scripts, CI and local state).
+- **Release check**: Re-reads `dist/antigravity-codex-pair-2.2.1.zip` to verify all 30 runtime files, decompression, CRC32, JSON manifests and privacy constraints (excluding tests, installation, build and patrol scripts, CI and local state).
 - **Scheduled model patrol**: A repository GitHub Actions workflow checks four public Antigravity sources every Monday and Thursday at 02:17 UTC (plus manual runs) and maintains a single marked review issue. Maintainers review changes, update `catalog/reverse-models.json` and increment `revision`. Run `node scripts/check-reverse-models.mjs` locally for a read-only report.
 
 See also: [Recommended workflow](examples/pm-codex-workflow.md) · [Agent usage rules](rules/AGENTS.md)

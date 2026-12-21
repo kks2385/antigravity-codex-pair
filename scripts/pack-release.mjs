@@ -17,7 +17,7 @@ const files = [
   "sidecars/live/sidecar.json", "sidecars/live/main.mjs", "sidecars/live/index.html",
   "examples/pm-codex-workflow.md", "examples/pm-codex-workflow.zh-CN.md",
 ];
-const forbidden = /^(?:scripts\/(?:(?:pack-release|check-reverse-models)\.mjs$|\.bridge-)|(?:tests|\.github|\.git|dist)\/|\.gitignore$)/;
+const forbidden = /^(?:scripts\/(?:(?:pack-release|check-reverse-models)\.mjs$|install\.(?:ps1|sh)$|\.bridge-)|(?:tests|\.github|\.git|dist)\/|\.gitignore$)/;
 const LOCAL = 0x04034b50;
 const CENTRAL = 0x02014b50;
 const END = 0x06054b50;

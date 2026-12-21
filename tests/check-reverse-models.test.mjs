@@ -7,21 +7,27 @@ const baseline = JSON.parse(fs.readFileSync(new URL("../catalog/reverse-models.j
 const fence = "`".repeat(3);
 function fixture(overrides = {}) {
   const data = {
-    "/api/releases.json": JSON.stringify({latest:{models:{version:"gemini-4-neon"}}}),
+    "/api/releases.json": JSON.stringify({latest:{models:{version:"gemini-helium"}}}),
     "/docs/models.md": [
       "| Model | Free & Google AI Plus | Google AI Pro | Google AI Ultra | Enterprise |",
       "| --- | --- | --- | --- | --- |",
-      "| ![](/assets/icon.png)[Gemini 4 Neon](/blog/neon) | ❌ | ✅† | ✅ | ✅ |",
+      "| ![](/assets/icon.png)[Gemini Helium](/blog/helium) | ✅ | ✅ | ✅ | ✅ |",
+      "| ![](/assets/icon.png)[Gemini Neon](/blog/neon) | ❌ | ✅† | ✅ | ✅ |",
+      "| Gemini Carbon | ❌ | ✅ | ✅ | ✅ |",
+      "| Gemini Hydrogen | ✅ | ✅ | ✅ | ✅ |",
+      "| Gemini Argon | ❌ | ❌ | ❌ | ✅ |",
       "| ![](/assets/icon.png)Claude Opus 5.5 (thinking)** | ❌ | ✅ | ✅ | ✅ |",
       "| [Orchestrator](/models) | ❌ | ✅ | ✅ | ✅ |",
       "", "This is a partial list.",
     ].join("\r\n"),
     "/docs/cli/headless.md": [
-      fence+"bash","agy models",fence,fence+"plaintext","gemini-4-neon-xhigh   Neon (XHigh)",
+      fence+"bash","agy models",fence,fence+"plaintext","gemini-helium-high   Helium (High)",
+      "gemini-4-neon-xhigh   Neon (XHigh)",
       "gemini-pro-orchestrator    Orchestrator (Carbon)","...",fence,"unrelated-123   Elsewhere"
     ].join("\n"),
     "/docs/business/models/": [
       "<script>fake</script><table><tr><td><code>gemini-4-carbon</code></td></tr>",
+      "<tr><td><code>gemini-helium</code></td></tr>",
       "<tr><td><code>claude-opus-5-5-&lt;level&gt;</code></td></tr></table>",
       "<p>Available at three thinking levels (&lt;level&gt;): low, medium (default), high.</p>",
     ].join(""),

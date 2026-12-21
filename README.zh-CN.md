@@ -41,11 +41,38 @@
 
 ## 安装与升级
 
-环境要求：支持插件的 Antigravity 桌面端、Node.js 18 或更高版本（建议 20 以上），以及已在本机登录的 Codex CLI（`@openai/codex`）。隔离草稿需要 Git；控制台需要客户端支持 MCP Apps；从链接直接跳转线程需要 Codex 桌面应用已注册 URL 处理程序。
+首次安装和升级使用同一条命令。升级前请先等待运行中的任务结束。以下命令会执行仓库 `main` 分支上的安装脚本，从 GitHub Releases 下载最新版本的 ZIP 附件。
 
-1. 从 [GitHub Releases](https://github.com/kks2385/antigravity-codex-pair/releases) 下载 `antigravity-codex-pair-2.2.1.zip`（或自行克隆/打包）。新建 `~/.gemini/config/plugins/antigravity-codex-pair` 目录（Windows 为 `%USERPROFILE%\.gemini\config\plugins\antigravity-codex-pair`）。
-2. 将压缩包解压到该目录，确保 `plugin.json` 直接位于 `antigravity-codex-pair` 根目录。升级前请先等待运行中的任务结束，并保留插件数据目录（尤其是未应用的草稿与恢复文件）。
-3. 在 Antigravity 的 **Customizations / Plugins** 中启用插件并重新加载 Antigravity，然后进入插件目录运行体检命令：
+**Windows · PowerShell 5.1 或 7 及以上版本** · [查看 install.ps1](https://github.com/kks2385/antigravity-codex-pair/blob/main/scripts/install.ps1)
+
+```powershell
+& ([scriptblock]::Create((Invoke-RestMethod -UseBasicParsing -ErrorAction Stop -Uri 'https://raw.githubusercontent.com/kks2385/antigravity-codex-pair/main/scripts/install.ps1')))
+```
+
+**macOS / Linux · 需要 sh 或 bash、curl 和 Python 3** · [查看 install.sh](https://github.com/kks2385/antigravity-codex-pair/blob/main/scripts/install.sh)
+
+```sh
+script=$(curl -fsSL https://raw.githubusercontent.com/kks2385/antigravity-codex-pair/main/scripts/install.sh) && sh -c "$script"
+```
+
+脚本会在临时目录中解压并校验 ZIP，检查根目录下的 `plugin.json`。如果目标目录非空，脚本会先确认其中安装的是 Codex Pair，再备份并替换整个目录。切换失败时，脚本会自动还原旧版。请提前另存对插件文件的本地修改。脚本会保留 `PLUGIN_DATA`、草稿和旧插件目录。安装完成后，请在 **Customizations / Plugins** 中启用 **Codex Pair**，然后重新加载 Antigravity。
+
+如需指定版本或离线安装，可将脚本保存到本地，在 `.\install.ps1` 或 `sh install.sh` 后加上以下参数。指定本地 ZIP 后，脚本会优先使用该文件并跳过下载。请只使用来源可信的安装包。
+
+| 用途 | PowerShell | macOS / Linux |
+|---|---|---|
+| 指定版本 | `-Version v2.2.1` | `--version v2.2.1` |
+| 指定插件安装目录 | `-InstallDir 路径` | `--dir 路径` |
+| 使用本地 ZIP | `-ZipPath 文件路径` | `--zip 文件路径` |
+| 跳过版本检查和体检 | `-SkipDoctor` | `--skip-doctor` |
+
+离线测试时，可将环境变量 `CODEX_PAIR_RELEASES_API` 设为本地模拟服务的发布接口地址，例如 `http://127.0.0.1:8080/releases`。脚本会在地址末尾追加 `/latest` 或 `/tags/<版本标签>`。
+
+**手动安装**时，从 [GitHub Releases](https://github.com/kks2385/antigravity-codex-pair/releases) 下载 `antigravity-codex-pair-*.zip`，解压到脚本默认使用的 `~/.gemini/config/plugins/antigravity-codex-pair` 目录（Windows 为 `%USERPROFILE%\.gemini\config\plugins\antigravity-codex-pair`），确保 `plugin.json` 直接位于该目录下。手动升级前请先备份旧版，完成后启用插件并重新加载 Antigravity。
+
+**运行 Codex Pair** 需要支持插件的 Antigravity 桌面端、Node.js 18 或更高版本（建议 20 以上），以及已在本机登录的 Codex CLI（`@openai/codex`）。隔离草稿需要 Git，控制台需要客户端支持 MCP Apps，从链接直接跳转线程需要 Codex 桌面应用已注册 URL 处理程序。
+
+本机有 Node.js 时，安装脚本会自动运行下列前两条命令。若体检未通过，已安装的插件会保留。请根据输出检查 Codex CLI 登录状态等提示项，然后在插件目录中重新运行体检。第三条命令可输出 JSON 格式的结果。
 
 ```sh
 node scripts/codex-app-mcp.mjs --version
@@ -155,13 +182,14 @@ node scripts/codex-app-mcp.mjs --doctor --json
 在 **高级设置 → 反向调用** 中可设定新对话的默认模型：
 
 - 选择 **自动分配（未指定具体模型）** 会保存 `null`，桥接向 Desktop 发送 `pro` 路由（由服务端分配，不跟随桌面端界面当前选项）。
-- 常用模型默认展示 **Gemini 4 Neon / Carbon / Hydrogen** 以及 **Claude Opus 5.5 / Sonnet 5.5**；只有新对话首轮请求具体 ID 且最终回复精确命中时，新模型才会获得“桥接已验证”标记。
+- 常用模型包括 **Gemini Neon、Gemini Carbon、Gemini Hydrogen、Gemini Helium、Claude Opus 5.5 和 Claude Sonnet 5.5**。仍可使用 `Gemini 4 Neon` 等旧称。只有在新对话首轮指定具体模型 ID，且最终回复报告的 ID 与请求一致时，新模型才会获得“桥接已验证”标记。
 - 企业版模型、Orchestrator 及其他发现项默认折叠，勾选 **显示企业版及其他参考模型** 即可在本地展开（实际访问权限取决于账号套餐与管理员设置，见 [Antigravity 模型说明](https://antigravity.google/docs/models.md) 与 [企业版型号及档位](https://antigravity.google/docs/business/models/)）。
 
 在 Codex 中发起任务时，可以直接用中英文自然语言指定模型和思考等级（仅解析 `model` 与 `effort` 参数，不会从任务正文猜选）：
 
 | `antigravity_start` 参数示例 | 发给 Desktop 的模型 |
 |---|---|
+| `"model": "氦"` 或 `"model": "Helium"` | `gemini-helium-high`（默认高档） |
 | `"model": "Neon 超高"` 或 `"model": "Neon", "effort": "extra"` | `gemini-4-neon-xhigh` |
 | `"model": "Carbon 高"` | `gemini-4-carbon-high`（Carbon 当前支持低、中、高三档） |
 | `"model": "Claude Opus 5.5"` | `claude-opus-5-5-medium`（未指定等级时用目录默认档并写入 `notices`） |
@@ -231,7 +259,7 @@ node --test
 node scripts/pack-release.mjs --check
 ```
 
-- **发行包校验**：重新读取 `dist/antigravity-codex-pair-2.2.1.zip`，核对 30 个运行时文件清单、解压内容、CRC32、JSON 清单与隐私规则（自动排除测试、巡检脚本、打包脚本与本地状态）。
+- **发行包校验**：重新读取 `dist/antigravity-codex-pair-2.2.1.zip`，核对 30 个运行时文件清单、解压内容、CRC32、JSON 清单与隐私规则（自动排除测试、安装脚本、巡检脚本、打包脚本与本地状态）。
 - **模型目录定期巡检**：仓库内置 GitHub Actions 工作流于每周一、周四 UTC 02:17（北京时间 10:17）自动巡检四个官方公开数据源（也支持手动触发），有变化时只维护同一条带固定标记的审核 Issue，由维护者核对更新 `catalog/reverse-models.json` 并递增 `revision`。源码目录可执行 `node scripts/check-reverse-models.mjs` 查看只读巡检报告。
 
 另见：[Antigravity × Codex 推荐协作方式](examples/pm-codex-workflow.zh-CN.md) · [代理内置规则](rules/AGENTS.md)

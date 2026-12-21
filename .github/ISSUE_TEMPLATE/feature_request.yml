@@ -1,0 +1,27 @@
+name: 功能建议 / Feature Request
+description: 提出新功能想法、体验改进或协作流程建议 / Suggest an idea or improvement for Codex Pair
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: 你遇到的使用痛点或场景 / Problem or use case
+      placeholder: 简述你在日常协作中希望解决什么问题……
+    validations:
+      required: true
+
+  - type: textarea
+    id: proposal
+    attributes:
+      label: 期望的实现方式或效果 / Proposed solution
+      placeholder: 你希望插件如何工作或提供什么选项……
+    validations:
+      required: true
+
+  - type: textarea
+    id: context
+    attributes:
+      label: 补充说明 / Additional context
+      placeholder: 可选：参考案例、截图说明或相关讨论链接。
+    validations:
+      required: false

@@ -286,7 +286,7 @@ test("reverse model controls load cached options, persist actual variants and re
   assert.equal(select.value,"auto");
   assert.match(h.get("reverseModelInfo").textContent,/Desktop Pro.*不跟随/);
   const main = ["auto","family:gemini-4-neon","family:gemini-4-carbon","family:gemini-4-hydrogen",
-    "family:claude-opus-5-5","family:claude-sonnet-5-5","id:custom-verified","custom"];
+    "family:gemini-helium","family:claude-opus-5-5","family:claude-sonnet-5-5","id:custom-verified","custom"];
   assert.deepEqual(options(select),main);
   const toggle = h.get("showReference"), before = h.toolCalls().length;
   toggle.checked = true;
@@ -316,6 +316,10 @@ test("reverse model controls load cached options, persist actual variants and re
     await h.drain();
     await done;
   }
+  select.value = "family:gemini-helium";
+  await save(select.onchange,"gemini-helium-high");
+  assert.deepEqual(options(level),["low","medium","high","xhigh"]);
+  assert.equal(level.value,"high");
   select.value = "family:gemini-4-neon";
   await save(select.onchange,"gemini-4-neon-medium");
   assert(!h.get("effortField").hidden);

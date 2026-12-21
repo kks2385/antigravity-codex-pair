@@ -1,12 +1,12 @@
 {
   "schema_version": 1,
-  "revision": 1,
-  "updated_at": "2026-12-16",
+  "revision": 2,
+  "updated_at": "2026-12-21",
   "families": [
     {
       "family": "gemini-4-neon",
-      "label": "Gemini 4 Neon",
-      "aliases": ["Neon", "氖"],
+      "label": "Gemini Neon",
+      "aliases": ["Neon", "氖", "Gemini 4 Neon"],
       "kind": "model",
       "visibility": "primary",
       "plans": ["pro", "ultra", "enterprise"],
@@ -20,8 +20,8 @@
     },
     {
       "family": "gemini-4-carbon",
-      "label": "Gemini 4 Carbon",
-      "aliases": ["Carbon", "碳"],
+      "label": "Gemini Carbon",
+      "aliases": ["Carbon", "碳", "Gemini 4 Carbon"],
       "kind": "model",
       "visibility": "primary",
       "plans": ["pro", "ultra", "enterprise"],
@@ -34,8 +34,8 @@
     },
     {
       "family": "gemini-4-hydrogen",
-      "label": "Gemini 4 Hydrogen",
-      "aliases": ["Hydrogen", "氢"],
+      "label": "Gemini Hydrogen",
+      "aliases": ["Hydrogen", "氢", "Gemini 4 Hydrogen"],
       "kind": "model",
       "visibility": "primary",
       "plans": ["free", "plus", "pro", "ultra", "enterprise"],
@@ -45,6 +45,21 @@
         { "id": "gemini-4-hydrogen-medium", "effort": "medium" },
         { "id": "gemini-4-hydrogen-high", "effort": "high" },
         { "id": "gemini-4-hydrogen-xhigh", "effort": "xhigh" }
+      ]
+    },
+    {
+      "family": "gemini-helium",
+      "label": "Gemini Helium",
+      "aliases": ["Helium", "氦"],
+      "kind": "model",
+      "visibility": "primary",
+      "plans": ["free", "plus", "pro", "ultra", "enterprise"],
+      "default_effort": "high",
+      "variants": [
+        { "id": "gemini-helium-low", "effort": "low" },
+        { "id": "gemini-helium-medium", "effort": "medium" },
+        { "id": "gemini-helium-high", "effort": "high" },
+        { "id": "gemini-helium-xhigh", "effort": "xhigh" }
       ]
     },
     {
@@ -77,8 +92,8 @@
     },
     {
       "family": "gemini-4-argon",
-      "label": "Gemini 4 Argon",
-      "aliases": ["Argon", "氩"],
+      "label": "Gemini Argon",
+      "aliases": ["Argon", "氩", "Gemini 4 Argon"],
       "kind": "model",
       "visibility": "reference",
       "plans": ["enterprise"],

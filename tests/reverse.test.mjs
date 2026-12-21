@@ -14,6 +14,7 @@ import { desktopDataDir } from "../scripts/lib/reverse-transcript.mjs";
 import { resolveReverseModel, resolveModelSelection, validateCatalog } from "../scripts/lib/reverse-models.mjs";
 
 const baseline = () => readJson(path.join(root, "catalog/reverse-models.json"));
+const bundledCount = baseline().families.flatMap(f => f.variants).length;
 
 function config(f) {
   fs.mkdirSync(f.env.CODEX_HOME,{recursive:true});
@@ -334,6 +335,24 @@ test("model selection respects explicit IDs, default families, exact variants an
   assert.throws(() => resolveReverseModel({ catalog, model: "future-model" }), e => e.details.error_code === "effort_required");
 });
 
+test("Helium defaults to high and Gemini display names preserve existing wire IDs", () => {
+  const catalog = validateCatalog(baseline());
+  const pick = model => resolveModelSelection({catalog, model});
+  for (const name of ["Gemini Helium", "Helium", "氦"]) {
+    const row = pick(name);
+    assert.equal(row.model_requested, "gemini-helium-high");
+    assert.equal(row.effort_source, "catalog_default");
+    assert.match(row.notices[0], /Gemini Helium.*high/);
+  }
+  assert.equal(pick("氦超高").model_requested, "gemini-helium-xhigh");
+  assert.equal(pick("Helium low").model_requested, "gemini-helium-low");
+  for (const name of ["Neon", "Carbon", "Hydrogen", "Argon"]) {
+    const id = "gemini-4-" + name.toLowerCase() + "-high";
+    assert.equal(pick("Gemini " + name + " high").model_requested, id);
+    assert.equal(pick("Gemini 4 " + name + " high").model_requested, id);
+  }
+});
+
 test("display names, localized effort, ambiguity and unknown IDs are resolved without guessing", () => {
   const catalog = baseline();
   catalog.families.push({
@@ -434,7 +453,7 @@ test("Desktop applies saved preferences on new starts only and records the repor
     assert.equal(receipt.effort_source,"console_default");
     assert.deepEqual(receipt.usage,{input_tokens:101, cache_read_tokens:0, output_tokens:12});
     const catalog = await client.data("inspect",{action:"models"});
-    assert.equal(catalog.models.length,17);
+    assert.equal(catalog.models.length,21);
     assert.deepEqual(await forward.data("inspect",{action:"reverse_models"}),
       await client.data("inspect",{action:"models",include_reference:true}));
     assert.deepEqual(catalog.models.find(row => row.id === saved).sources, ["bundled","bridge_confirmed"]);
@@ -524,7 +543,8 @@ test("structured suggestions survive sidecar IPC only for specific failures and 
     const fail = model => data("start",{prompt:"sensitive question",model},{error:true});
     const ambiguous = await fail("Gemini 4");
     assert.equal(ambiguous.error_code,"ambiguous_model");
-    assert(ambiguous.candidates.includes("Gemini 4 Carbon"));
+    assert(ambiguous.candidates.includes("Gemini Carbon"));
+    assert(!ambiguous.candidates.includes("Gemini Helium"));
     assert.deepEqual((await fail("Carbon 超高")).supported_efforts,["low","medium","high"]);
     assert.equal(desktop.requests.length,0);
     for (const [message,expected,status] of [
@@ -606,7 +626,7 @@ test("catalog refresh validates complete snapshots, resists rollback and never r
   const app = path.join(f.dir, "app");
   const id = "gemini-4-neon-high";
   const remote = baseline();
-  remote.revision = 2;
+  remote.revision++;
   remote.families[0].default_effort = "high";
   remote.families.push({...remote.families[0],family:"future-new",label:"Future New",aliases:["Future"],
     variants:[{id:"future-new-high",effort:"high"}]});
@@ -641,7 +661,7 @@ test("catalog refresh validates complete snapshots, resists rollback and never r
     const reverse = await f.connect(true), forward = await f.connect();
     const query = args => forward.data("inspect",{action:"reverse_models",...args});
     const initial = await query({refresh:false,scan_history:false});
-    assert.equal(initial.models.length,28);
+    assert.equal(initial.models.length,bundledCount);
     assert(!fs.existsSync(catalog) && !fs.existsSync(marker));
     assert.equal(hits,0);
     desktop.writeTurn = ({line,prompt}) => {
@@ -665,7 +685,7 @@ test("catalog refresh validates complete snapshots, resists rollback and never r
       ["remote_catalog","bridge_confirmed","desktop_observed","agy_cli"]);
     assert.equal(fresh.models.find(r=>r.id==="future-new-high").label,"Future New");
     assert.equal(fresh.models.find(r=>r.id==="cli-only").visibility,"reference");
-    assert.equal(fresh.models.length,30);
+    assert.equal(fresh.models.length,bundledCount + 2);
     const cached = await query({});
     assert.deepEqual(cached.models,fresh.models);
     assert.equal(cached.sources.agy_cli.status,"cached");
@@ -694,7 +714,7 @@ test("catalog refresh validates complete snapshots, resists rollback and never r
     remote.families[0].default_effort = "low";
     remote.families[1].visibility = "hidden";
     fs.writeFileSync(cliResult,JSON.stringify({command:{data:{models:[{id:"future-new-high"},{id},{id:id.toUpperCase()},{id:"gemini-4-carbon-high"}]}}}));
-    for (const revision of [3,4]) {
+    for (const revision of [remote.revision,remote.revision + 1]) {
       page = JSON.stringify({...remote,revision});
       const result = await query({refresh:true});
       assert.equal(result.revision,revision);
@@ -721,11 +741,11 @@ test("offline console reads at most 30 recent compact log tails and handles a mi
   const initial = await query({refresh:true,scan_history:true});
   assert.equal(initial.sources.agy_cli.status,"not_installed");
   assert.equal(initial.sources.remote_catalog.status,"failed");
-  assert.equal(initial.models.length,28);
+  assert.equal(initial.models.length,bundledCount);
   const cache = path.join(f.env.PLUGIN_DATA,"reverse-models.json");
   fs.mkdirSync(f.env.PLUGIN_DATA,{recursive:true});
   fs.writeFileSync(cache,"{invalid cache");
-  assert.equal((await query({})).models.length,28);
+  assert.equal((await query({})).models.length,bundledCount);
   const logs = path.join(app,"brain");
   const step = (model, extra = {}) => JSON.stringify(responseStep("sensitive message",{model, ...extra})) + "\n";
   for (let i=0;i<31;i++) {
@@ -739,7 +759,7 @@ test("offline console reads at most 30 recent compact log tails and handles a mi
     fs.writeFileSync(path.join(dir,"transcript_full.jsonl"),step("full-only"));
     fs.utimesSync(file, 1700000000+i, 1700000000+i);
   }
-  assert.equal((await query({})).models.length,28);
+  assert.equal((await query({})).models.length,bundledCount);
   const result = await query({scan_history:true});
   const found = result.models.filter(r=>r.sources.includes("desktop_observed"));
   assert.equal(found.length,30);
