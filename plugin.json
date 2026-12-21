@@ -15,7 +15,7 @@
   "keywords": ["codex", "openai-codex", "gpt", "mcp", "mcp-apps", "code-review", "git-drafts", "pair-programming"],
   "suggestedPrompts": [
     "Open the Codex Pair console to show running tasks, quota and workflow settings.",
-    "Ask Codex to review my uncommitted changes and share the thread link as soon as it starts.",
+    "Ask Codex to review my uncommitted changes and show Codex Live while it runs.",
     "Plan a fix with Codex in an isolated Git draft. Show me the diff before applying changes."
   ]
 }
