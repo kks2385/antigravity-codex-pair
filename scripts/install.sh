@@ -2,7 +2,7 @@
 # Use Python's standard library for JSON, HTTPS and ZIPs, even without Node.js.
 set -eu
 
-plugin=antigravity-codex-pair
+plugin=codex-pair
 target=$HOME/.gemini/config/plugins/$plugin
 version=
 zip=
@@ -48,7 +48,7 @@ from zipfile import ZipFile
 
 _, plugin, directory, version, local_zip = sys.argv
 target = Path(os.path.abspath(directory))
-legacy = ("antigravity-codex-bridge", "codex-app-bridge")
+legacy = ("antigravity-codex-pair", "antigravity-codex-bridge", "codex-app-bridge")
 
 
 def check_manifest(folder):
@@ -61,7 +61,7 @@ def check_manifest(folder):
 def check_target():
     if target == target.parent or target.name.lower() in legacy or target.is_symlink():
         raise ValueError(f"Unsafe installation directory: {target}")
-    default_data = Path.home() / ".gemini" / "antigravity" / "plugin_data" / plugin
+    default_data = Path.home() / ".gemini" / "antigravity" / "plugin_data"
     dest = target.resolve()
     for data in (default_data, os.environ.get("PLUGIN_DATA")):
         if not data:
@@ -86,7 +86,7 @@ def download(path):
     url = api.rstrip("/") + "/" + route
     with fetch(url) as response:
         assets = [a for a in json.load(response)["assets"]
-                  if re.fullmatch(r"antigravity-codex-pair-[^/\\]+\.zip", a["name"])]
+                  if re.fullmatch(r"codex-pair-[^/\\]+\.zip", a["name"])]
     if len(assets) != 1 or not assets[0].get("browser_download_url"):
         raise ValueError(f"Expected one {plugin}-*.zip release asset at {url}")
     asset = assets[0]["browser_download_url"]

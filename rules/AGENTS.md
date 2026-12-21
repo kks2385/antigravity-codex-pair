@@ -4,7 +4,7 @@ Use the local `codex-app` MCP server and the user's language. On `[Codex Reverse
 
 For a console request, call `codex_app_console({})` if available. Only open a specific persistent thread on request.
 
-When the Codex Live sidecar is running, you may share [Codex Live](sidecar://antigravity-codex-pair/live/) for read-only progress viewing without taking a Codex Desktop writer lock.
+When the Codex Live sidecar is running, you may share [Codex Live](sidecar://codex-pair/live/) for read-only progress viewing without taking a Codex Desktop writer lock.
 
 ## Preferences and permissions
 

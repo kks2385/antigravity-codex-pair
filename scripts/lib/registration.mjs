@@ -8,7 +8,9 @@ import { daemonRequest } from "./reverse-client.mjs";
 
 const configFile = path.resolve(process.env.CODEX_HOME || path.join(os.homedir(), ".codex"), "config.toml");
 const server = fileURLToPath(new URL("../antigravity-mcp.mjs", import.meta.url));
-const marker = "antigravity-codex-pair managed reverse MCP";
+const marker = "codex-pair managed reverse MCP";
+const legacyMarker = "antigravity-codex-pair managed reverse MCP";
+const migration = "Run node scripts/codex-app-mcp.mjs --disable-reverse in the old antigravity-codex-pair directory before enabling reverse access in codex-pair.";
 const begin = "# BEGIN " + marker;
 const end = "# END " + marker;
 const added = "# Preceding line break belongs to this block";
@@ -27,8 +29,8 @@ function parse(source) {
     const lineEnd = source.indexOf("\n", i);
     const stop = lineEnd === -1 ? source.length : lineEnd;
     const line = source.slice(i, stop).replace(/\r$/, "");
-    if (line.includes(marker)) {
-      if (![begin, end].includes(line) || (i && source[i-1] !== "\n")) bad();
+    if (line.includes(marker) || line.includes(legacyMarker)) {
+      if (i && source[i-1] !== "\n") bad();
       markers.push({ i, line, after: Math.min(stop + 1, source.length) });
     }
     i = stop;
@@ -154,9 +156,11 @@ function parse(source) {
   const servers = root.get("mcp_servers");
   if (root.has("mcp_servers") && !(servers instanceof Map)) bad();
   const entry = servers?.get(target);
-  if (markers.length && (markers.length !== 2 || markers[0].line !== begin || markers[1].line !== end)) bad();
+  const legacy = markers[0]?.line === "# BEGIN " + legacyMarker;
+  if (markers.length && (markers.length !== 2 || markers[0].line !== (legacy ? "# BEGIN " + legacyMarker : begin) ||
+      markers[1].line !== (legacy ? "# END " + legacyMarker : end))) bad();
   const registered = entry instanceof Map && ["command", "url"].some(k => typeof entry.get(k) === "string" && entry.get(k).length);
-  return { source, markers, registered, collision: !!servers?.has(target), enabled: registered && entry.get("enabled") !== false };
+  return { source, markers, legacy, registered, collision: !!servers?.has(target), enabled: registered && entry.get("enabled") !== false };
 }
 
 function read() {
@@ -188,6 +192,7 @@ function managedBlock({ source, markers }) {
 }
 
 function status(state) {
+  if (state.legacy) return { registered: state.registered, enabled: state.enabled, managed: false, conflict: true, message: migration };
   const managed = !!state.markers.length;
   const conflict = managed ? managedBlock(state).edited : state.collision;
   return { registered: state.registered, enabled: state.enabled, managed, ...(conflict ? { conflict: true } : {}) };
@@ -200,6 +205,7 @@ export function changeRegistration(enable) {
   const tmp = configFile + ".tmp-" + crypto.randomUUID();
   try {
     const state = read();
+    if (state.legacy) throw new Error(migration);
     const { markers, source, bom } = state;
     let next;
     if (markers.length) {
@@ -232,6 +238,7 @@ export function changeRegistration(enable) {
 export async function reverseStatus() {
   let config;
   try { config = registration(); } catch (err) { return { conflict: true, message: err.message }; }
+  if (config.conflict && config.message) return config;
   try { return { ...config, ...await daemonRequest("status", {}, 1500) }; }
   catch (err) { return { ...config, online: false, message: err.message }; }
 }

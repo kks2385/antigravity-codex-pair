@@ -461,8 +461,14 @@ test("release check verifies an isolated archive with only the plugin runtime an
   assert.equal(plugin.name, identity.name);
   assert.equal(plugin.version, identity.version);
   assert.equal(plugin.displayName, "Codex Pair");
-  assert.equal(plugin.homepage, `https://github.com/kks2385/${identity.name}`);
+  assert.equal(plugin.homepage, "https://github.com/kks2385/antigravity-codex-pair");
   assert.equal(plugin.repository, plugin.homepage);
+  assert.equal(plugin.$schema, "https://antigravity.google/schemas/v1/plugin.json");
+  assert.equal(plugin.license, "LicenseRef-MITNC-1.0");
+  assert.equal(plugin.suggestedPrompts.length, 3);
+  assert.equal(plugin.logo, "assets/logo.svg");
+  assert(plugin.keywords.length && plugin.keywords.every(k => /^[a-z0-9]+(-[a-z0-9]+)*$/.test(k)));
+  assert(fs.readFileSync(path.join(dir, "rules/AGENTS.md"), "utf8").includes(`sidecar://${plugin.name}/live/`));
   const zip = fs.readFileSync(path.join(dir, "dist", `${plugin.name}-${plugin.version}.zip`));
   const names = [];
   let offset = 0;
@@ -476,6 +482,10 @@ test("release check verifies an isolated archive with only the plugin runtime an
   for (const [name, lang] of [["README.md", "en"], ["README.zh-CN.md", "zh"]]) {
     const readme = path.join(dir, name);
     const text = fs.readFileSync(readme, "utf8");
+    assert(text.includes("agy plugin install " + plugin.repository));
+    assert(text.includes(`sidecar://${plugin.name}/live/`));
+    assert(text.includes(`ui://${plugin.name}/console.html`));
+    assert(text.includes(`${plugin.name}-${plugin.version}.zip`));
     for (const base of ["workflow", "console-live"]) {
       const file = base + "-" + lang + ".png";
       assert(text.includes("https://raw.githubusercontent.com/kks2385/antigravity-codex-pair/main/docs/media/" + file));

@@ -5,7 +5,7 @@ import test from "node:test";
 import vm from "node:vm";
 import { fixture, identity, root, readJson } from "./fixture.mjs";
 
-const uri = "ui://antigravity-codex-pair/console.html";
+const uri = "ui://codex-pair/console.html";
 const title = "Codex Pair";
 const mimeType = "text/html;profile=mcp-app";
 const ui = { extensions: { "io.modelcontextprotocol/ui": { mimeTypes: [mimeType] } } };
@@ -34,6 +34,10 @@ test("console resource is fixed, self-contained, parseable and identical to the 
 
 test("UI negotiation gates both discovery and invocation and an empty launch does no live work", async t => {
   const f = fixture(t);
+  const { mcpServers } = readJson(path.join(root, "mcp_config.json"));
+  assert.deepEqual(Object.keys(mcpServers), ["codex-app"]);
+  const prefix = `mcp_${identity.name}_${Object.keys(mcpServers)[0]}_`;
+  assert.equal(prefix.length, 25);
   for (const options of [{}, { extensions: { "io.modelcontextprotocol/ui": false } }, ui, google]) {
     const c = await f.connect(false, options);
     const { tools } = await c.rpc("tools/list");
@@ -45,6 +49,7 @@ test("UI negotiation gates both discovery and invocation and an empty launch doe
       continue;
     }
     assert.equal(tools.length, 10);
+    for (const tool of tools) assert((prefix + tool.name).length <= 64, prefix + tool.name);
     assert(app.description.includes(title));
     assert.deepEqual(app._meta.ui, { resourceUri: uri });
     assert.deepEqual(app._meta["com.google.antigravity/ui"].entrypoints,

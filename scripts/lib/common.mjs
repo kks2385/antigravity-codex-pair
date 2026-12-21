@@ -4,8 +4,9 @@ import crypto from "node:crypto";
 import os from "node:os";
 import { fileURLToPath } from "node:url";
 
+export const pluginName = "codex-pair";
 export const pluginData = path.resolve(process.env.PLUGIN_DATA ||
-  path.join(os.homedir(), ".gemini", "antigravity", "plugin_data", "antigravity-codex-pair"));
+  path.join(os.homedir(), ".gemini", "antigravity", "plugin_data", pluginName));
 export const daemonFile = path.resolve(process.env.CODEX_BRIDGE_REVERSE_DAEMON_FILE ||
   path.join(pluginData, "reverse-daemon.json"));
 export const conversationFile = path.join(path.dirname(daemonFile), "reverse-conversations.json");

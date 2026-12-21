@@ -92,6 +92,7 @@ function pane() {
 
 test("pane correlates out-of-order replies, limits concurrency, translates and applies host styling", async () => {
   const h = pane();
+  assert(html.includes(`<span class="muted version">v${identity.version}</span>`));
   h.dispatch({ id: 1, result: {} }, {});
   await tick();
   assert.equal(h.sent.length, 1);

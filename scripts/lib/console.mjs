@@ -4,7 +4,7 @@ import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { result } from "./common.mjs";
 
-const uri = "ui://antigravity-codex-pair/console.html";
+const uri = "ui://codex-pair/console.html";
 const mimeType = "text/html;profile=mcp-app";
 const title = "Codex Pair";
 export const resource = { uri, name: "console.html", title, mimeType };

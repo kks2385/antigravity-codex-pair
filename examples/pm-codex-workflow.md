@@ -20,12 +20,12 @@ Consider a familiar UI issue: keyboard page turning misfires while typing, and t
 
 1. **Refine scope first**
    Describe the rough behavior in Antigravity. After inspecting the relevant files, Antigravity proposes concrete boundaries: ignore paging shortcuts while an input holds focus, collapse secondary toolbar actions on narrow viewports, add keyboard regression tests, and confirm whether to isolate edits in a Git draft.
-2. **Dispatch with a live link**
-   Once agreed, Antigravity sends a structured task to Codex and posts a `codex://threads/…` link within seconds. Waiting runs in the background; open the link anytime to watch Codex work directly in Codex Desktop.
+2. **Dispatch and watch live**
+   Once agreed, Antigravity sends a structured task to Codex and shares the **Codex Live** side-pane button. Waiting runs in the background; open Codex Live to watch exploration, commands, and edits read-only inside Antigravity without taking a Codex Desktop writer lock.
 3. **Steer without restarting**
    If an additional constraint comes to mind mid-run—such as *"skip paging when `Ctrl` or `Cmd` is held"*—send a **Steer** instruction from chat or the **Codex Pair** side pane. Codex incorporates it in the active turn.
 4. **Inspect the diff and review the summary**
-   With an isolated Git draft enabled, edits stay in a private copy while your working directory remains untouched. After completion, Antigravity verifies the test outcome (optionally running an independent review) and summarizes what changed, what was checked, and usage metrics. You inspect the full diff in the console before applying it back to the repository.
+   With an isolated Git draft enabled, edits stay in a private copy while your working directory remains untouched. After completion, Antigravity verifies the test outcome (optionally running an independent review) and summarizes what changed, what was checked, usage metrics, and the `codex://threads/…` Desktop link. You inspect the full diff in the console before applying it back to the repository.
 
 **Reverse collaboration**: While working inside Codex Desktop, you can also start and continue an Antigravity Desktop conversation for design framing or clear documentation, keeping the same `conversation_id` across follow-ups.
 

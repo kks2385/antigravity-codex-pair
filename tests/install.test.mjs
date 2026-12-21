@@ -11,7 +11,7 @@ import { fixture, identity, readJson, root } from "./fixture.mjs";
 const run = promisify(execFile);
 const windows = process.platform === "win32";
 const plugin = identity.name;
-const oldNames = ["antigravity-codex-bridge", "codex-app-bridge"];
+const oldNames = ["antigravity-codex-pair", "antigravity-codex-bridge", "codex-app-bridge"];
 const releaseFile = `${plugin}-${identity.version}.zip`;
 const scripts = path.join(root, "scripts");
 
@@ -29,7 +29,7 @@ function releases(t) {
   const file = path.join(dir, "dist", releaseFile);
   const valid = fs.readFileSync(file);
   const manifest = path.join(dir, "plugin.json");
-  fs.writeFileSync(manifest, JSON.stringify({ ...readJson(manifest), name: "wrong-plugin" }));
+  fs.writeFileSync(manifest, JSON.stringify({ ...readJson(manifest), name: "antigravity-codex-pair" }));
   pack();
 
   // Mutate both ZIP headers without changing record lengths or payloads.
@@ -51,7 +51,7 @@ function releases(t) {
     misplaced: rename("plugin.json", "x/test.json"),
     traversal: rename("README.md", "../escape"),
     badCrc,
-    wrongName: fs.readFileSync(path.join(dir, "dist", `wrong-plugin-${identity.version}.zip`)),
+    wrongName: fs.readFileSync(path.join(dir, "dist", `antigravity-codex-pair-${identity.version}.zip`)),
   };
   return { file, valid, invalid };
 }
@@ -111,6 +111,7 @@ test("offline installers", async t => {
       const { install, target, dir, env, events } = setup(t);
       const parent = path.dirname(target);
       const checks = [env.PLUGIN_DATA, path.join(dir, ".gemini/antigravity/plugin_data", plugin),
+        path.join(dir, ".gemini/antigravity/plugin_data/antigravity-codex-pair"),
         ...oldNames.map(old => path.join(parent, old))].map(sentinel);
       const output = await install();
       assert.match(output, /Customizations \/ Plugins/);
@@ -143,7 +144,8 @@ test("offline installers", async t => {
         keep();
         assert.deepEqual(fs.readdirSync(path.dirname(target)), ["Codex Pair"]);
       }
-      for (const protectedDir of [env.PLUGIN_DATA, path.join(dir, ".gemini/antigravity/plugin_data", plugin)]) {
+      for (const protectedDir of [env.PLUGIN_DATA, path.join(dir, ".gemini/antigravity/plugin_data", plugin),
+        path.join(dir, ".gemini/antigravity/plugin_data/antigravity-codex-pair/drafts")]) {
         await assert.rejects(install({ dir: protectedDir }), /PLUGIN_DATA/);
         assert(!fs.existsSync(protectedDir));
       }
@@ -177,7 +179,7 @@ test("offline installers", async t => {
         if (req.url === "/attachment") return res.end(zip.valid);
         res.setHeader("Content-Type", "application/json");
         res.end(JSON.stringify({ zipball_url: base + "/source", assets: [
-          { name: "other.zip", browser_download_url: base + "/wrong" },
+          { name: "antigravity-codex-pair-2.2.1.zip", browser_download_url: base + "/wrong" },
           { name: releaseFile, url: base + "/api-asset", browser_download_url: base + "/attachment" },
         ] }));
       });

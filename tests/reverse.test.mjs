@@ -27,7 +27,7 @@ test("TOML block round-trips comments, BOM, strings and mixed line endings byte 
   const { data } = await f.connect();
   for (const content of ["", "# one\n", "# literal\r\n\r\n[other]\r\na = 12",
       '\uFEFF# comment\r\nmodel="xyz"\r\n\n[profiles."多语言"]\r\nkey = [\r\n 1, # test\r\n 2,\r\n]\r\n',
-      'msg = """\n[mcp_servers.antigravity_bridge]\n# BEGIN antigravity-codex-pair managed reverse MCP\n"""\n'+
+      'msg = """\n[mcp_servers.antigravity_bridge]\n# BEGIN codex-pair managed reverse MCP\n"""\n'+
       Array.from({length:450},(_,i)=>"# comment " + i).join("\n") + "\n[mcp_servers.other]\ncommand = 'node'\n",
     ]) {
     fs.writeFileSync(file,content);
@@ -35,8 +35,8 @@ test("TOML block round-trips comments, BOM, strings and mixed line endings byte 
     assert(JSON.parse(f.cli(["--enable-reverse"])).registered);
     const enabled = fs.readFileSync(file,"utf8");
     assert(enabled.startsWith(content));
-    assert.match(enabled.slice(content.length), /^# BEGIN antigravity-codex-pair managed reverse MCP$/m);
-    assert.match(enabled, /^# END antigravity-codex-pair managed reverse MCP$/m);
+    assert.match(enabled.slice(content.length), /^# BEGIN codex-pair managed reverse MCP$/m);
+    assert.match(enabled, /^# END codex-pair managed reverse MCP$/m);
     assert.match(enabled,/env_vars = \["CODEX_AGY_BRIDGE_ORIGIN", "CODEX_AGY_BRIDGE_CHAIN_ID"\]/);
     assert.match(enabled,/tool_timeout_sec = 43260/);
     const status = JSON.parse(f.cli(["--reverse-status","--json"]));
@@ -47,6 +47,26 @@ test("TOML block round-trips comments, BOM, strings and mixed line endings byte 
     assert.deepEqual(fs.readFileSync(file),original);
   }
   assert.deepEqual(fs.readdirSync(f.env.CODEX_HOME),["config.toml"]);
+});
+
+test("a 2.2 reverse registration is detected, guarded and left for the old plugin to disable", async t => {
+  const f = fixture(t, { MOCK_CHECK_GUARD: "1" });
+  const file = config(f);
+  f.cli(["--enable-reverse"]);
+  const legacy = fs.readFileSync(file, "utf8").replaceAll("codex-pair managed reverse MCP",
+    "antigravity-codex-pair managed reverse MCP").replace(/^args = .*$/m,
+    'args = ["old/antigravity-codex-pair/scripts/antigravity-mcp.mjs"]');
+  fs.writeFileSync(file, legacy);
+  const status = JSON.parse(f.cli(["--reverse-status", "--json"]));
+  assert(status.registered && status.enabled && status.conflict && !status.managed);
+  assert.match(status.message, /--disable-reverse.*antigravity-codex-pair/);
+  const { call, data } = await f.connect();
+  for (const action of ["enable_reverse", "disable_reverse"]) {
+    assert.match(await call("preferences", { action, confirm: true }, { error: true }), /--disable-reverse/);
+    assert.equal(fs.readFileSync(file, "utf8"), legacy);
+  }
+  await data("start", { prompt: "OK", wait_seconds: 4 });
+  assert(f.events("guard")[0].params.args.includes("mcp_servers.antigravity_bridge.enabled=false"));
 });
 
 test("TOML manager refuses unmanaged, malformed, duplicated and edited registrations", async t => {
@@ -62,7 +82,8 @@ test("TOML manager refuses unmanaged, malformed, duplicated and edited registrat
     '[mcp_servers]\nantigravity_bridge = { command = "custom" }',
     'mcp_servers = { antigravity_bridge = { command = "custom" } }',
     '[[bad]\n', '[foo]\nkey = [', '[foo]\nkey = "abc', 'x = 1\nx = 2\n', managed + managed,
-    managed.replace("43260","20"), '# BEGIN antigravity-codex-pair managed reverse MCP\n']) {
+    managed.replace("43260","20"), managed.replace("# BEGIN codex-pair", "# BEGIN antigravity-codex-pair"),
+    '# BEGIN codex-pair managed reverse MCP\n']) {
     fs.writeFileSync(file,content);
     assert.equal((await data("inspect", { action: "reverse_status" })).conflict, true);
     for (const action of ["enable_reverse","disable_reverse"]) {

@@ -1,8 +1,9 @@
 {
-  "name": "antigravity-codex-pair",
+  "$schema": "https://antigravity.google/schemas/v1/plugin.json",
+  "name": "codex-pair",
   "displayName": "Codex Pair",
-  "version": "2.2.1",
-  "description": "Pair Antigravity (Gemini) and Codex (GPT) in both directions: clarify fuzzy requirements and summarize outcomes in Antigravity, delegate deep coding and verification to Codex with live Desktop links, isolated Git drafts, code review, and a built-in bilingual console.",
+  "version": "2.3.0",
+  "description": "Connect Antigravity and Codex in both directions with live progress, Desktop thread links, isolated Git drafts, code review, and a bilingual MCP console.",
   "author": {
     "name": "kks2385",
     "url": "https://github.com/kks2385"
@@ -10,6 +11,8 @@
   "homepage": "https://github.com/kks2385/antigravity-codex-pair",
   "repository": "https://github.com/kks2385/antigravity-codex-pair",
   "logo": "assets/logo.svg",
+  "license": "LicenseRef-MITNC-1.0",
+  "keywords": ["codex", "openai-codex", "gpt", "mcp", "mcp-apps", "code-review", "git-drafts", "pair-programming"],
   "suggestedPrompts": [
     "Open the Codex Pair console to show running tasks, quota and workflow settings.",
     "Ask Codex to review my uncommitted changes and share the thread link as soon as it starts.",

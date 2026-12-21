@@ -72,6 +72,13 @@ test("a saved Git preview can return to an older tree, and a failed binding neve
   assert.equal(bad.draft_id, null);
   assert.equal(read(bad.job_id).draft, null);
   assert.equal(readLiveDiff({ pluginDataDir, jobId: bad.job_id }), null);
+  const metadata = path.join(dir, "metadata.json");
+  const legacy = { ...JSON.parse(fs.readFileSync(metadata, "utf8")), owner: "antigravity-codex-pair" };
+  fs.writeFileSync(metadata, JSON.stringify(legacy));
+  assert.equal(read(job_id).draft, null);
+  assert.equal(readLiveDiff({ pluginDataDir, jobId: job_id }), null);
+  await data("draft", { action: "discard", draft_id, confirm: true }, { error: true });
+  assert.equal(fs.readFileSync(file, "utf8"), "D\r\n");
 });
 
 async function checkRenewal(f, data, job, options) {

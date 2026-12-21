@@ -1,6 +1,25 @@
 # Changelog
 
-All notable changes to **Codex Pair** (`antigravity-codex-pair`, formerly `antigravity-codex-bridge`) are documented in this file.
+All notable changes to **Codex Pair** (`codex-pair`) are documented in this file.
+
+## [2.3.0] - 2026-12-21
+
+### Changed
+
+- Renamed the plugin from `antigravity-codex-pair` to `codex-pair` for Antigravity Marketplace. The MCP prefix is now `mcp_codex-pair_codex-app_`, leaving 39 characters for each tool name. The display name, `codex-app` server key, tool names and GitHub repository are unchanged.
+- Added the official manifest schema, license and search keywords, and shortened the Marketplace description. The release archive is now `codex-pair-2.3.0.zip`.
+- Updated the console URI to `ui://codex-pair/console.html` and the Codex Live link to `sidecar://codex-pair/live/`. Codex Live still recognizes the previous server names in conversation logs.
+
+### Added
+
+- PowerShell and POSIX shell installers download GitHub Release assets or use a local ZIP. They validate the package before replacing an installation, restore the backup if the switch fails and leave older plugin directories in place.
+- Added Gemini Helium to the reverse model picker with four effort levels and a default of `high`. Gemini Neon, Carbon, Hydrogen and Argon retain their previous Gemini 4 names as aliases and keep their existing API IDs.
+
+### Upgrading from `antigravity-codex-pair` 2.2.x
+
+1. Finish active jobs and apply or save pending drafts with the old plugin. Keep the old data directory. The new plugin stores data separately under `~/.gemini/antigravity/plugin_data/codex-pair`.
+2. If reverse access is enabled, run `node scripts/codex-app-mcp.mjs --disable-reverse` in the old directory. The new plugin detects the old registration without rewriting it.
+3. Disable the old plugin, install and enable `codex-pair`, reload Antigravity and check your preferences. To restore reverse access, run `node scripts/codex-app-mcp.mjs --enable-reverse` in the new directory, enable **Codex Reverse Bridge** under **Automations / Sidecars** and reload Codex.
 
 ## [2.2.1] - 2026-12-18
 

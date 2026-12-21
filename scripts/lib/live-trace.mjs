@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { createHash } from "node:crypto";
-import { interfacePreferences, isPidAlive, pluginData, preferencesFile, readJson, removeFile, updateJsonFile } from "./common.mjs";
+import { interfacePreferences, isPidAlive, pluginData, pluginName as draftOwner, preferencesFile, readJson, removeFile, updateJsonFile } from "./common.mjs";
 import { desktopDataDir } from "./reverse-transcript.mjs";
 
 const lifetime = 30 * 60_000;
@@ -459,7 +459,7 @@ function readDraft(root, id, withDiff = false) {
   try {
     if (!fs.lstatSync(path.dirname(dir)).isDirectory() || !fs.lstatSync(dir).isDirectory()) return null;
     const meta = readRecord(path.join(dir, "metadata.json"));
-    if (meta?.owner !== "antigravity-codex-pair" || meta.id !== id) return null;
+    if (meta?.owner !== draftOwner || meta.id !== id) return null;
     const draft = { source_name: redact(path.win32.basename(meta.source || "")), has_diff: false, saved_at: null, snapshot: null };
     // Legacy metadata has no pointer. A missing or invalid explicit pointer never falls back.
     const names = Object.hasOwn(meta, "latest_preview") ? [meta.latest_preview] :
@@ -495,7 +495,7 @@ function readDraft(root, id, withDiff = false) {
 }
 
 const liveTools = new Set(["codex_app_start", "codex_app_continue", "codex_app_review", "codex_app_wait", "codex_app_control"]);
-const liveServers = new Set(["antigravity-codex-pair_codex-app", "antigravity-codex-bridge_codex-app"]);
+const liveServers = new Set(["codex-pair_codex-app", "antigravity-codex-pair_codex-app", "antigravity-codex-bridge_codex-app"]);
 const bindings = new Map();
 
 function parseObject(value) {

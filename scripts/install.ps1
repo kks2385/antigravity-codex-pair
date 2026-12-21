@@ -9,8 +9,8 @@ param(
 
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
-$plugin = 'antigravity-codex-pair'
-$legacy = 'antigravity-codex-bridge', 'codex-app-bridge'
+$plugin = 'codex-pair'
+$legacy = 'antigravity-codex-pair', 'antigravity-codex-bridge', 'codex-app-bridge'
 $profileDir = if ($env:USERPROFILE) { $env:USERPROFILE } else { $HOME }
 if (!$InstallDir) { $InstallDir = Join-Path $profileDir ".gemini/config/plugins/$plugin" }
 
@@ -31,7 +31,7 @@ function Assert-InstallTarget([string]$Path) {
             throw "Choose an installation path without links or junctions: $item"
         }
     }
-    $defaultData = Join-Path $profileDir ".gemini/antigravity/plugin_data/$plugin"
+    $defaultData = Join-Path $profileDir ".gemini/antigravity/plugin_data"
     foreach ($data in $defaultData, $env:PLUGIN_DATA) {
         if (!$data) { continue }
         $protected = (Get-LocalPath $data) + [IO.Path]::DirectorySeparatorChar
@@ -69,7 +69,7 @@ function Get-ReleaseZip([string]$Destination) {
     $url = $api.TrimEnd('/') + '/' + $route
     Assert-DownloadUrl $url
     $release = Invoke-RestMethod -Uri $url -UseBasicParsing -TimeoutSec 30 -UserAgent $plugin
-    $assets = @($release.assets | Where-Object { $_.name -cmatch '^antigravity-codex-pair-[^/\\]+\.zip$' })
+    $assets = @($release.assets | Where-Object { $_.name -cmatch '^codex-pair-[^/\\]+\.zip$' })
     if ($assets.Count -ne 1 -or !$assets[0].browser_download_url) {
         throw "Expected one $plugin-*.zip release asset at $url"
     }

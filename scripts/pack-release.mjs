@@ -141,18 +141,30 @@ function main() {
     assert(path.relative(root, fs.realpathSync(file)) === path.normalize(name), `Unexpected symlink: ${name}`);
     entries.set(name, fs.readFileSync(file));
   }
-  const { name, version } = JSON.parse(entries.get("plugin.json").toString("utf8"));
+  const manifest = JSON.parse(entries.get("plugin.json").toString("utf8"));
+  const { name, version } = manifest;
   for (const file of ["README.md", "README.zh-CN.md"]) checkReadme(file, entries.get(file).toString("utf8"), entries);
   for (const part of [name, version]) {
     assert(typeof part === "string" && /^[a-z0-9][a-z0-9._+-]*$/i.test(part), "Invalid plugin name or version");
   }
   if (check) {
+    const { displayName, description } = manifest;
+    assert(/^[a-z0-9]+(-[a-z0-9]+)*$/.test(name), "Invalid Marketplace plugin name");
+    for (const label of [name, displayName]) {
+      assert(typeof label === "string" && label.trim() && !/^(antigravity|gemini|claude|cursor)/i.test(label.trim()),
+        "Invalid Marketplace name: " + label);
+    }
+    assert(typeof description === "string" && [...description].length >= 120 && [...description].length <= 160,
+      "Marketplace description must be 120-160 characters for this release");
+    assert(entries.has(manifest.logo), "Missing plugin icon");
     const expected = ["scripts/lib", "examples"].flatMap(dir =>
       fs.readdirSync(path.join(root, dir)).filter(file => file.endsWith(dir === "examples" ? ".md" : ".mjs"))
         .map(file => dir + "/" + file));
     for (const name of expected) assert(entries.has(name), "Missing runtime file from release list: " + name);
     assert(entries.get("assets/console.html").includes("v" + version), "Console version mismatch");
-    assert(entries.get("scripts/codex-app-mcp.mjs").includes('version: "' + version + '"'), "Bridge version mismatch");
+    for (const script of ["scripts/codex-app-mcp.mjs", "scripts/antigravity-mcp.mjs"]) {
+      assert(entries.get(script).includes('version: "' + version + '"'), "Bridge version mismatch: " + script);
+    }
   }
   const dist = path.join(root, "dist");
   fs.mkdirSync(dist, { recursive: true });

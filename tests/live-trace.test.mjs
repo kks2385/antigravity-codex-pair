@@ -7,7 +7,7 @@ import { pathToFileURL } from "node:url";
 import { once } from "node:events";
 import { setTimeout as delay } from "node:timers/promises";
 import { spawn, spawnSync } from "node:child_process";
-import { fixture, readJson, root } from "./fixture.mjs";
+import { fixture, identity, readJson, root } from "./fixture.mjs";
 import { createLiveTrace, pruneLiveTraces, readLiveDiff, readLiveSnapshot } from "../scripts/lib/live-trace.mjs";
 
 test("bridge captures only this turn's public activity, acknowledged steering and final usage", async t => {
@@ -123,7 +123,7 @@ test("snapshot merges feed and traces, selects the latest saved patch and leaves
   const id = "sample";
   const dir = path.join(pluginDataDir, "drafts", id);
   fs.mkdirSync(dir, { recursive: true });
-  const meta = JSON.stringify({ id, owner: "antigravity-codex-pair", source: "/private/project", status: "ready",
+  const meta = JSON.stringify({ id, owner: identity.name, source: "/private/project", status: "ready",
     manifest: [{ path: "private-file" }] });
   fs.writeFileSync(path.join(dir, "metadata.json"), meta);
   const lease = dir + ".lease";
@@ -295,7 +295,7 @@ if (fs.existsSync(loader)) test("installed sidecar_sdk requires a token on both 
   const dir = path.join(pluginDataDir, "drafts/sample");
   fs.mkdirSync(dir, { recursive: true });
   fs.writeFileSync(path.join(dir, "metadata.json"), JSON.stringify({
-    id: "sample", owner: "antigravity-codex-pair", source: "/home/demo", latest_preview: "tree",
+    id: "sample", owner: identity.name, source: "/home/demo", latest_preview: "tree",
   }));
   fs.writeFileSync(path.join(dir, "tree.patch"), "+token=hidden-value\n+visible\n");
   const trace = createLiveTrace({ pluginDataDir, jobId: "example", prompt: "public task" });
@@ -339,7 +339,7 @@ if (fs.existsSync(loader)) test("installed sidecar_sdk requires a token on both 
   }
 });
 
-const liveServer = "antigravity-codex-pair_codex-app";
+const liveServer = "codex-pair_codex-app";
 
 test("only named tool parameters and structured results establish durable, scoped bindings", t => {
   const { PLUGIN_DATA: pluginDataDir } = fixture(t).env;
@@ -417,9 +417,10 @@ const receipt = (id, thread = "thread-" + id) => times + "deep_link: codex://thr
   "\njob_id: " + id + "\nthread_id: " + thread + "\nturn_id: turn\nstatus: running";
 
 test("compact and full tool arguments bind exact jobs, never prompts, other servers or a whole thread", t => {
-  const { write, mine } = liveTranscript(t, ["compact", "full", "direct", "quoted", "wrong", "other", "unknown"]);
+  const { write, mine } = liveTranscript(t, ["compact", "full", "legacy", "direct", "quoted", "wrong", "other", "unknown"]);
   write(planner(0,
     wrapped("wait", { job_id: "compact" }),
+    wrapped("wait", { job_id: "legacy" }, "antigravity-codex-pair_codex-app"),
     { name: "call_mcp_tool", args: { ServerName: "antigravity-codex-bridge_codex-app",
       ToolName: "codex_app_control", Arguments: { job_id: "full" } } },
     { name: "codex_app_wait", args: { job_id: '"direct"', thread_id: '"thread-direct"' } },
@@ -428,7 +429,7 @@ test("compact and full tool arguments bind exact jobs, never prompts, other serv
     wrapped("wait", { job_id: "other" }, "unrelated_codex-app"),
     { name: "call_mcp_tool", args: { ToolName: "codex_app_wait", Arguments: { job_id: "unknown" } } }),
   { type: "USER_INPUT", content: receipt("quoted") });
-  assert.deepEqual(mine(), ["compact", "direct", "full"]);
+  assert.deepEqual(mine(), ["compact", "direct", "full", "legacy"]);
 });
 
 test("anonymous receipts use the planner step slots even when shell and launch responses arrive out of order", t => {
