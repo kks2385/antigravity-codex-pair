@@ -2,7 +2,7 @@
   "$schema": "https://antigravity.google/schemas/v1/plugin.json",
   "name": "codex-pair",
   "displayName": "Codex Pair",
-  "version": "2.3.0",
+  "version": "2.3.1",
   "description": "Connect Antigravity and Codex in both directions with live progress, Desktop thread links, isolated Git drafts, code review, and a bilingual MCP console.",
   "author": {
     "name": "kks2385",

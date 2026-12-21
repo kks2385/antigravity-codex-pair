@@ -7,7 +7,7 @@
 
 [简体中文](README.zh-CN.md) · [Recommended Workflow](examples/pm-codex-workflow.md) · [Install](#install-or-upgrade) · [Releases](https://github.com/kks2385/antigravity-codex-pair/releases) · [Changelog](CHANGELOG.md) · [MITNC-1.0](LICENSE)
 
-> **Codex Pair** (`codex-pair` · v2.3.0) — A bidirectional bridge between Antigravity and Codex: delegate tasks from Antigravity with a read-only **Codex Live** side pane, mid-turn steering, Desktop thread links in final reports, and isolated Git draft diffs, or start and continue Antigravity Desktop conversations from Codex.
+> **Codex Pair** (`codex-pair` · v2.3.1) — A bidirectional bridge between Antigravity and Codex: delegate tasks from Antigravity with a read-only **Codex Live** side pane, mid-turn steering, Desktop thread links in final reports, and isolated Git draft diffs, or start and continue Antigravity Desktop conversations from Codex.
 
 ![Antigravity × Codex Pair end-to-end workflow: casual request, Antigravity scoping and dispatch, Codex Live side pane, and verified offline dashboard output](https://raw.githubusercontent.com/kks2385/antigravity-codex-pair/main/docs/media/workflow-en.png)
 
@@ -41,7 +41,7 @@ See [Recommended Workflow for Antigravity × Codex Pair](examples/pm-codex-workf
 
 ## Install or upgrade
 
-Let active jobs finish before upgrading. If you use v2.2.x, follow the [migration steps](#upgrading-from-v22x) below before installing v2.3.0.
+Let active jobs finish before upgrading. If you use v2.2.x, follow the [migration steps](#upgrading-from-v22x) below before installing v2.3.1.
 
 **Antigravity CLI** users can install directly from the GitHub repository.
 
@@ -69,14 +69,14 @@ To choose a version or install offline, save the script locally and pass these o
 
 | Option | PowerShell | macOS / Linux |
 |---|---|---|
-| Release tag | `-Version v2.3.0` | `--version v2.3.0` |
+| Release tag | `-Version v2.3.1` | `--version v2.3.1` |
 | Plugin directory | `-InstallDir PATH` | `--dir PATH` |
 | Local ZIP | `-ZipPath FILE` | `--zip FILE` |
 | Skip version and health checks | `-SkipDoctor` | `--skip-doctor` |
 
 For offline tests, set `CODEX_PAIR_RELEASES_API` to the local server's releases endpoint, such as `http://127.0.0.1:8080/releases`. The installer appends `/latest` or `/tags/<version>`.
 
-To **install manually**, back up any existing installation and download `codex-pair-2.3.0.zip` from [GitHub Releases](https://github.com/kks2385/antigravity-codex-pair/releases). Extract it into the default plugin directory, `~/.gemini/config/plugins/codex-pair` (`%USERPROFILE%\.gemini\config\plugins\codex-pair` on Windows). Make sure `plugin.json` is directly inside that directory. Enable the plugin and reload Antigravity.
+To **install manually**, back up any existing installation and download `codex-pair-2.3.1.zip` from [GitHub Releases](https://github.com/kks2385/antigravity-codex-pair/releases). Extract it into the default plugin directory, `~/.gemini/config/plugins/codex-pair` (`%USERPROFILE%\.gemini\config\plugins\codex-pair` on Windows). Make sure `plugin.json` is directly inside that directory. Enable the plugin and reload Antigravity.
 
 **Running Codex Pair** requires Antigravity Desktop with plugin support, Node.js 18 or later (20+ recommended), and a signed-in local Codex CLI (`@openai/codex`). Git is required for isolated drafts. The console requires MCP Apps support and native deep links require a registered Codex Desktop URL handler.
 
@@ -96,7 +96,7 @@ The plugin ID changed from `antigravity-codex-pair` to `codex-pair` in v2.3.0. A
 
 1. Use the old plugin to apply or save pending Git drafts. Keep its installation and data directories until you have verified the upgrade. The new plugin uses `~/.gemini/antigravity/plugin_data/codex-pair` by default and does not import old drafts or preferences.
 2. If you enabled reverse access, run `node scripts/codex-app-mcp.mjs --disable-reverse` in the old `antigravity-codex-pair` directory. The new plugin detects the old registration and leaves it intact.
-3. Disable the old plugin, install v2.3.0 using one of the methods above, enable `codex-pair` under **Customizations / Plugins** and reload Antigravity. Check your preferences in the new console.
+3. Disable the old plugin, install v2.3.1 using one of the methods above, enable `codex-pair` under **Customizations / Plugins** and reload Antigravity. Check your preferences in the new console.
 4. To restore reverse access, run `node scripts/codex-app-mcp.mjs --enable-reverse` in the new `codex-pair` directory, enable **Codex Reverse Bridge** under **Automations / Sidecars** and reload Codex.
 
 ### Earlier versions
@@ -278,7 +278,7 @@ node --test
 node scripts/pack-release.mjs --check
 ```
 
-- **Release check**: Re-reads `dist/codex-pair-2.3.0.zip` to verify all 30 runtime files, decompression, CRC32, JSON manifests and privacy constraints (excluding tests, installation, build and patrol scripts, CI and local state).
+- **Release check**: Re-reads `dist/codex-pair-2.3.1.zip` to verify all 30 runtime files, decompression, CRC32, JSON manifests and privacy constraints (excluding tests, installation, build and patrol scripts, CI and local state).
 - **Scheduled model patrol**: A repository GitHub Actions workflow checks four public Antigravity sources every Monday and Thursday at 02:17 UTC (plus manual runs) and maintains a single marked review issue. Maintainers review changes, update `catalog/reverse-models.json` and increment `revision`. Run `node scripts/check-reverse-models.mjs` locally for a read-only report.
 
 See also: [Recommended workflow](examples/pm-codex-workflow.md) · [Agent usage rules](rules/AGENTS.md)

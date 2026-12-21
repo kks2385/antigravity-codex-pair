@@ -2,6 +2,12 @@
 
 All notable changes to **Codex Pair** (`codex-pair`) are documented in this file.
 
+## [2.3.1] - 2026-12-21
+
+### Changed
+
+- **Dispatch progress & writer-lock avoidance**: Updated `rules/AGENTS.md`, `plugin.json`, READMEs and workflow examples so active persistent dispatches (including after a fork) share `[Codex Live](sidecar://codex-pair/live/)` on each dispatch when the sidecar is running, while holding the Codex Desktop `deep_link` until the completion or timeout report (unless requested upfront) to avoid accidentally taking a Codex Desktop writer lock mid-run. Ephemeral checks omit both Codex Live and Desktop links.
+
 ## [2.3.0] - 2026-12-21
 
 ### Changed

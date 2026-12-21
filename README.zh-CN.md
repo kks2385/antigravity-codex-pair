@@ -7,7 +7,7 @@
 
 [English](README.md) · [推荐协作方式](examples/pm-codex-workflow.zh-CN.md) · [安装与升级](#安装与升级) · [版本下载](https://github.com/kks2385/antigravity-codex-pair/releases) · [更新记录](CHANGELOG.md) · [MITNC-1.0](LICENSE)
 
-> **Codex Pair**（`codex-pair` · v2.3.0）——连接 Antigravity 与 Codex 的双向协作桥：在 Antigravity 中委派任务，通过原生 **Codex Live** 侧栏只读追踪进展、运行中追加指令并在汇报阶段直达 Codex 桌面端，结合隔离 Git 草稿先审后写；也可在 Codex 中反向发起并续聊 Antigravity 桌面对话。
+> **Codex Pair**（`codex-pair` · v2.3.1）——连接 Antigravity 与 Codex 的双向协作桥：在 Antigravity 中委派任务，通过原生 **Codex Live** 侧栏只读追踪进展、运行中追加指令并在汇报阶段直达 Codex 桌面端，结合隔离 Git 草稿先审后写；也可在 Codex 中反向发起并续聊 Antigravity 桌面对话。
 
 ![Antigravity × Codex 搭档完整协作流程：口语化提需求、Antigravity 拆解派单、Codex Live 实时追踪与离线看板交付](https://raw.githubusercontent.com/kks2385/antigravity-codex-pair/main/docs/media/workflow-zh.png)
 
@@ -41,7 +41,7 @@
 
 ## 安装与升级
 
-升级前请先等待运行中的任务结束。如果你正在使用 v2.2.x，请先阅读下方的[迁移步骤](#从-v22x-升级)，再安装 v2.3.0。
+升级前请先等待运行中的任务结束。如果你正在使用 v2.2.x，请先阅读下方的[迁移步骤](#从-v22x-升级)，再安装 v2.3.1。
 
 **使用 Antigravity CLI 安装**时，可直接指定 GitHub 仓库地址。
 
@@ -69,14 +69,14 @@ script=$(curl -fsSL https://raw.githubusercontent.com/kks2385/antigravity-codex-
 
 | 用途 | PowerShell | macOS / Linux |
 |---|---|---|
-| 指定版本 | `-Version v2.3.0` | `--version v2.3.0` |
+| 指定版本 | `-Version v2.3.1` | `--version v2.3.1` |
 | 指定插件安装目录 | `-InstallDir 路径` | `--dir 路径` |
 | 使用本地 ZIP | `-ZipPath 文件路径` | `--zip 文件路径` |
 | 跳过版本检查和体检 | `-SkipDoctor` | `--skip-doctor` |
 
 离线测试时，可将环境变量 `CODEX_PAIR_RELEASES_API` 设为本地模拟服务的发布接口地址，例如 `http://127.0.0.1:8080/releases`。脚本会在地址末尾追加 `/latest` 或 `/tags/<版本标签>`。
 
-**手动安装**时，从 [GitHub Releases](https://github.com/kks2385/antigravity-codex-pair/releases) 下载 `codex-pair-2.3.0.zip`，解压到脚本默认使用的 `~/.gemini/config/plugins/codex-pair` 目录（Windows 为 `%USERPROFILE%\.gemini\config\plugins\codex-pair`），确保 `plugin.json` 直接位于该目录下。手动升级前请先备份旧版，完成后启用插件并重新加载 Antigravity。
+**手动安装**时，从 [GitHub Releases](https://github.com/kks2385/antigravity-codex-pair/releases) 下载 `codex-pair-2.3.1.zip`，解压到脚本默认使用的 `~/.gemini/config/plugins/codex-pair` 目录（Windows 为 `%USERPROFILE%\.gemini\config\plugins\codex-pair`），确保 `plugin.json` 直接位于该目录下。手动升级前请先备份旧版，完成后启用插件并重新加载 Antigravity。
 
 **运行 Codex Pair** 需要支持插件的 Antigravity 桌面端、Node.js 18 或更高版本（建议 20 以上），以及已在本机登录的 Codex CLI（`@openai/codex`）。隔离草稿需要 Git，控制台需要客户端支持 MCP Apps，从链接直接跳转线程需要 Codex 桌面应用已注册 URL 处理程序。
 
@@ -96,7 +96,7 @@ node scripts/codex-app-mcp.mjs --doctor --json
 
 1. 在旧版插件中应用或另存未合并的 Git 草稿。确认升级完成前，请保留旧版安装目录和数据目录。新版默认使用 `~/.gemini/antigravity/plugin_data/codex-pair`，不会自动导入旧版草稿和偏好设置。
 2. 如果已启用反向调用，请在旧版 `antigravity-codex-pair` 目录中运行 `node scripts/codex-app-mcp.mjs --disable-reverse`。新版会识别旧版的注册配置，并保留原文。
-3. 停用旧版插件，按上述任一方式安装 v2.3.0。在 **Customizations / Plugins** 中启用 `codex-pair`，重新加载 Antigravity，然后在新版控制台中检查偏好设置。
+3. 停用旧版插件，按上述任一方式安装 v2.3.1。在 **Customizations / Plugins** 中启用 `codex-pair`，重新加载 Antigravity，然后在新版控制台中检查偏好设置。
 4. 如需恢复反向调用，请在新版 `codex-pair` 目录中运行 `node scripts/codex-app-mcp.mjs --enable-reverse`，在 **Automations / Sidecars** 中启用 **Codex Reverse Bridge**，再重新加载 Codex。
 
 ### 从更早版本升级
@@ -278,7 +278,7 @@ node --test
 node scripts/pack-release.mjs --check
 ```
 
-- **发行包校验**：重新读取 `dist/codex-pair-2.3.0.zip`，核对 30 个运行时文件清单、解压内容、CRC32、JSON 清单与隐私规则（自动排除测试、安装脚本、巡检脚本、打包脚本与本地状态）。
+- **发行包校验**：重新读取 `dist/codex-pair-2.3.1.zip`，核对 30 个运行时文件清单、解压内容、CRC32、JSON 清单与隐私规则（自动排除测试、安装脚本、巡检脚本、打包脚本与本地状态）。
 - **模型目录定期巡检**：仓库内置 GitHub Actions 工作流于每周一、周四 UTC 02:17（北京时间 10:17）自动巡检四个官方公开数据源（也支持手动触发），有变化时只维护同一条带固定标记的审核 Issue，由维护者核对更新 `catalog/reverse-models.json` 并递增 `revision`。源码目录可执行 `node scripts/check-reverse-models.mjs` 查看只读巡检报告。
 
 另见：[Antigravity × Codex 推荐协作方式](examples/pm-codex-workflow.zh-CN.md) · [代理内置规则](rules/AGENTS.md)
