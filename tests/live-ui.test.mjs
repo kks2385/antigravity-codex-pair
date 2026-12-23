@@ -37,6 +37,8 @@ class Element {
   querySelector(selector) { return this.querySelectorAll(selector)[0] ?? null; }
   getBoundingClientRect() { return this.document.bounds(this); }
   focus() { this.document.activeElement = this; }
+  blur() { this.document.activeElement = null; }
+  matches(selector) { return selector === ":focus-visible" && this.keyboardFocus; }
   scrollIntoView(options) { this.document.scrolls.push(["into", this.dataset.anchor, options.block]); }
   set textContent(text) { this.replaceChildren(); this.text = String(text); }
   get textContent() { return this.text + this.children.map(el => el.textContent).join(""); }
@@ -47,6 +49,7 @@ class Element {
 
 function pane() {
   const elements = new Map(), requests = [];
+  const timers = [], listeners = {};
   for (const [, tag, id] of html.matchAll(/<(\w+)[^>]*?\bid="([^"]+)"/g)) elements.set(id, new Element(tag));
   const get = id => elements.get(id);
   const make = (tag, text) => Object.assign(new Element(tag, text), { document });
@@ -57,7 +60,7 @@ function pane() {
     },
   };
   const document = {
-    getElementById: get, documentElement: { scrollHeight: 1600 }, addEventListener() {},
+    getElementById: get, documentElement: { scrollHeight: 1600 }, addEventListener(name, fn) { listeners[name] = fn; },
     activeElement: null, scrolls: [], bounds: () => ({ height: 0, top: 0, bottom: 0 }),
     createElement: tag => make(tag), createElementNS: (_, tag) => make(tag),
     createTextNode: text => make("#text", text),
@@ -70,9 +73,10 @@ function pane() {
     scrollBy(x, y) { this.scrollY += y; document.scrolls.push(["by", y]); },
     __ANTIGRAVITY_SIDECAR_CONFIG__: { token: "injected", conversationId: "chat1" },
   };
+  get("jobs").document = document;
   const location = { search: "?conversationId=chat3&token=query" };
   const api = vm.createContext({ window, document, location, navigator: { language: "zh-CN" },
-    URLSearchParams, AbortController, setTimeout() {}, clearTimeout() {},
+    URLSearchParams, AbortController, setTimeout(fn, ms) { timers.push(ms); }, clearTimeout() {},
     Option: class extends Element { constructor(text, value) { super("option", text); this.value = value; } },
     fetch: (url, opts) => new Promise(resolve => {
       requests.push({ url, ...opts, body: JSON.parse(opts.body), async respond(data, ok = true) {
@@ -82,7 +86,7 @@ function pane() {
     }),
   });
   script.runInContext(api);
-  return { get, window, document, selection, location, requests, events: get("events"), last: () => requests.at(-1),
+  return { get, window, document, selection, location, requests, timers, listeners, events: get("events"), last: () => requests.at(-1),
     poll: () => vm.runInContext("poll()", api), state: () => vm.runInContext("({ selected, snapshot })", api) };
 }
 
@@ -122,7 +126,8 @@ test("safe Markdown applies to both prompt views, steering, reasoning and respon
   assert(root.textContent.includes("<script>evil()</script>"));
   assert(root.textContent.includes("<img src=x onerror=alert(1)>"));
   assert.equal(root.byTag("img").length + root.byTag("script").length, 0);
-  assert.match(root.byClass("truncation")[0].textContent, /16,000/);
+  assert.match(root.byClass("truncation")[0].textContent, /历史记录/);
+  assert.doesNotMatch(root.byClass("truncation")[0].textContent, /200,000/);
   assert(h.get("order").hidden);
   assert(h.get("jobsWrap").hidden && h.get("jobs").hidden && !h.get("title").hidden);
   assert.equal(h.get("title").textContent, "Same title");
@@ -151,7 +156,7 @@ test("empty state, explicit selection, failed switch, reset and lazy authenticat
   const select = h.get("jobs");
   assert.equal(select.value, "alpha");
   assert.equal(select.byTag("option")[0].textContent, "自动跟随当前对话");
-  assert.match(select.textContent, /Same title（第 1 轮）.*Same title（第 2 轮）/);
+  assert.equal(select.byTag("option")[1].textContent, "Same title · 运行中");
   assert.doesNotMatch(select.textContent, /alpha|beta/);
   assert.deepEqual(select.byTag("option").map(o => o.value), ["", "alpha", "beta"]);
   assert.equal(h.requests.length, 2);
@@ -176,44 +181,54 @@ test("empty state, explicit selection, failed switch, reset and lazy authenticat
   assert.equal(h.state().selected, "");
 });
 
-test("the switcher numbers duplicate titles by local start time and stays accessible with one peer", async () => {
+test("the switcher prefixes dates on older tasks, adds seconds only for collisions and counts this chat", async () => {
   assert.match(html, /<span class="select-wrap" id="jobsWrap" hidden><select id="jobs" hidden>/);
   assert.match(html, /\.select-wrap::after\s*\{[^}]*right: 13px;[^}]*pointer-events: none/);
   const h = pane();
-  const first = { ...job("aaaabbbb"), started_at: new Date(2026, 5, 2, 7, 3).getTime(), current_conversation: true };
-  const second = { ...job("ccccdddd"), started_at: new Date(2026, 5, 2, 13, 47).getTime(), current_conversation: false };
+  const first = { ...job("aaaabbbb"), started_at: new Date(2020, 5, 2, 7, 3).getTime(), current_conversation: true };
+  const second = { ...job("ccccdddd"), started_at: new Date().setHours(13, 47, 3, 0), current_conversation: false };
   const select = h.get("jobs");
   await h.last().respond(snapshot(first, { jobs: [first, second] }));
   assert(!select.hidden && !h.get("jobsWrap").hidden && h.get("title").hidden);
   assert.deepEqual(select.byTag("optgroup").map(g => g.label), ["当前对话", "其他对话"]);
-  assert.match(select.textContent, /Same title（第 1 轮 · 07:03）.*Same title（第 2 轮 · 13:47）/);
+  assert.match(select.textContent, /06\/02 07:03 · Same title.*13:47 · Same title/);
+  assert(h.get("chatCount").hidden);
   assert.doesNotMatch(select.textContent, /aaaabbbb|ccccdddd/);
   h.poll();
   const latest = { ...second, current_conversation: true };
   const unknown = { ...job("bad-time"), started_at: "invalid", current_conversation: true };
-  await h.last().respond(snapshot(latest, { jobs: [latest, first, unknown], ui_language: "en" }));
-  assert.match(select.textContent, /Same title \(Turn 2 · 13:47\).*Same title \(Turn 1 · 07:03\).*Same title \(Turn 3\)/);
+  const earlier = { ...latest, job_id: "early", started_at: second.started_at - 1000, status: "completed" };
+  const otherTitle = { ...earlier, job_id: "different", title: "Check data" };
+  const follow1 = { ...earlier, job_id: "follow1", started_at: second.started_at + 60_000, thread_turn: 1 };
+  const follow2 = { ...earlier, job_id: "follow2", started_at: second.started_at + 120_000, thread_turn: 2 };
+  await h.last().respond(snapshot(latest, { jobs: [follow2, follow1, latest, earlier, otherTitle, first, unknown], ui_language: "en" }));
+  assert.match(select.textContent, /13:49 · Same title -2.*13:48 · Same title -1.*13:47:03 · Same title.*13:47:02 · Same title.*13:47 · Check data.*06\/02 07:03 · Same title/);
+  assert.doesNotMatch(select.textContent, /Turn |第 \d+ 轮|NaN/);
+  assert.equal(h.get("chatCount").textContent, "This conversation: 7 tasks · 3 running");
   assert.equal(select.value, latest.job_id);
   h.poll();
   await h.last().respond(snapshot(first));
   assert(select.hidden && h.get("jobsWrap").hidden && !h.get("title").hidden);
 });
 
-test("a new active turn overrides a pin once, ignores peers and resets seen IDs on chat change", async () => {
+test("a newer active turn overrides a pin only on success, ignores peers and resets on chat change", async () => {
   const h = pane(), select = h.get("jobs");
-  const mine = (id, status) => ({ ...job(id), current_conversation: true, status });
+  let time = 0;
+  const mine = (id, status) => ({ ...job(id), current_conversation: true, status, started_at: ++time });
   const old = mine("old", "completed"), second = mine("second", "running");
   const peer = { ...job("peer"), current_conversation: false };
   const jobs = [second, old];
   await h.last().respond(snapshot(second, { jobs }));
   async function pin() {
+    select.focus();
     select.value = "old";
     select.onchange();
+    assert.equal(h.document.activeElement, null);
     await h.last().respond(snapshot(old, { jobs }));
     assert.equal(h.state().selected, "old");
   }
   await pin();
-  jobs.push(peer, mine("historical", "completed"));
+  jobs.push(peer, { ...mine("historical", "running"), started_at: 0 });
   h.poll();
   await h.last().respond(snapshot(old, { jobs }));
   assert.equal(h.state().selected, "old");
@@ -224,9 +239,16 @@ test("a new active turn overrides a pin once, ignores peers and resets seen IDs 
     const pinned = h.last();
     assert.equal(pinned.body.job_id, "old");
     await pinned.respond(snapshot(old, { jobs }));
-    assert.equal(h.state().selected, "");
+    assert.equal(h.state().selected, "old");
+    assert.equal(h.last().body.job_id, "");
+    await h.last().respond(null, false);
+    assert.equal(h.state().selected, "old");
+    assert.equal(select.value, "old");
+    h.poll();
+    await h.last().respond(snapshot(old, { jobs }));
     assert.equal(h.last().body.job_id, "");
     await h.last().respond(snapshot(fresh, { jobs }));
+    assert.equal(h.state().selected, "");
     assert.equal(select.value, fresh.job_id);
     fresh.status = "running";
     await pin();
@@ -245,6 +267,143 @@ test("a new active turn overrides a pin once, ignores peers and resets seen IDs 
   assert.equal(h.last().body.job_id, "");
   await h.last().respond(snapshot(second, { jobs: [second, old, peer] }));
   assert.equal(select.value, "second");
+});
+
+test("a quick completion preserves the pinned body, and picking the latest task restores follow", async () => {
+  const h = pane(), select = h.get("jobs");
+  const old = { ...finished([message(1, "old text", "final_answer")]), started_at: 1, current_conversation: true };
+  const next = { ...old, job_id: "next", started_at: 2 };
+  const quick = { ...next, job_id: "quick", started_at: 3 };
+  const jobs = [next, old];
+  await h.last().respond(snapshot(next, { jobs }));
+  select.value = old.job_id;
+  select.onchange();
+  await h.last().respond(snapshot(old, { jobs }));
+  assert(!h.get("followHint").hidden);
+  assert.equal(h.get("followText").textContent, "正在查看较早任务");
+  const row = h.events.children[0];
+  h.document.scrolls.length = 0;
+  await refresh(h, snapshot(old, { jobs: [quick, ...jobs] }));
+  assert.equal(h.state().selected, old.job_id);
+  assert.equal(h.events.children[0], row);
+  assert.deepEqual(h.document.scrolls, []);
+  assert.equal(h.get("followText").textContent, "有新的任务结果");
+  select.value = quick.job_id;
+  select.onchange();
+  assert.equal(h.last().body.job_id, "");
+  await h.last().respond(snapshot(quick, { jobs: [quick, ...jobs] }));
+  assert.equal(h.state().selected, "");
+  assert(h.get("followHint").hidden);
+  await refresh(h, snapshot({ ...quick, job_id: "another", started_at: 4 }));
+  assert.equal(h.state().snapshot.job.job_id, "another");
+});
+
+test("delayed history, selection and focus do not steal a pin, and removal clears it", async () => {
+  for (const mode of ["focus", "selection", "late"]) {
+    const h = pane(), select = h.get("jobs");
+    const old = { ...job("old"), current_conversation: true, started_at: 2, status: "completed" };
+    const current = { ...old, job_id: "current", started_at: 4 };
+    const incoming = { ...current, job_id: "incoming", started_at: mode === "late" ? 3 : 5, status: "running" };
+    await h.last().respond(snapshot(current, { jobs: [current, old] }));
+    if (mode === "focus") {
+      select.keyboardFocus = true;
+      select.focus();
+    }
+    select.value = "old";
+    select.onchange();
+    await h.last().respond(snapshot(old, { jobs: [current, old] }));
+    if (mode === "focus") assert.equal(h.document.activeElement, select);
+    if (mode === "selection") h.selection.isCollapsed = false;
+    // The previous newest task may no longer be in the feed.
+    await refresh(h, snapshot(old, { jobs: [incoming, old] }));
+    assert.equal(h.requests.length, 3, mode);
+    assert.equal(h.state().selected, "old");
+    assert.equal(h.get("followText").textContent, mode === "late" ? "正在查看较早任务" : "有新任务运行中");
+    h.document.activeElement = null;
+    h.selection.isCollapsed = true;
+    if (mode === "focus") {
+      h.get("returnLatest").onclick();
+      assert.equal(h.last().body.job_id, "");
+      await h.last().respond(snapshot(incoming, { jobs: [incoming, old] }));
+      assert(h.get("expired").hidden);
+    } else {
+      await refresh(h, snapshot(incoming));
+      assert(!h.get("expired").hidden);
+    }
+    assert.equal(h.state().selected, "");
+    assert(h.get("followHint").hidden);
+  }
+  // Stale focus left inside an unfocused side pane (e.g., after clicking a summary and returning to chat)
+  // must not block auto-switching to a newly started task.
+  const h = pane(), select = h.get("jobs");
+  const old = { ...job("old"), current_conversation: true, started_at: 2, status: "completed" };
+  const current = { ...old, job_id: "current", started_at: 4 };
+  const incoming = { ...current, job_id: "incoming", started_at: 5, status: "running" };
+  await h.last().respond(snapshot(current, { jobs: [current, old] }));
+  select.value = "old";
+  select.onchange();
+  await h.last().respond(snapshot(old, { jobs: [current, old] }));
+  h.document.activeElement = h.get("returnLatest");
+  h.document.hasFocus = () => false;
+  h.poll();
+  await h.last().respond(snapshot(old, { jobs: [incoming, old] }));
+  assert.equal(h.last().body.job_id, "");
+  await h.last().respond(snapshot(incoming, { jobs: [incoming, old] }));
+  assert.equal(h.state().selected, "");
+  assert.equal(h.state().snapshot.job.job_id, "incoming");
+});
+
+test("removing the automatically followed task also explains the switch to the previous task", async () => {
+  const h = pane();
+  const old = { ...job("old"), current_conversation: true, started_at: 1 };
+  const current = { ...old, job_id: "current", started_at: 2 };
+  await h.last().respond(snapshot(current, { jobs: [current, old] }));
+  await refresh(h, snapshot(old));
+  assert.equal(h.state().snapshot.job.job_id, "old");
+  assert.equal(h.state().selected, "");
+  assert(!h.get("expired").hidden);
+});
+
+test("only viewed or local activity speeds up polling and becoming visible polls immediately", async () => {
+  const h = pane();
+  const peer = { ...job("other"), current_conversation: false };
+  const mine = { ...job("mine"), current_conversation: true, started_at: 5, status: "completed" };
+  await h.last().respond(snapshot(mine, { jobs: [mine, peer] }));
+  assert.equal(h.timers.at(-1), 2000);
+  await refresh(h, snapshot(mine, { jobs: [mine, { ...peer, current_conversation: true, started_at: 3 }] }));
+  assert.equal(h.timers.at(-1), 1000);
+  assert.equal(h.get("chatCount").textContent, "当前对话 2 条 · 1 条运行中");
+  h.document.hidden = true;
+  h.listeners.visibilitychange();
+  assert.equal(h.timers.at(-1), 15000);
+  h.document.hidden = false;
+  h.listeners.visibilitychange();
+  assert.equal(h.requests.length, 3);
+  await h.last().respond(snapshot(null, { jobs: [peer] }));
+  assert.equal(h.timers.at(-1), 2000);
+  h.get("others").onclick();
+  await h.last().respond(snapshot(peer, { jobs: [peer] }));
+  assert.equal(h.timers.at(-1), 1000);
+});
+
+test("both retention captions, reply limits and revisions before the last event are visible", async () => {
+  assert.equal(html.match(/data-i="retention"/g).length, 2);
+  assert.match(html, /已结束的任务保留 3 天，所有对话合计最多 20 条。/);
+  assert.match(html, /Finished tasks are kept for 3 days, up to 20 across all conversations\./);
+  const h = pane(), show = text => snapshot({ ...job("large", [
+    message(1, text, "partial_answer", { truncated: true, truncation_reason: "budget" }),
+    message(2, "result", "final_answer", { truncated: true, truncation_reason: "length" }),
+  ]), omitted_events: 1, event_limit_reached: false });
+  await h.last().respond(show("partial"));
+  assert.match(h.get("omitted").textContent, /4 MiB/);
+  const notes = h.events.byClass("truncation");
+  assert.match(notes[0].textContent, /4 MiB/);
+  assert.match(notes[1].textContent, /200,000/);
+  assert.doesNotMatch(notes[1].textContent, /已显示前/);
+  await refresh(h, show("revised"));
+  assert.match(h.events.textContent, /revised/);
+  await refresh(h, { ...show("revised"), ui_language: "en" });
+  assert.match(h.events.textContent, /4 MiB.*200,000/);
 });
 
 test("context is reread at every poll and stale requests cannot restore an old conversation or patch", async () => {

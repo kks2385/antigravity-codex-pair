@@ -1,6 +1,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
+import { createServer } from "node:http";
+import { once } from "node:events";
+import os from "node:os";
 import fs from "node:fs";
 import path from "node:path";
 import { fixture, identity, root, readJson } from "./fixture.mjs";
@@ -31,6 +34,9 @@ test("MCP negotiates the protocol and exposes nine English tools with fixed sand
     assert.equal(inputSchema.additionalProperties, false);
     for (const spec of Object.values(inputSchema.properties)) assert.match(spec.description, /[A-Za-z]/);
     if (inputSchema.properties.sandbox) assert.deepEqual(inputSchema.properties.sandbox.enum, ["read-only", "workspace-write"]);
+  }
+  for (const name of ["start", "continue", "review"]) {
+    assert.match(tools.find(tool => tool.name === "codex_app_" + name).description, /live_link in your final waiting reply/);
   }
   const prefs = tools.find(tool => tool.name === "codex_app_preferences").inputSchema;
   assert.deepEqual(prefs.required, ["action"]);
@@ -292,6 +298,67 @@ test("continue resumes normally and archives only successfully superseded bridge
   assert.deepEqual(readJson(f.state).ownedThreads, ["owned", "fork-owned", "fork-external"]);
 });
 
+test("Live discovery rejects stale or wrong instances, redirects and timeouts without blocking jobs", async t => {
+  const f = fixture(t);
+  const file = f.env.CODEX_BRIDGE_LIVE_SIDECAR_FILE = path.join(f.dir, "override.json");
+  const requests = [];
+  let mode = "online";
+  const server = createServer((req, res) => {
+    requests.push([req.method, req.url, req.headers["x-sidecar-token"]]);
+    if (mode === "hang") return;
+    if (mode === "redirect") return res.writeHead(302, { Location: "/other" }).end();
+    if (mode === "error") res.statusCode = 503;
+    res.end(JSON.stringify({ ok: mode !== "unhealthy", instance_id: "current" }));
+  });
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  t.after(() => { server.close(); server.closeAllConnections(); });
+  const state = { pid: process.pid, port: server.address().port, instance_id: "current", started_at: Date.now() };
+  const write = fields => fs.writeFileSync(file, JSON.stringify({ ...state, ...fields }));
+  const { rpc, data } = await f.connect();
+  const args = { prompt: "[hold]", client_request_key: "same-launch", wait_seconds: 0 };
+  const start = () => rpc("tools/call", { name: "codex_app_start", arguments: args });
+  const offline = result => {
+    assert.equal(result.structuredContent.live_link, null);
+    assert.doesNotMatch(result.content[0].text, /Codex Live|live_link/);
+    assert.match(field(result.content[0].text, "next_action"), /codex_app_wait/);
+  };
+  const initial = await start();
+  offline(initial);
+  const { job_id } = initial.structuredContent;
+  fs.writeFileSync(file, "{bad");
+  offline(await start());
+  for (const invalid of [{ pid: -1 }, { pid: 2147483647 }, { port: 0 }, { port: 65536 }, { port: "80" },
+    { instance_id: " " }, { started_at: null }, { started_at: Date.now() - os.uptime() * 1000 - 120000 }]) {
+    write(invalid);
+    offline(await start());
+  }
+  assert.equal(requests.length, 0);
+  write({ instance_id: "old" });
+  offline(await start());
+  write({});
+  for (mode of ["unhealthy", "error", "redirect", "hang"]) {
+    const before = Date.now();
+    offline(await start());
+    assert(Date.now() - before < 3000);
+  }
+  assert.equal(requests.length, 5);
+  assert(requests.every(([method, url, token]) => method === "GET" && url === "/healthz" && !token));
+  mode = "online";
+  const result = await start();
+  assert.equal(result.structuredContent.live_link, "sidecar://codex-pair/live/");
+  assert.equal(field(result.content[0].text, "live_link"), result.structuredContent.live_link);
+  assert.equal(requests.length, 6);
+  assert.equal(f.events("turn/start").length, 1);
+  await data("inspect", { action: "jobs" });
+  const ephemeral = await data("start", { prompt: "[hold]", ephemeral: true });
+  assert.equal(ephemeral.live_link, null);
+  await data("control", { job_id: ephemeral.job_id, action: "cancel" });
+  const done = await data("control", { job_id, action: "cancel" });
+  assert.equal(done.live_link, null);
+  assert.equal(requests.length, 6);
+});
+
 test("wait snapshots, retries and completed results share one job per client_request_key", async t => {
   const f = fixture(t);
   const { call } = await f.connect();
@@ -468,7 +535,11 @@ test("release check verifies an isolated archive with only the plugin runtime an
   assert.equal(plugin.suggestedPrompts.length, 3);
   assert.equal(plugin.logo, "assets/logo.svg");
   assert(plugin.keywords.length && plugin.keywords.every(k => /^[a-z0-9]+(-[a-z0-9]+)*$/.test(k)));
-  assert(fs.readFileSync(path.join(dir, "rules/AGENTS.md"), "utf8").includes(`sidecar://${plugin.name}/live/`));
+  const rules = fs.readFileSync(path.join(dir, "rules/AGENTS.md"), "utf8");
+  assert(rules.includes(`sidecar://${plugin.name}/live/`));
+  assert.match(rules, /codex_app_wait\(job_id=\.\.\.\).*waiting in the background.*non-empty `live_link`.*final user-facing reply/);
+  assert.match(rules, /codex_app_inspect\(action="jobs", job_id=\.\.\.\)/);
+  assert.doesNotMatch(rules, /when the Codex Live sidecar is running/);
   const zip = fs.readFileSync(path.join(dir, "dist", `${plugin.name}-${plugin.version}.zip`));
   const names = [];
   let offset = 0;

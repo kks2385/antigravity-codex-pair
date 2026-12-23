@@ -202,28 +202,95 @@ test("snapshot merges feed and traces, selects the latest saved patch and leaves
   assert.deepEqual(scoped.jobs.map(j => [j.job_id, j.current_conversation]), [["one", true], ["two", false]]);
 });
 
-test("only finished traces count towards the 32-record cap, even when more than 32 peers are active", t => {
+test("72 hours and 20 finished traces apply before and after cleanup, including explicit reads and diffs", t => {
   const { PLUGIN_DATA: pluginDataDir } = fixture(t).env;
   const dir = path.join(pluginDataDir, "live");
   fs.mkdirSync(dir, { recursive: true });
-  const now = Date.now(), old = now - 31 * 60_000;
-  const put = (job_id, status, updated_at) => fs.writeFileSync(path.join(dir, job_id + ".json"),
-    JSON.stringify({ job_id, status, started_at: updated_at, updated_at }));
+  const now = Date.now(), old = now - 72 * 3600_000;
+  t.mock.method(Date, "now", () => now);
+  const put = (job_id, status, updated_at, fields) => fs.writeFileSync(path.join(dir, job_id + ".json"),
+    JSON.stringify({ job_id, status, started_at: updated_at, updated_at, ...fields }));
   put("stale", "completed", old);
   put("long", "running", old);
-  assert.deepEqual(readLiveSnapshot({ pluginDataDir }).jobs.map(j => j.job_id), ["long"]);
-  assert.equal(fs.readdirSync(dir).length, 2);
-  for (let i = 1; i <= 33; i++) put("job" + i, "completed", now - i);
+  put("edge", "failed", old + 1);
+  put("too-old", "cancelled", now, { finished_at: old });
+  put("temporary", "completed", now, { ephemeral: true });
+  put("reverted", "history_changed", now);
+  const read = jobId => readLiveSnapshot({ pluginDataDir, jobId });
+  assert.deepEqual(read().jobs.map(j => j.job_id), ["long", "edge"]);
+  assert.equal(fs.readdirSync(dir).length, 6);
+  const draft = path.join(pluginDataDir, "drafts", "sample");
+  fs.mkdirSync(draft, { recursive: true });
+  fs.writeFileSync(path.join(draft, "metadata.json"), JSON.stringify({ id: "sample", owner: identity.name, latest_preview: "tree" }));
+  fs.writeFileSync(path.join(draft, "tree.patch"), "+visible");
+  const diff = jobId => readLiveDiff({ pluginDataDir, jobId });
+  const jobs = [];
+  for (let i = 1; i <= 21; i++) {
+    const job_id = "job" + i;
+    put(job_id, "completed", now - 30 + i, { draft_id: "sample", finished_at: now - i });
+    jobs.push({ job_id, status: "completed", expires_at: now + 60000 });
+  }
+  put("removed", "completed", now);
+  jobs.push({ job_id: "removed", status: "history_changed" },
+    { job_id: "ghost", status: "completed" }, { job_id: "ephemeral", status: "running", ephemeral: true });
+  fs.writeFileSync(path.join(pluginDataDir, "jobs-snapshot.json"), JSON.stringify({ jobs }));
+  const before = read("job21");
+  assert.equal(before.jobs.length, 21);
+  assert.equal(before.job.job_id, "long");
+  assert(!before.jobs.some(j => ["job21", "removed", "edge", "ghost", "ephemeral"].includes(j.job_id)));
+  assert.equal(diff("job20").diff, "+visible");
+  assert.equal(diff("job21"), null);
+  assert(fs.existsSync(path.join(dir, "job21.json")));
   createLiveTrace({ pluginDataDir, jobId: "recent" });
-  assert.equal(fs.readdirSync(dir).length, 34);
+  assert.equal(fs.readdirSync(dir).length, 22);
   assert(!fs.existsSync(path.join(dir, "stale.json")));
-  assert(!fs.existsSync(path.join(dir, "job33.json")));
+  assert(!fs.existsSync(path.join(dir, "job21.json")));
+  assert(!read().jobs.some(j => j.job_id === "job21"));
   assert(fs.existsSync(path.join(dir, "long.json")));
   put("job1", "failed", old);
   for (let i = 0; i < 35; i++) put("peer" + i, "running", old);
   pruneLiveTraces(pluginDataDir);
-  assert.equal(fs.readdirSync(dir).length, 68);
+  assert.equal(fs.readdirSync(dir).length, 56);
   assert.equal(readLiveSnapshot({ pluginDataDir }).jobs.filter(j => j.status === "running").length, 36);
+});
+
+test("unchanged trace summaries skip repeated reads, while replacement, removal and revocation invalidate them", t => {
+  const { PLUGIN_DATA: pluginDataDir } = fixture(t).env;
+  const dir = path.join(pluginDataDir, "live");
+  const start = (jobId, title) => {
+    const tr = createLiveTrace({ pluginDataDir, jobId, title, prompt: "prompt " + jobId });
+    tr.start({ threadId: jobId, draftId: "approved" });
+    tr.finish("completed");
+  };
+  start("a", "");
+  start("b", "B");
+  const file = path.join(dir, "b.json"), feed = path.join(pluginDataDir, "jobs-snapshot.json");
+  const read = jobId => readLiveSnapshot({ pluginDataDir, jobId });
+  fs.writeFileSync(feed, JSON.stringify({ jobs: [{ job_id: "a", status: "completed", title: "from feed" }] }));
+  assert.equal(read("a").job.title, "from feed");
+  fs.unlinkSync(feed);
+  const a = read("a").job;
+  assert.equal(a.draft_id, "approved");
+  assert.equal(a.events[0].text, "prompt a");
+  assert(a.finished_at >= a.started_at);
+  let reads = 0;
+  const original = fs.readFileSync;
+  t.mock.method(fs, "readFileSync", (name, ...args) => {
+    if (name === file) reads++;
+    return original(name, ...args);
+  });
+  assert.equal(read("a").jobs.length, 2);
+  assert.equal(reads, 0);
+  assert.equal(read("b").job.events[0].text, "prompt b");
+  assert.equal(reads, 1);
+  read("b");
+  assert.equal(reads, 1);
+  start("b", "Updated");
+  assert.equal(read("b").job.title, "Updated");
+  fs.writeFileSync(feed, JSON.stringify({ jobs: [{ job_id: "b", status: "history_changed" }] }));
+  assert.equal(read("b").job.job_id, "a");
+  fs.unlinkSync(path.join(dir, "a.json"));
+  assert.equal(read("a").job, null);
 });
 
 test("native pane registers token-protected POST handlers and honors etags without a Desktop", t => {
@@ -303,13 +370,24 @@ if (fs.existsSync(loader)) test("installed sidecar_sdk requires a token on both 
   trace.finish("completed");
   const token = "fixture-token";
   const child = spawn(process.execPath, ["--import", pathToFileURL(loader).href, "sidecars/live/main.mjs"], {
-    cwd: root, windowsHide: true, env: { ...env, ANTIGRAVITY_LS_ADDRESS: "unused", ANTIGRAVITY_CSRF_TOKEN: "unused",
+    cwd: root, windowsHide: true, stdio: ["ignore", "pipe", "pipe", "ipc"],
+    env: { ...env, ANTIGRAVITY_LS_ADDRESS: "unused", ANTIGRAVITY_CSRF_TOKEN: "unused",
       ANTIGRAVITY_SIDECAR_WEB_PORT: "0", ANTIGRAVITY_SIDECAR_UI_TOKEN: token,
       ANTIGRAVITY_CONVERSATION_ID: "11111111-2222-3333-4444-555555555555" },
   });
   try {
     const [line] = await once(child.stdout, "data", { signal: AbortSignal.timeout(7000) });
     const origin = "http://" + line.toString().match(/127\.0\.0\.1:\d+/)[0];
+    const health = await fetch(origin + "/healthz");
+    assert.equal(health.status, 200);
+    assert.match(health.headers.get("content-type"), /^application\/json/);
+    const registration = path.join(pluginDataDir, "live-sidecar.json");
+    const state = readJson(registration);
+    assert.deepEqual(Object.keys(state).sort(), ["instance_id", "pid", "port", "started_at"]);
+    assert.equal(state.pid, child.pid);
+    assert.equal(state.port, Number(new URL(origin).port));
+    assert(state.started_at > 0 && state.instance_id && !JSON.stringify(state).includes(token));
+    assert.deepEqual(await health.json(), { ok: true, instance_id: state.instance_id });
     const api = (route, key, body = {}) => fetch(origin + route, { method: "POST",
       headers: { "Content-Type": "application/json", ...(key && { "X-Sidecar-Token": key }) }, body: JSON.stringify(body) });
     for (const route of ["/api/live", "/api/live/diff"]) {
@@ -330,13 +408,48 @@ if (fs.existsSync(loader)) test("installed sidecar_sdk requires a token on both 
     assert.equal(diff.status, 200);
     assert.equal((await diff.json()).diff, "+[redacted]\n+visible\n");
     assert.equal(await (await api("/api/live/diff", token, { draft_id: "sample" })).json(), null);
+    assert.deepEqual(readJson(registration), state);
+    const closed = once(child, "exit", { signal: AbortSignal.timeout(4000) });
+    child.disconnect();
+    assert.equal((await closed)[0], 0);
+    assert(!fs.existsSync(registration));
   } finally {
     if (child.exitCode === null) {
-      const closed = once(child, "close");
+      const closed = once(child, "exit");
       child.kill();
       await closed;
     }
   }
+});
+
+test("a replaced registration survives the old sidecar's exit, and no token prevents registration", t => {
+  const { dir, env } = fixture(t);
+  const sdk = path.join(dir, "node_modules/sidecar_sdk");
+  fs.mkdirSync(sdk, { recursive: true });
+  fs.writeFileSync(path.join(sdk, "index.js"), [
+    "exports.SidecarApp = class {",
+    "  page() {} api() {}",
+    "  run() { return { address: () => ({ port: 43210 }) }; }",
+    "};",
+  ].join("\n"));
+  fs.cpSync(path.join(root, "sidecars/live"), path.join(dir, "sidecars/live"), { recursive: true });
+  fs.mkdirSync(path.join(dir, "scripts/lib"), { recursive: true });
+  for (const file of ["common.mjs", "live-trace.mjs", "reverse-transcript.mjs"]) {
+    fs.copyFileSync(path.join(root, "scripts/lib", file), path.join(dir, "scripts/lib", file));
+  }
+  const marker = env.CODEX_BRIDGE_LIVE_SIDECAR_FILE = path.join(dir, "custom.json");
+  const run = source => spawnSync(process.execPath, ["--input-type=module", "-e",
+    'import fs from "node:fs"; await import("./sidecars/live/main.mjs");' + source],
+    { cwd: dir, env, encoding: "utf8", windowsHide: true, timeout: 5000 });
+  delete env.ANTIGRAVITY_SIDECAR_UI_TOKEN;
+  assert.equal(run('if (fs.existsSync("custom.json")) throw Error("unexpected registration")').status, 0);
+  assert(!fs.existsSync(marker));
+  env.ANTIGRAVITY_SIDECAR_UI_TOKEN = "secret";
+  const child = run('const state = JSON.parse(fs.readFileSync("custom.json"));' +
+    'fs.writeFileSync("custom.json", JSON.stringify({...state, instance_id:"new"})); process.emit("SIGINT");');
+  assert.equal(child.status, 0, child.stderr);
+  assert.equal(readJson(marker).instance_id, "new");
+  assert(!fs.existsSync(env.PLUGIN_DATA));
 });
 
 const liveServer = "codex-pair_codex-app";
@@ -471,12 +584,62 @@ test("background wait requires the matching server, task, conversation and tool 
   assert.deepEqual(mine(), ["waited"]);
 });
 
-test("cold snapshots backfill across 512 KiB boundaries without scanning past the 4 MiB cap", t => {
+test("anonymous forks require a matching original thread in the trusted receipt header", t => {
+  const { write, mine } = liveTranscript(t, ["fork", "terminal", "spoof", "wrong", "different", "regular"]);
+  const launch = wrapped("continue", { thread_id: "original" });
+  const forked = (id, source = "original") => receipt(id).replace("status: running",
+    "live_link: sidecar://codex-pair/live/\nforked_from: " + source + "\nstatus: running");
+  write(planner(1, launch), generic(2, forked("fork")),
+    planner(3, launch), generic(4, forked("terminal").replace("live_link: sidecar://codex-pair/live/\n", "").replace("running", "completed")),
+    planner(5, launch), generic(6, receipt("spoof") + "\n\nforked_from: original"),
+    planner(7, launch), generic(8, forked("wrong", "someone-else")),
+    planner(9, launch), generic(10, forked("different").replace("threads/thread-different", "threads/thread-wrong")),
+    planner(11, wrapped("start", {})), generic(12, receipt("regular").replace("status:", "live_link: sidecar://codex-pair/live/\nstatus:")));
+  assert.deepEqual(mine(), ["fork", "regular", "terminal"]);
+});
+
+test("a previously unseen receipt remains discoverable after the transcript grows beyond the tail", t => {
+  const { write, mine } = liveTranscript(t, ["new", "late"]);
+  write(planner(1, wrapped("start", {})));
+  assert.deepEqual(mine(), []);
+  write(generic(2, receipt("new")), { type: "USER_INPUT", content: "跨".repeat(210000) });
+  assert.deepEqual(mine(), ["new"]);
+  write(planner(3, wrapped("wait", { job_id: "late" })), { type: "USER_INPUT", content: "a".repeat(570000) });
+  assert.deepEqual(mine(), ["late", "new"]);
+  assert.deepEqual(mine(), ["late", "new"]);
+});
+
+test("direct ownership overrides observer calls and later completion never changes dispatch order", t => {
+  const { PLUGIN_DATA: pluginDataDir } = fixture(t).env;
+  const conversationId = "v1/team/actor/one", other = "v1/team/actor/two";
+  const appDataDir = path.join(pluginDataDir, "desktop");
+  const dir = path.join(appDataDir, "brain", other, ".system_generated/logs");
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(dir, "transcript.jsonl"), JSON.stringify(planner(1,
+    wrapped("wait", { job_id: "a" }), wrapped("control", { job_id: "b" }))) + "\n");
+  const start = (jobId, startedAt) => {
+    const trace = createLiveTrace({ pluginDataDir, jobId, startedAt, conversationId });
+    trace.start({ threadId: jobId });
+    return trace;
+  };
+  const now = Date.now(), a = start("a", now - 1), b = start("b", now);
+  const read = id => readLiveSnapshot({ pluginDataDir, conversationId: id, appDataDir });
+  assert.equal(read(other).job, null);
+  assert.equal(read(conversationId).job.job_id, "b");
+  b.finish("completed");
+  assert.equal(read(conversationId).job.job_id, "b");
+  start("c", now).finish("completed");
+  a.finish("completed");
+  assert.deepEqual(read(conversationId).jobs.map(j => j.job_id), ["b", "c", "a"]);
+  assert.equal(read(other).job, null);
+});
+
+test("cold snapshots backfill across 512 KiB and 4 MiB without scanning past the 8 MiB cap", t => {
   const { write, mine } = liveTranscript(t, ["early", "recent", "too-far"]);
   write(planner(0, wrapped("wait", { job_id: "too-far" })),
-    { type: "USER_INPUT", content: "x".repeat(4 * 1024 * 1024) },
+    { type: "USER_INPUT", content: "x".repeat(8 * 1024 * 1024) },
     planner(2, wrapped("start", {})), generic(3, receipt("early")),
-    { type: "USER_INPUT", content: "跨段".repeat(180000) },
+    { type: "USER_INPUT", content: "跨段".repeat(800000) },
     planner(5, wrapped("wait", { job_id: "recent" })));
   assert.deepEqual(mine(), ["early", "recent"]);
   write({ type: "USER_INPUT", content: "x".repeat(540000) });
@@ -528,8 +691,14 @@ test("dispatch metadata binds the task directly, ephemeral threads leave no live
   assert.equal(snapshot().job.job_id, job_id);
   assert.equal(snapshot().job.thread_id, undefined);
   assert.equal(readJson(file(job_id)).thread_id, thread_id);
-  const second = await data("continue", { thread_id, prompt: "follow up", wait_seconds: 5 });
+  const second = await data("continue", { thread_id, prompt: "follow up", wait_seconds: 5 }, { meta });
+  const third = await data("continue", { thread_id, prompt: "third turn", wait_seconds: 5 }, { meta });
   const unrelated = await data("start", { prompt: "other", wait_seconds: 5 });
+  const numbered = snapshot();
+  assert.deepEqual(numbered.jobs.map(j => [j.job_id, j.thread_turn]), [
+    [third.job_id, 3], [second.job_id, 2], [job_id, 1], [unrelated.job_id, undefined],
+  ]);
+  assert(numbered.jobs.every(j => j.thread_id === undefined));
   const temp = await data("start", { prompt: "[hold]", ephemeral: true });
   assert(!fs.existsSync(file(temp.job_id)));
   await data("control", { action: "cancel", job_id: temp.job_id });
@@ -640,7 +809,7 @@ test("public streams survive missing text, corrections, cancellations and native
 test("review deduplication compares full replies and preserves ordinary repeated messages", t => {
   const { PLUGIN_DATA: pluginDataDir } = fixture(t).env;
   const jobId = "long-review", trace = createLiveTrace({ pluginDataDir, jobId });
-  const text = "a".repeat(16000);
+  const text = "a".repeat(200_000);
   const complete = item => trace.record("item/completed", { item });
   for (const id of ["a", "b"]) complete({ type: "agentMessage", id, text: "update", phase: "commentary" });
   complete({ type: "agentMessage", id: "c", text: text + "1", phase: "final_answer" });
@@ -659,17 +828,17 @@ test("Unicode limits apply at intake and normal tasks keep their prompt, running
   const complete = item => trace.record("item/completed", { item });
   trace.steered("🧭".repeat(1601));
   complete({ type: "reasoning", id: "r", summary: ["🧭".repeat(801)] });
-  complete({ type: "agentMessage", id: "reply", text: "a".repeat(15999) + "🧭end" });
-  complete({ type: "exitedReviewMode", id: "review", review: "🧭".repeat(16001) });
-  trace.record("item/agentMessage/delta", { itemId: "long", delta: "🧭".repeat(100000) });
+  complete({ type: "agentMessage", id: "reply", text: "a".repeat(199_999) + "🧭end" });
+  complete({ type: "exitedReviewMode", id: "review", review: "🧭".repeat(200_001) });
+  trace.record("item/agentMessage/delta", { itemId: "long", delta: "🧭".repeat(200_001) });
   trace.finish("completed");
   const events = readLiveSnapshot({ pluginDataDir }).job.events;
-  assert.deepEqual(events.map(e => Array.from(e.text).length), [4000, 1600, 800, 16000, 16000, 16000]);
-  assert(events.every(e => e.truncated && e.text.endsWith("🧭")));
+  assert.deepEqual(events.map(e => Array.from(e.text).length), [4000, 1600, 800, 200_000, 200_000, 200_000]);
+  assert(events.every(e => e.truncated && e.truncation_reason === "length" && e.text.endsWith("🧭")));
   const many = createLiveTrace({ pluginDataDir, jobId: "many", prompt: "original" });
   many.record("item/started", { item: { id: "shell", type: "commandExecution", command: "long running" } });
   for (let i = 0; i < 70; i++) many.record("item/completed", { item: { id: String(i), type: "plan", text: "plan" } });
-  for (let i = 0; i < 30; i++) many.record("item/completed", { item: { id: "reply" + i, type: "agentMessage", text: "x".repeat(16000) } });
+  for (let i = 0; i < 30; i++) many.record("item/completed", { item: { id: "reply" + i, type: "agentMessage", text: "x".repeat(20_000) } });
   many.finish("cancelled");
   const job = readLiveSnapshot({ pluginDataDir, jobId: "many" }).job;
   assert.equal(job.events[0].text, "original");
@@ -677,6 +846,30 @@ test("Unicode limits apply at intake and normal tasks keep their prompt, running
   assert(job.events.every((e, i) => i === 0 || e.seq > job.events[i-1].seq));
   assert.equal(job.events.length, 102);
   assert.equal(job.omitted_events, 0);
+});
+
+test("stream counters handle split surrogate pairs, exact limits, corrections and secrets across the cut", t => {
+  const { PLUGIN_DATA: pluginDataDir } = fixture(t).env;
+  const privateValue = "sensitive-credential-123456789";
+  const tr = createLiveTrace({ pluginDataDir, jobId: "cut", privateValues: [privateValue] });
+  const delta = (itemId, delta) => tr.record("item/agentMessage/delta", { itemId, delta });
+  const complete = (id, text) => tr.record("item/completed", { item: { type: "agentMessage", id, text } });
+  complete("below", "字".repeat(199_999));
+  delta("exact", "字".repeat(199_999) + "\ud83e");
+  delta("exact", "\udded");
+  delta("corrected", "x".repeat(200_001));
+  complete("corrected", "corrected");
+  complete("full", "a".repeat(199_990) + privateValue);
+  for (const part of ["b".repeat(199_990), privateValue.slice(0, 12), privateValue.slice(12)]) delta("stream", part);
+  tr.finish("completed");
+  const saved = fs.readFileSync(path.join(pluginDataDir, "live/cut.json"), "utf8");
+  assert.doesNotMatch(saved, /sensitive-|lookahead|textBytes/);
+  const events = JSON.parse(saved).events;
+  assert.equal(events[0].text.length, 199_999);
+  assert.equal(events[1].text, "字".repeat(199_999) + "🧭");
+  assert.equal(events[2].text, "corrected");
+  assert(events.slice(0, 3).every(e => !e.truncated));
+  assert(events.slice(3).every(e => e.truncation_reason === "length" && e.text.endsWith("[redacted]")));
 });
 
 test("empty activity never displaces a real event, including at the 500-event boundary", async t => {
@@ -706,6 +899,16 @@ test("empty activity never displaces a real event, including at the 500-event bo
   assert.deepEqual(saved.events.filter(e => e.type !== "commandExecution").map(e => e.text), ["visible"]);
 });
 
+const fourMiB = 4 * 1024 * 1024;
+const fullReply = "🧭".repeat(200_000);
+function fillReplies(trace, count, running = false) {
+  for (let i = 0; i < count; i++) {
+    if (running) trace.record("item/agentMessage/delta", { itemId: "large" + i, delta: fullReply });
+    else trace.record("item/completed", { item: { id: "large" + i, type: "agentMessage", phase: "partial_answer", text: fullReply } });
+  }
+}
+const totalBytes = events => events.reduce((n, e) => n + Buffer.byteLength(e.text) + Buffer.byteLength(e.output || ""), 0);
+
 test("completed command and edit tails use the redacted size, then shed oldest output before steps", t => {
   const { PLUGIN_DATA: pluginDataDir } = fixture(t).env;
   const jobId = "tails";
@@ -713,6 +916,7 @@ test("completed command and edit tails use the redacted size, then shed oldest o
   const complete = item => trace.record("item/completed", { item });
   trace.steered("keep steering");
   complete({ id: "reply", type: "agentMessage", text: "keep reply" });
+  fillReplies(trace, 4);
   for (let i = 0; i < 300; i++) {
     const id = "cmd" + i;
     complete({ id, type: "commandExecution", command: i + "步".repeat(800),
@@ -724,15 +928,16 @@ test("completed command and edit tails use the redacted size, then shed oldest o
   trace.finish("completed");
   const job = readLiveSnapshot({ pluginDataDir, jobId }).job;
   assert.equal(job.omitted_events, 0);
-  assert.equal(job.events.length, 304);
+  assert.equal(job.events.length, 308);
   assert.deepEqual(job.events.slice(0, 3).map(e => e.text), ["keep prompt", "keep steering", "keep reply"]);
-  assert.equal(job.events[3].output, undefined);
-  assert.match(job.events[3].text, /^0步/);
+  assert.equal(job.events[7].output, undefined);
+  assert.match(job.events[7].text, /^0步/);
   assert.equal(job.events.at(-2).output.length, 800);
   assert.equal(job.events.at(-1).output.length, 800 - "later-private".length + "[redacted]".length);
   for (const item of job.events.slice(-2)) assert(item.output.endsWith("[redacted]"));
   assert.doesNotMatch(JSON.stringify(job.events), /secret-value|later-private|rawOutput/);
-  assert(job.events.reduce((sum, e) => sum + Buffer.byteLength(e.text) + Buffer.byteLength(e.output || ""), 0) <= 1024 * 1024);
+  // Completing the final edit also replaces its 8192-character raw ring with an 800-character tail.
+  assert(totalBytes(job.events) <= fourMiB && totalBytes(job.events) > fourMiB - 12_000);
 });
 
 test("the byte limit can trim steps when no outputs remain, protecting core messages and running work", t => {
@@ -742,15 +947,52 @@ test("the byte limit can trim steps when no outputs remain, protecting core mess
   trace.steered("steer");
   trace.record("item/started", { item: { type: "commandExecution", id: "running", command: "unfinished" } });
   trace.record("item/completed", { item: { type: "agentMessage", id: "reply", text: "keep" } });
+  fillReplies(trace, 4);
   for (let i = 0; i < 450; i++) {
     trace.record("item/completed", { item: { type: "plan", id: i, text: "步".repeat(800) } });
   }
   trace.finish("completed");
   const job = readLiveSnapshot({ pluginDataDir, jobId }).job;
-  assert(job.omitted_events > 0 && job.events.length + job.omitted_events === 454);
+  assert(job.omitted_events > 0 && job.events.length + job.omitted_events === 458);
   assert.equal(job.event_limit_reached, false);
   assert.deepEqual(job.events.slice(0, 4).map(e => e.text), ["original", "steer", "unfinished", "keep"]);
-  assert(Buffer.byteLength(job.events.map(e => e.text).join("")) <= 1024 * 1024);
+  assert.equal(job.events.filter(e => e.phase === "partial_answer").length, 4);
+  assert(totalBytes(job.events) <= fourMiB && totalBytes(job.events) > fourMiB - 2500);
+});
+
+test("4 MiB preserves a growing prefix and favors the latest final and review over other streams", t => {
+  const { PLUGIN_DATA: pluginDataDir } = fixture(t).env;
+  for (const running of [true, false]) {
+    const jobId = running ? "all-running" : "completed-steps";
+    const trace = createLiveTrace({ pluginDataDir, jobId, prompt: "request" });
+    fillReplies(trace, 5, running);
+    const delta = delta => trace.record("item/agentMessage/delta", { itemId: "prefix", delta });
+    if (running) {
+      delta("kept prefix");
+      delta("字".repeat(180_000));
+      delta("not appended");
+    }
+    trace.record("item/completed", { item: { type: "agentMessage", id: "final", phase: "final_answer", text: "终".repeat(200_000) } });
+    trace.record("item/completed", { item: { type: "exitedReviewMode", id: "review", review: "审".repeat(200_000) } });
+    trace.finish("completed");
+    const task = readLiveSnapshot({ pluginDataDir, jobId }).job;
+    const events = task.events;
+    assert(totalBytes(events) <= fourMiB);
+    assert.equal(events.at(-2).phase, "final_answer");
+    assert.equal(events.at(-2).text.length, 200_000);
+    assert.equal(events.at(-1).review, true);
+    assert.equal(events.at(-1).text.length, 200_000);
+    if (running) {
+      assert.equal(task.omitted_events, 0);
+      assert(events.every(e => e.text.length));
+      const prefix = events.find(e => e.text.startsWith("kept prefix"));
+      assert(prefix.truncated && prefix.truncation_reason === "budget");
+      assert(!prefix.text.includes("not appended"));
+    } else {
+      assert.equal(task.omitted_events, 2);
+      assert.equal(events[1].seq, 4);
+    }
+  }
 });
 
 test("structured redaction runs before short private values without altering normal prose, URLs, fractions or dates", t => {

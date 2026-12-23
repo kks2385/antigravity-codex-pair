@@ -7,6 +7,9 @@ import { fileURLToPath } from "node:url";
 export const pluginName = "codex-pair";
 export const pluginData = path.resolve(process.env.PLUGIN_DATA ||
   path.join(os.homedir(), ".gemini", "antigravity", "plugin_data", pluginName));
+export const liveSidecarFile = path.resolve(process.env.CODEX_BRIDGE_LIVE_SIDECAR_FILE ||
+  path.join(pluginData, "live-sidecar.json"));
+export const liveSidecarLink = "sidecar://" + pluginName + "/live/";
 export const daemonFile = path.resolve(process.env.CODEX_BRIDGE_REVERSE_DAEMON_FILE ||
   path.join(pluginData, "reverse-daemon.json"));
 export const conversationFile = path.join(path.dirname(daemonFile), "reverse-conversations.json");
@@ -50,6 +53,26 @@ export function isPidAlive(pid) {
   } catch (err) {
     return err?.code === "EPERM";
   }
+}
+
+// A force-stopped sidecar may leave its registration behind, even after PID reuse.
+export async function isLiveSidecarRunning() {
+  try {
+    const stat = fs.lstatSync(liveSidecarFile);
+    if (!stat.isFile() || stat.nlink !== 1 || stat.size > 4096) return false;
+    const { pid, port, instance_id, started_at } = readJson(liveSidecarFile);
+    const now = Date.now();
+    if (!Number.isInteger(port) || port < 1 || port > 65535 ||
+        typeof instance_id !== "string" || !instance_id.trim() ||
+        !Number.isFinite(started_at) || started_at < now - os.uptime() * 1000 - 60_000 ||
+        started_at > now + 60_000 || !isPidAlive(pid)) return false;
+    const response = await fetch(`http://127.0.0.1:${port}/healthz`, {
+      method: "GET", redirect: "error", signal: AbortSignal.timeout(250),
+    });
+    if (!response.ok) return false;
+    const data = await response.json();
+    return data?.ok === true && data.instance_id === instance_id;
+  } catch { return false; }
 }
 
 export function retryBusy(operation) {

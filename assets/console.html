@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
-<title>Codex Pair v2.3.1</title>
+<title>Codex Pair v2.3.2</title>
 <style>
 :root {
   color-scheme: light;
@@ -245,7 +245,7 @@ details[open] summary { margin-bottom: 16px }
   <path d="M 43.5 96 L 26.5 67.5 L 41.5 44.2 C 44.2 40.2 48.2 38.2 53 38.2 L 59.2 38.2 L 51.8 28.5 L 62.5 28.5 L 75.5 47.8 L 65.8 60.4 L 55.2 60.4 L 61.5 52.0 L 52.2 52.0 C 50.2 52.0 48.5 53.0 47.4 54.6 L 39.2 67.5 L 55.2 96 Z" fill="url(#cp-accent)" transform="rotate(180 64 64)"/>
 </svg>
       </span>
-      <h1 class="grow">Codex Pair <span class="muted version">v2.3.1</span></h1>
+      <h1 class="grow">Codex Pair <span class="muted version">v2.3.2</span></h1>
       <button id="language">中文 / EN</button>
     </div>
     <div class="row">
@@ -1127,7 +1127,7 @@ $("language").onclick = () => save({ advanced: { ui_language: zh ? "en" : "zh-CN
 document.documentElement.classList.toggle("dark", Boolean(window.matchMedia?.("(prefers-color-scheme: dark)").matches));
 translate();
 request("ui/initialize", {
-  protocolVersion: "2026-01-26", appInfo: { name: "codex-pair", version: "2.3.1" }, appCapabilities: {},
+  protocolVersion: "2026-01-26", appInfo: { name: "codex-pair", version: "2.3.2" }, appCapabilities: {},
 }, 15000).then(host => {
   context(host.hostContext);
   connected = true;

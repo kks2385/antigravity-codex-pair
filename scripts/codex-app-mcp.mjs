@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Codex Pair (codex-pair) v2.3.1 runs ephemeral and persistent turns through Codex app-server over stdio.
+// Codex Pair (codex-pair) v2.3.2 runs ephemeral and persistent turns through Codex app-server over stdio.
 
 import { spawn, execFile } from "node:child_process";
 import crypto from "node:crypto";
@@ -8,7 +8,8 @@ import path from "node:path";
 import { performance } from "node:perf_hooks";
 import readline from "node:readline";
 
-import { dataPath, preferencesFile, interfacePreferences, updateJsonFile, readJson, retryBusy, conversationFile, result as toolResult } from "./lib/common.mjs";
+import { dataPath, preferencesFile, interfacePreferences, updateJsonFile, readJson, retryBusy, conversationFile,
+  isLiveSidecarRunning, liveSidecarLink, result as toolResult } from "./lib/common.mjs";
 import { registration, changeRegistration, reverseStatus } from "./lib/registration.mjs";
 import { cachedReverseModels, reverseModels } from "./lib/reverse-models.mjs";
 import { manageDraft, prepareDraft, verifyDraftSandbox, releaseDraft } from "./lib/drafts.mjs";
@@ -163,7 +164,7 @@ function spawnAppServer(launch, cwd) {
 
 const SERVER_INFO = {
   name: "codex-pair",
-  version: "2.3.1",
+  version: "2.3.2",
 };
 const CLIENT_INFO = { ...SERVER_INFO, title: "Codex Pair" };
 
@@ -310,7 +311,7 @@ const TOOLS = [
   {
     name: "codex_app_start",
     description:
-      "Start a Codex thread and run one turn. The headless bridge declines interactive approval requests. Omit wait_seconds to return at handshake, then use codex_app_wait. Use ephemeral for one-off read-only checks.",
+      "Start a Codex thread and run one turn. The headless bridge declines interactive approval requests. Omit wait_seconds for the handshake, then call codex_app_wait and share a returned live_link in your final waiting reply. Use ephemeral for one-off read-only checks.",
     inputSchema: {
       type: "object",
       additionalProperties: false,
@@ -338,7 +339,7 @@ const TOOLS = [
   {
     name: "codex_app_continue",
     description:
-      "Continue a persistent thread. Return on handshake. Prompt on writer conflict unless configured otherwise.",
+      "Continue a persistent thread. Call codex_app_wait after the handshake and share a returned live_link in your final waiting reply, including after a fork. Prompt on writer conflict unless configured otherwise.",
     inputSchema: {
       type: "object",
       additionalProperties: false,
@@ -408,7 +409,7 @@ const TOOLS = [
     action: choices("Control operation.", "steer", "cancel"), job_id: stringArg("Exact job ID."),
     thread_id: threadArg, prompt: stringArg("Steering message."),
   }),
-  tool("review", "Launch native inline review with a fresh reviewer context.", ["target"], {
+  tool("review", "Launch native inline review with a fresh reviewer context. Call codex_app_wait and share a returned live_link in your final waiting reply.", ["target"], {
     ...reviewProperties, thread_id: threadArg, client_request_key: stringArg("Unique retry key."),
     target: choices("Review target.", "uncommitted", "base_branch", "commit", "custom"),
     branch: stringArg("Base branch."), sha: stringArg("Commit SHA."), title: stringArg("Commit title."),
@@ -1586,10 +1587,12 @@ function createCodexAppJob(mode, args, requestFingerprint, conversationId) {
     cancel: async () => donePromise,
   };
 
+  let inheritedTitle;
+  const traceTitle = () => args.title || inheritedTitle || job.title;
   const trace = createLiveTrace({
     jobId, mode, startedAt: job.wallStart, title: args.title, cwd: args.cwd, conversationId, ephemeral: isEphemeral,
     prompt: args.prompt || args.reviewTarget?.instructions,
-    privateValues: [clientRequestKey, args.developer_instructions],
+    privateValues: [clientRequestKey, args.developer_instructions], deferWrite: true,
   });
   job.forgetTrace = trace.forget;
 
@@ -1604,7 +1607,7 @@ function createCodexAppJob(mode, args, requestFingerprint, conversationId) {
   }
 
   function notifyWaitersDone() {
-    trace.finish(job.status, job.turnUsage, job.usageExact);
+    trace.finish(job.status, job.turnUsage, job.usageExact, traceTitle());
     feed.publish(true);
     for (const waiter of Array.from(job.waiters)) {
       waiter.onDone();
@@ -1730,7 +1733,6 @@ function createCodexAppJob(mode, args, requestFingerprint, conversationId) {
     let appliedSettings = null;
     let turnPending = false;
     let completedSeen = false;
-    let inheritedTitle = null;
     let quotaRead = null;
     let priorUsage = null;
     let baseline = null;
@@ -2538,7 +2540,7 @@ function createCodexAppJob(mode, args, requestFingerprint, conversationId) {
           }
           expireIfDue(receivedAt);
           job.turnId = turnId;
-          trace.start({ workdir, draftId: job.draftId, name: job.title, threadId: job.threadId });
+          trace.start({ workdir, draftId: job.draftId, name: traceTitle(), threadId: job.threadId });
           if (!abortIntent && !finalizationStarted) {
             job.phase = "running";
             job.lastProgressAt = receivedAt;
@@ -2628,10 +2630,17 @@ function formatJobListResponse() {
   return toolResult({ jobs: list }, lines.join("\n"));
 }
 
-function formatJobResponse(job, options) {
+async function formatJobResponse(job, options = {}) {
+  const online = job.status === "running" && job.confirmed && !job.ephemeral && await isLiveSidecarRunning();
+  // The job can finish while the loopback check is pending. Take one snapshot afterwards.
   const data = jobSnapshot(job);
-  if (["locked","busy"].includes(job.status)) return toolResult({ ...data, message: job.errorMessage });
-  const response = formatJobText(job, options);
+  if (["locked","busy"].includes(job.status)) {
+    const response = toolResult({ ...data, message: job.errorMessage });
+    response.structuredContent.live_link = null;
+    return response;
+  }
+  data.live_link = online && job.status === "running" && !job.ephemeral ? liveSidecarLink : null;
+  const response = formatJobText(job, data, options);
   response.structuredContent = { ...data, reply: job.outcome?.reply, error: job.errorMessage,
     model: job.model, usage: job.usage, turn_usage: job.turnUsage, quota: job.quota };
   const fields = ["deep_link", "draft_id", "archive_status"].filter(k => data[k]).map(k => k + ": " + data[k]);
@@ -2639,7 +2648,7 @@ function formatJobResponse(job, options) {
   return response;
 }
 
-function formatJobText(job, { forCancel = false } = {}) {
+function formatJobText(job, data, { forCancel = false, dispatch = false } = {}) {
   const now = performance.now();
   const elapsedSec = secondsSince(job.startedAt, job.finishedAt ?? now);
 
@@ -2647,10 +2656,20 @@ function formatJobText(job, { forCancel = false } = {}) {
     const lines = [`job_id: ${job.jobId}`];
     if (job.confirmed) lines.push(`thread_id: ${job.threadId}`);
     if (job.turnId) lines.push(`turn_id: ${job.turnId}`);
+    if (data.live_link) lines.push(`live_link: ${data.live_link}`);
+    if (job.forkedFrom) lines.push(`forked_from: ${job.forkedFrom}`);
+    lines.push(`status: ${data.status}`, `phase: ${job.phase}`);
+    if (dispatch && !Array.from(job.waiters).some(waiter => waiter.waitingForResult)) {
+      let nextAction = `Call codex_app_wait(job_id="${job.jobId}") once without wait_seconds.`;
+      if (data.live_link) {
+        nextAction = `Call codex_app_wait(job_id="${job.jobId}") once without wait_seconds. When it enters the background, end your turn (with no tool calls) and include [Codex Live](${data.live_link}) once in that final user-facing reply (not only before the tool call). Hold deep_link until completion or timeout unless requested.`;
+      } else if (!job.confirmed && !job.ephemeral) {
+        nextAction = `Check codex_app_inspect(action="jobs", job_id="${job.jobId}") once. If still active, follow the dispatch rules and call codex_app_wait(job_id="${job.jobId}") once without wait_seconds.`;
+      }
+      lines.push(`next_action: ${nextAction}`);
+    }
     if (job.clientRequestKey) lines.push(`client_request_key: ${job.clientRequestKey}`);
     lines.push(
-      `status: ${jobSnapshot(job).status}`,
-      `phase: ${job.phase}`,
       `elapsed_seconds: ${elapsedSec}`,
       `timeout_seconds: ${job.timeoutSeconds}`,
       `idle_timeout_seconds: ${job.idleTimeoutSeconds}`,
@@ -2669,11 +2688,7 @@ function formatJobText(job, { forCancel = false } = {}) {
     }
     if (job.retryCount) lines.push(`retry_count: ${job.retryCount}`);
     if (job.ephemeral) lines.push("ephemeral: true");
-    if (job.forkedFrom) lines.push(`forked_from: ${job.forkedFrom}`);
     lines.push(...receiptLines(job));
-    lines.push(
-      `next_action: The job is still running. Use codex_app_wait(job_id="${job.jobId}") to retrieve the result or codex_app_control(action="cancel", job_id="${job.jobId}") to stop it.`
-    );
     return {
       content: [{ type: "text", text: lines.join("\n") }],
     };
@@ -2681,10 +2696,11 @@ function formatJobText(job, { forCancel = false } = {}) {
 
   if (job.status === "completed" && job.outcome) {
     const o = job.outcome;
-    const headerLines = [`job_id: ${job.jobId}`, `thread_id: ${job.threadId}`, `turn_id: ${job.turnId}`, `status: completed`, `elapsed_seconds: ${elapsedSec}`];
+    const headerLines = [`job_id: ${job.jobId}`, `thread_id: ${job.threadId}`, `turn_id: ${job.turnId}`];
+    if (job.forkedFrom) headerLines.push(`forked_from: ${job.forkedFrom}`);
+    headerLines.push(`status: completed`, `elapsed_seconds: ${elapsedSec}`);
     if (job.clientRequestKey) headerLines.push(`client_request_key: ${job.clientRequestKey}`);
     if (job.ephemeral) headerLines.push("ephemeral: true");
-    if (job.forkedFrom) headerLines.push(`forked_from: ${job.forkedFrom}`);
     headerLines.push(...receiptLines(job));
     const body = o.reply || "(Codex returned no final text for this turn.)";
     return {
@@ -2694,11 +2710,11 @@ function formatJobText(job, { forCancel = false } = {}) {
 
   const lines = [`job_id: ${job.jobId}`];
   if (job.threadId) lines.push(`thread_id: ${job.threadId}`);
+  if (job.turnId) lines.push("turn_id: " + job.turnId);
+  if (job.forkedFrom) lines.push("forked_from: " + job.forkedFrom);
   if (job.clientRequestKey) lines.push(`client_request_key: ${job.clientRequestKey}`);
   lines.push(`status: ${job.status}`, `elapsed_seconds: ${elapsedSec}`);
   if (job.timeoutKind) lines.push(`timeout_kind: ${job.timeoutKind}`);
-  if (job.turnId) lines.push("turn_id: " + job.turnId);
-  if (job.forkedFrom) lines.push("forked_from: " + job.forkedFrom);
   lines.push(...receiptLines(job));
   if (job.errorMessage) {
     lines.push("", job.errorMessage);
@@ -2754,6 +2770,7 @@ function waitForJobWindow(
 
     const waiter = {
       jobId: job.jobId,
+      waitingForResult: !isInitialLaunch,
       progressToken,
       lastProgressPushAt: -Infinity,
       abortWait: (reason, fromClientCancel = false) =>
@@ -3019,7 +3036,7 @@ async function handleIncomingMessage(msg) {
             { cancelJobOnAbort: args.cancel_on_abort ?? (waitSeconds === null) }
           );
           if (!cancelledByClient) {
-            sendResult(id, formatJobResponse(job));
+            sendResult(id, await formatJobResponse(job));
           }
           return;
         }
@@ -3034,7 +3051,7 @@ async function handleIncomingMessage(msg) {
           }
           if (job.status === "running") await job.cancel("Explicit cancellation request", "cancel");
           if (job.status === "completed" && !job.notices.includes(COMPLETED_CANCEL_NOTICE)) job.notices.push(COMPLETED_CANCEL_NOTICE);
-          sendResult(id, formatJobResponse(job, { forCancel: true }));
+          sendResult(id, await formatJobResponse(job, { forCancel: true }));
           return;
         }
 
@@ -3064,7 +3081,7 @@ async function handleIncomingMessage(msg) {
               { cancelJobOnAbort: false }
             );
             if (!cancelledByClient) {
-              sendResult(id, formatJobResponse(existing));
+              sendResult(id, await formatJobResponse(existing, { dispatch: true }));
             }
             return;
           }
@@ -3098,7 +3115,7 @@ async function handleIncomingMessage(msg) {
           { cancelJobOnAbort }
         );
         if (!cancelledByClient) {
-          sendResult(id, formatJobResponse(job));
+          sendResult(id, await formatJobResponse(job, { dispatch: true }));
         }
       } catch (err) {
         const message = err instanceof Error ? err.message : String(err);

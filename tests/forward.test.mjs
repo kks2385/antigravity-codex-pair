@@ -2,6 +2,8 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
+import { createServer } from "node:http";
+import { once } from "node:events";
 import { setTimeout as delay } from "node:timers/promises";
 import { fixture, root, readJson } from "./fixture.mjs";
 
@@ -31,6 +33,69 @@ test("only wait is backgrounded and start, inspect, steer, wait, continue use th
   assert.equal((await data("control", { job_id: next.job_id, action: "cancel" })).status, "cancelled");
   const e = await data("start", { prompt: "[hold]", ephemeral: true });
   assert.equal(e.deep_link, null);
+});
+
+test("dispatches guide Live in final waiting reply, observers and attached waiters do not start a second wait", async t => {
+  const f = fixture(t, { MOCK_REVIEW_PROMPT: "[hold]" });
+  const server = createServer((req, res) => res.end(JSON.stringify({ ok: true, instance_id: "pane" })));
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  t.after(() => { server.close(); server.closeAllConnections(); });
+  const dir = f.env.PLUGIN_DATA;
+  fs.mkdirSync(dir);
+  fs.writeFileSync(path.join(dir, "live-sidecar.json"), JSON.stringify({
+    pid: process.pid, port: server.address().port, instance_id: "pane", started_at: Date.now(),
+  }));
+  const { rpc, data } = await f.connect();
+  const request = (tool, args) => rpc("tools/call", { name: "codex_app_" + tool, arguments: args });
+  const launch = async (tool, args) => {
+    const res = await request(tool, args);
+    const { job_id, thread_id, turn_id, live_link } = res.structuredContent;
+    assert.equal(live_link, "sidecar://codex-pair/live/");
+    const text = res.content[0].text;
+    assert(text.startsWith("deep_link: codex://threads/" + thread_id + "\njob_id: " + job_id +
+      "\nthread_id: " + thread_id + "\nturn_id: " + turn_id + "\nlive_link: " + live_link + "\n"));
+    assert.match(text, /status: running\nphase: running\nnext_action: Call codex_app_wait\(job_id="[^"]+"\) once without wait_seconds\. When it enters the background.*\[Codex Live\].*final user-facing reply.*deep_link/);
+    assert(text.includes('codex_app_wait(job_id="' + job_id + '") once without wait_seconds.'));
+    assert(text.indexOf("next_action:") < text.indexOf("model:"));
+    return res.structuredContent;
+  };
+  const args = { prompt: "[hold]", client_request_key: "live" };
+  const { job_id, thread_id } = await launch("start", args);
+  const wait = data("wait", { job_id });
+  for (const [tool, params] of [["inspect", { action: "jobs", job_id }], ["start", args], ["wait", { job_id, wait_seconds: 0 }]]) {
+    const response = await request(tool, params);
+    assert.equal(response.structuredContent.live_link, "sidecar://codex-pair/live/");
+    assert.doesNotMatch(response.content[0].text, /next_action:|codex_app_wait/);
+  }
+  await data("control", { job_id, action: "steer", prompt: "finish" });
+  assert.equal((await wait).live_link, null);
+  const terminal = await request("start", args);
+  assert.equal(terminal.structuredContent.live_link, null);
+  assert.doesNotMatch(terminal.content[0].text, /live_link|next_action/);
+  const cancel = job => data("control", { action: "cancel", job_id: job.job_id });
+  await cancel(await launch("continue", { thread_id, prompt: "[hold]", wait_seconds: 0 }));
+  for (const fields of [{}, { thread_id }]) {
+    await cancel(await launch("review", { target: "uncommitted", ...fields }));
+  }
+  for (const fork_policy of ["force", "on_lock"]) {
+    if (fork_policy === "on_lock") f.env.MOCK_LOCKED_THREADS = thread_id;
+    const client = await f.connect();
+    const fork = await client.data("continue", { thread_id, prompt: "[hold]", fork_policy });
+    assert.equal(fork.live_link, "sidecar://codex-pair/live/");
+    assert.equal(fork.forked_from, thread_id);
+    assert.equal(fork.deep_link, "codex://threads/" + fork.thread_id);
+    const file = path.join(dir, "live", fork.job_id + ".json");
+    assert.equal(readJson(file).title, "Original title");
+    await client.data("control", { job_id: fork.job_id, action: "cancel" });
+    assert.equal(readJson(file).title, "Original title");
+  }
+  f.env.MOCK_EPHEMERAL = "1";
+  const temporary = await f.connect();
+  const temp = await temporary.data("start", { prompt: "[hold]" });
+  assert.equal(temp.live_link, null);
+  assert(!fs.existsSync(path.join(dir, "live", temp.job_id + ".json")));
+  await temporary.data("control", { action: "cancel", job_id: temp.job_id });
 });
 
 test("steering leaves an unconfirmed target or timeout uncertain without resending", async t => {
@@ -79,6 +144,7 @@ test("startup has a bounded foreground window, no premature link and no steering
   assert.equal(j.status, "starting");
   assert(Date.now() - before >= 14500);
   assert.equal(j.deep_link, null);
+  assert.equal(j.live_link, null);
   assert.equal(j.turn_id, null);
   assert.equal((await data("control", { action: "steer", job_id: j.job_id, prompt: "Wait" })).status, "not_ready");
   await data("control", { job_id: j.job_id, action: "cancel" });

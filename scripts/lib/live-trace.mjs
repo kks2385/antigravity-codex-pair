@@ -4,20 +4,20 @@ import { createHash } from "node:crypto";
 import { interfacePreferences, isPidAlive, pluginData, pluginName as draftOwner, preferencesFile, readJson, removeFile, updateJsonFile } from "./common.mjs";
 import { desktopDataDir } from "./reverse-transcript.mjs";
 
-const lifetime = 30 * 60_000;
-const maxTraces = 32;
+const lifetime = 3 * 24 * 60 * 60_000;
+const maxTraces = 20;
 const maxText = 800;
-const limits = { prompt: 4000, steer: 1600, agentMessage: 16_000 };
+const limits = { prompt: 4000, steer: 1600, agentMessage: 200_000 };
 const eventLimit = 500;
-const eventBudget = 1024 * 1024;
+const eventBudget = 4 * 1024 * 1024;
 const patchLimit = 64 * 1024;
 const transcriptTailLimit = 512 * 1024;
-const transcriptScanLimit = 4 * 1024 * 1024;
+const transcriptScanLimit = 8 * 1024 * 1024;
 const validId = id => typeof id === "string" && /^[\w-]{1,128}$/.test(id);
 const validConvId = id => typeof id === "string" &&
   (/^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/i.test(id) || /^v1(?:\/[\w-]{1,160}){3}$/.test(id));
 const active = row => row.status === "running" || row.status === "starting";
-const recentFirst = (a, b) => Number(active(b)) - Number(active(a)) || (b.started_at || 0) - (a.started_at || 0);
+const recentFirst = (a, b) => (b.started_at || 0) - (a.started_at || 0) || a.job_id.localeCompare(b.job_id);
 const types = new Set(["reasoning", "commandExecution", "fileChange", "agentMessage", "plan", "exitedReviewMode"]);
 const messagePhases = new Set(["commentary", "partial_answer", "final_answer"]);
 export const liveDeltas = new Map([
@@ -32,6 +32,20 @@ export const liveDeltas = new Map([
 function prefix(value, limit) {
   if (value.length <= limit) return value;
   return Array.from(value.slice(0, 2 * limit)).slice(0, limit).join("");
+}
+
+// Count only the incoming fragment. A complete item or a budget cut resets the counters.
+function measurePrefix(value, limit, budget = Infinity) {
+  let chars = 0, bytes = 0, end = 0;
+  while (end < value.length && chars < limit) {
+    const cp = value.codePointAt(end);
+    const size = cp < 128 ? 1 : cp < 2048 ? 2 : cp < 65536 ? 3 : 4;
+    if (bytes + size > budget) break;
+    bytes += size;
+    end += cp < 65536 ? 1 : 2;
+    chars++;
+  }
+  return { chars, bytes, end };
 }
 
 // Preserve web links as a unit. Spaces are legal inside directory names such as
@@ -106,31 +120,92 @@ function readRecord(file) {
   } catch { /* A stale or incomplete cache entry is not a job. */ }
 }
 
+// Retain only metadata for the list and at most one selected task's body.
+const summaries = new Map();
+let selectedTrace;
 function traces(dir) {
   const rows = [];
+  const present = new Set();
   for (const entry of entries(dir)) {
     if (!entry.isFile() || !entry.name.endsWith(".json")) continue;
     const id = entry.name.slice(0, -5);
-    const row = validId(id) && readRecord(path.join(dir, entry.name));
-    if (row?.job_id === id) rows.push(row);
+    if (!validId(id)) continue;
+    const file = path.join(dir, entry.name);
+    try {
+      const stat = fs.lstatSync(file);
+      if (!stat.isFile() || stat.nlink !== 1) continue;
+      let cached = summaries.get(file);
+      if (!cached || ["ino", "dev", "size", "mtimeMs"].some(k => stat[k] !== cached.stat[k])) {
+        const row = readRecord(file);
+        if (row?.job_id !== id) continue;
+        const { job_id, thread_id, conversation_id, title, mode, status, owner_pid, ephemeral,
+          started_at, finished_at, updated_at, cwd_name, draft_id } = row;
+        cached = { stat, summary: { job_id, thread_id, conversation_id, title, mode, status, owner_pid, ephemeral,
+          started_at, finished_at, updated_at, cwd_name, draft_id } };
+        summaries.set(file, cached);
+      }
+      present.add(file);
+      rows.push(cached.summary);
+    } catch { /* A concurrent writer may have replaced or removed the file. */ }
+  }
+  for (const file of summaries.keys()) if (!present.has(file)) summaries.delete(file);
+  if (selectedTrace && summaries.get(selectedTrace.file) !== selectedTrace.entry) selectedTrace = undefined;
+  return rows;
+}
+
+function traceBody(dir, id) {
+  const file = path.join(dir, id + ".json"), entry = summaries.get(file);
+  if (!entry) return;
+  if (selectedTrace?.entry === entry) return selectedTrace.body;
+  const body = readRecord(file);
+  if (body?.job_id !== id || body.ephemeral || body.status === "history_changed") return;
+  selectedTrace = { file, entry, body };
+  return body;
+}
+
+const endedAt = row => row.finished_at ?? row.updated_at ?? row.started_at ?? 0;
+const excluded = row => row?.ephemeral === true || row?.status === "history_changed";
+const abandoned = row => active(row) && row.owner_pid && !isPidAlive(row.owner_pid);
+
+// Only the bridge passes a removal callback. Sidecar reads obey the same limits without writing.
+function retainedRows(pluginDataDir, discard) {
+  const dir = path.join(pluginDataDir, "live"), now = Date.now();
+  const jobs = readRecord(path.join(pluginDataDir, "jobs-snapshot.json"))?.jobs;
+  const feed = new Map(), rows = new Map();
+  for (const row of Array.isArray(jobs) ? jobs : []) {
+    if (validId(row?.job_id) && !(row.expires_at <= now)) feed.set(row.job_id, row);
+  }
+  const candidates = traces(dir).map(trace => {
+    const row = feed.get(trace.job_id);
+    feed.delete(trace.job_id);
+    if (!row || excluded(trace)) return trace;
+    const status = !active(row) || trace.status === "starting" ? row.status : trace.status;
+    return { ...trace, status, ephemeral: row.ephemeral, thread_id: trace.thread_id || row.thread_id,
+      title: trace.title || row.title, phase: row.phase, elapsed_seconds: row.elapsed_seconds };
+  });
+  let finished = 0;
+  for (const row of candidates.sort((a, b) => endedAt(b) - endedAt(a) || recentFirst(a, b))) {
+    if (excluded(row) || abandoned(row) || (!active(row) && (endedAt(row) <= now - lifetime || ++finished > maxTraces))) {
+      const file = path.join(dir, row.job_id + ".json");
+      summaries.delete(file);
+      if (selectedTrace?.file === file) selectedTrace = undefined;
+      discard?.(file);
+    } else rows.set(row.job_id, row);
+  }
+  // A new launch may precede its first trace. A feed alone cannot restore history or link a draft.
+  for (const row of feed.values()) {
+    if (!active(row) || excluded(row) || abandoned(row)) continue;
+    const { job_id, thread_id, title, mode, status, phase, started_at } = row;
+    rows.set(job_id, { job_id, thread_id, title, mode, status, phase, started_at });
   }
   return rows;
 }
 
-function expired(row, now) {
-  if (active(row)) return row.owner_pid && !isPidAlive(row.owner_pid);
-  return (row.finished_at ?? row.updated_at ?? row.started_at) <= now - lifetime;
-}
-
 export function pruneLiveTraces(pluginDataDir = pluginData) {
-  const dir = path.join(pluginDataDir, "live"), now = Date.now();
-  let finished = 0;
-  for (const row of traces(dir).sort((a, b) => b.updated_at - a.updated_at)) {
-    if (expired(row, now) || (!active(row) && ++finished > maxTraces)) {
-      try { removeFile(path.join(dir, row.job_id + ".json")); }
-      catch { /* Another bridge may be writing. Retry on the next cleanup. */ }
-    }
-  }
+  retainedRows(pluginDataDir, file => {
+    try { removeFile(file); }
+    catch { /* Another bridge may be writing. Retry on the next cleanup. */ }
+  });
 }
 
 export function forgetThreadTraces(threadId, pluginDataDir = pluginData) {
@@ -167,7 +242,7 @@ function outputTail(e, clean) {
 }
 
 export function createLiveTrace({ pluginDataDir = pluginData, jobId, mode, title, cwd, prompt,
-  startedAt = Date.now(), privateValues = [], conversationId, ephemeral = false }) {
+  startedAt = Date.now(), privateValues = [], conversationId, ephemeral = false, deferWrite = false }) {
   if (!validId(jobId)) throw new Error("Invalid live job ID.");
   const file = path.join(pluginDataDir, "live", jobId + ".json");
   let sourceName = cwd ? path.win32.basename(cwd) : undefined;
@@ -179,6 +254,20 @@ export function createLiveTrace({ pluginDataDir = pluginData, jobId, mode, title
   if (validConvId(conversationId)) state.conversation_id = conversationId;
   let timer, lastWrite = 0, nextCleanup = 0, seq = 0, bytes = 0;
 
+  function visibleText(e) {
+    let text = clean(e.text);
+    if (e.lookahead) {
+      // A credential crossing the cut may only be recognizable with more input.
+      // Never publish any of the lookahead or an exposed partial credential.
+      const full = clean(e.text + e.lookahead);
+      if (!full.startsWith(text)) {
+        let i = 0;
+        while (i < text.length && text[i] === full[i]) i++;
+        text = text.slice(0, i) + "[redacted]";
+      }
+    }
+    return text.replace(/[\uD800-\uDBFF]$/, "");
+  }
   function flush() {
     clearTimeout(timer);
     timer = undefined;
@@ -199,12 +288,13 @@ export function createLiveTrace({ pluginDataDir = pluginData, jobId, mode, title
           }
         }
         const limit = limits[e.type] ?? maxText;
-        const text = clean(e.text).replace(/[\uD800-\uDBFF]$/, "");
+        const text = visibleText(e);
         const shown = prefix(text, limit);
         visible.push({
           seq: e.seq, type: e.type, at: e.at, status: e.status, exit_code: e.exit_code,
           phase: e.phase, review: e.review,
           text: shown, truncated: e.truncated || shown.length < text.length || undefined,
+          truncation_reason: e.truncationReason || (shown.length < text.length ? "length" : undefined),
           output: e.output ?? outputTail(e, clean),
         });
         if (key !== undefined) replies.set(key, visible.at(-1));
@@ -232,14 +322,60 @@ export function createLiveTrace({ pluginDataDir = pluginData, jobId, mode, title
     return events.get(id);
   }
   function setText(e, value, append = false) {
-    if (!value || typeof value !== "string" || (append && e.truncated)) return;
-    const raw = append ? e.text + value : value;
-    e.text = prefix(raw, limits[e.type] ?? maxText);
-    e.truncated = e.text.length < raw.length;
+    if (!value || typeof value !== "string") return;
+    if (append && e.truncated) {
+      if (e.lookahead.length < 1024) e.lookahead += value.slice(0, 1024 - e.lookahead.length);
+      return;
+    }
+    const limit = limits[e.type] ?? maxText;
+    if (e.type === "agentMessage") {
+      if (!append) {
+        e.text = "";
+        e.chars = e.textBytes = 0;
+        e.fullKey = undefined;
+      }
+      // A delta can start with the second half of the previous delta's surrogate pair.
+      if (/^[\uDC00-\uDFFF]/.test(value) && /[\uD800-\uDBFF]$/.test(e.text)) {
+        value = e.text.slice(-1) + value;
+        e.text = e.text.slice(0, -1);
+        e.chars--;
+        e.textBytes -= 3;
+      }
+      const part = measurePrefix(value, limit - (e.chars || 0));
+      e.chars = (e.chars || 0) + part.chars;
+      e.textBytes = (e.textBytes || 0) + part.bytes;
+      e.text += value.slice(0, part.end);
+      e.lookahead = value.slice(part.end, part.end + 1024);
+    } else {
+      const raw = append ? e.text + value : value;
+      e.text = prefix(raw, limit);
+      e.lookahead = raw.slice(e.text.length, e.text.length + 1024);
+    }
+    e.truncated = !!e.lookahead;
+    e.truncationReason = e.truncated ? "length" : undefined;
     // A matching preview alone is insufficient to merge two different long replies.
     if (e.type === "agentMessage" && e.truncated && !append) {
-      e.fullKey = createHash("sha256").update(raw).digest("base64url");
+      e.fullKey = createHash("sha256").update(value).digest("base64url");
     }
+  }
+  function shorten(item, excess) {
+    const before = item.bytes;
+    if (item.rawOutput) {
+      item.bytes -= Buffer.byteLength(item.rawOutput);
+      delete item.rawOutput;
+    } else {
+      const part = measurePrefix(item.text, Infinity, Math.max(4, before - excess));
+      item.lookahead = (item.text.slice(part.end, part.end + 1024) + (item.lookahead || "")).slice(0, 1024);
+      item.text = item.text.slice(0, part.end);
+      if (item.type === "agentMessage") {
+        item.chars = part.chars;
+        item.textBytes = part.bytes;
+      }
+      item.bytes = part.bytes;
+      item.truncated = true;
+      item.truncationReason = "budget";
+    }
+    bytes -= before - item.bytes;
   }
   function bound(e) {
     bytes -= e.bytes;
@@ -254,7 +390,7 @@ export function createLiveTrace({ pluginDataDir = pluginData, jobId, mode, title
       e.output = outputTail(e, clean);
       delete e.rawOutput;
     }
-    e.bytes = Buffer.byteLength(e.text) + Buffer.byteLength(e.output ?? e.rawOutput ?? "");
+    e.bytes = (e.textBytes ?? Buffer.byteLength(e.text)) + Buffer.byteLength(e.output ?? e.rawOutput ?? "");
     bytes += e.bytes;
     // Reclaim completed output tails before sacrificing any steps.
     if (bytes > eventBudget) {
@@ -276,24 +412,37 @@ export function createLiveTrace({ pluginDataDir = pluginData, jobId, mode, title
         count--;
       }
     }
+    if (count <= eventLimit && bytes <= eventBudget) return;
+    let final, review;
+    for (const item of events.values()) {
+      if (item.phase === "final_answer") final = item;
+      if (item.review) review = item;
+    }
+    const protectedReply = item => item === final || item === review;
     while (count > eventLimit || bytes > eventBudget) {
-      let victim;
+      let victim, priority = Infinity;
       for (const item of events.values()) {
-        if (item.status === "running" || item.type === "prompt") continue;
-        if (item.type !== "agentMessage" && item.type !== "steer") { victim = item; break; }
-        victim ??= item;
+        if (item.status === "running" || item.type === "prompt" || protectedReply(item)) continue;
+        const rank = item.type !== "agentMessage" && item.type !== "steer" ? 0 :
+          ["commentary", "partial_answer"].includes(item.phase) ? 1 : 2;
+        if (rank < priority) { priority = rank; victim = item; }
+        if (!rank) break;
       }
       if (!victim) {
-        // Only in-flight items remain. Preserve the existing steps and their identities.
-        if (count <= eventLimit) {
-          bytes -= e.bytes;
-          e.text = "";
-          e.rawOutput = undefined;
-          e.bytes = 0;
-          e.truncated = true;
-          break;
+        const other = [...events.values()].find(item => item !== e && item.type !== "prompt" &&
+          !protectedReply(item) && (count > eventLimit || item.bytes > 4));
+        if (count > eventLimit) {
+          victim = protectedReply(e) ? other : e;
+          if (!victim) break;
+        } else {
+          // Preserve every in-flight identity. Make room for the newest final/review
+          // by shortening lower priority streams, otherwise stop the growing stream.
+          const target = protectedReply(e) || e.bytes <= 4 ? other : e;
+          const before = bytes;
+          shorten(target ?? e, bytes - eventBudget);
+          if (bytes >= before) break;
+          continue;
         }
-        victim = e;
       }
       events.delete(victim.id);
       bytes -= victim.bytes;
@@ -397,7 +546,8 @@ export function createLiveTrace({ pluginDataDir = pluginData, jobId, mode, title
     setText(e, prompt.trim());
     bound(e);
   }
-  flush();
+  // The app server may still classify a launch as ephemeral before acknowledging its turn.
+  if (!deferWrite) flush();
   return {
     record,
     protect(value) {
@@ -432,7 +582,8 @@ export function createLiveTrace({ pluginDataDir = pluginData, jobId, mode, title
       bound(e);
       schedule();
     },
-    finish(status, usage, exact) {
+    finish(status, usage, exact, name) {
+      title = name || title;
       state.status = status;
       state.finished_at = Date.now();
       for (const e of events.values()) {
@@ -520,7 +671,7 @@ function liveCall(name, value) {
 }
 
 const timeHeader = /^(?:Created At: \d{4}-\d\d-\d\dT[\d:.+Z-]+\r?\nCompleted At: \d{4}-\d\d-\d\dT[\d:.+Z-]+\r?\n){1,2}(?:Duration: [^\r\n]*\r?\n)?/;
-const receipt = /^(?:deep_link: codex:\/\/threads\/([\w-]+)\r?\n)?(?:draft_id: [^\r\n]*\r?\n)?(?:archive_status: [^\r\n]*\r?\n)?job_id: ([\w-]+)(?:\r?\n|$)(?:thread_id: ([\w-]+)(?:\r?\n|$))?/;
+const receipt = /^(?:deep_link: codex:\/\/threads\/([\w-]+)\r?\n)?(?:draft_id: [^\r\n]*\r?\n)?(?:archive_status: [^\r\n]*\r?\n)?job_id: ([\w-]+)(?:\r?\n|$)(?:thread_id: ([\w-]+)(?:\r?\n|$))?(?:turn_id: [\w-]+\r?\n)?(?:live_link: sidecar:\/\/codex-pair\/live\/\r?\n)?(?:forked_from: ([\w-]+)(?:\r?\n|$))?/;
 const background = /^Created At: \d{4}-\d\d-\d\dT[\d:.+Z-]+\r?\nTool is running as a background task with task id: ([\w/-]+)\/task-(\d+)\r?\nTask Description: Called tool "call_mcp_tool" with arguments (\{[^\r\n]*\})(?:\r?\n|$)/;
 
 function matchTranscript(lines, conversationId, accept) {
@@ -578,8 +729,10 @@ function matchTranscript(lines, conversationId, accept) {
       accept(info.job, info.thread ?? pending.thread);
     } else if (pending.tool !== "codex_app_control" && body !== text && (!entry.status || entry.status === "DONE")) {
       const header = receipt.exec(body);
-      if (!header?.[1] || header[1] !== header[3] || (pending.thread && pending.thread !== header[3]) ||
-          (pending.job && pending.job !== header[2])) continue;
+      if (!header?.[1] || header[1] !== header[3] || (pending.job && pending.job !== header[2])) continue;
+      if (header[4]) {
+        if (pending.tool !== "codex_app_continue" || header[4] !== pending.thread || header[4] === header[3]) continue;
+      } else if (pending.thread && pending.thread !== header[3]) continue;
       accept(header[2], header[3]);
     }
   }
@@ -588,14 +741,13 @@ function matchTranscript(lines, conversationId, accept) {
 function conversationJobIds(id, rows, appDataDir) {
   const root = path.join(appDataDir ?? desktopDataDir(process.env), "brain");
   const file = path.resolve(root, id, ".system_generated", "logs", "transcript.jsonl");
-  // Cache only job IDs and file metadata, never transcript text.
+  // Direct dispatch metadata always wins, including when another chat observes a job.
+  const candidates = new Map([...rows].filter(([, row]) => !row.conversation_id));
   for (const [key, cache] of bindings) {
-    for (const job of cache.checked) if (!rows.has(job)) {
-      cache.checked.delete(job);
-      cache.matched.delete(job);
-    }
-    if (!cache.checked.size) bindings.delete(key);
+    for (const job of cache.matched) if (!candidates.has(job)) cache.matched.delete(job);
+    if (key !== file && !cache.matched.size) bindings.delete(key);
   }
+  if (!candidates.size) return new Set();
   let cached = bindings.get(file);
   try {
     const stat = fs.lstatSync(file);
@@ -605,15 +757,29 @@ function conversationJobIds(id, rows, appDataDir) {
     try {
       const opened = fs.fstatSync(fd);
       if (opened.ino !== stat.ino || opened.dev !== stat.dev) return new Set();
-      if (!cached || cached.ino !== opened.ino || cached.size > opened.size) {
-        cached = { ino: opened.ino, matched: new Set(), checked: new Set() };
+      if (!cached || cached.ino !== opened.ino || cached.dev !== opened.dev || cached.size > opened.size ||
+          (cached.size === opened.size && cached.mtimeMs !== opened.mtimeMs)) {
+        cached = { ino: opened.ino, dev: opened.dev, matched: new Set(), checked: new Map() };
       }
       const { matched, checked } = cached;
+      // A launch can be visible before its receipt. Negative matches are valid only
+      // for the same file revision and the same candidate thread.
+      let backfill = false;
+      for (const [job, row] of candidates) {
+        if (!checked.has(job) || checked.get(job) !== row.thread_id) {
+          matched.delete(job);
+          backfill = true;
+        }
+      }
+      if (!backfill && cached.size === opened.size) return new Set(matched);
       function scan(buf, start) {
         const lines = buf.toString("utf8").split("\n");
-        if (start) lines.shift();
+        if (start) {
+          const prev = Buffer.alloc(1);
+          if (fs.readSync(fd, prev, 0, 1, start - 1) !== 1 || prev[0] !== 10) lines.shift();
+        }
         matchTranscript(lines, id, (job, thread) => {
-          const row = rows.get(job);
+          const row = candidates.get(job);
           if (row && (thread == null || (validId(thread) && (!row.thread_id || row.thread_id === thread)))) matched.add(job);
         });
       }
@@ -626,55 +792,57 @@ function conversationJobIds(id, rows, appDataDir) {
       }
       const tail = previous();
       scan(tail, start);
-      // Backfill once per unseen job. Join bytes before decoding so a chunk
-      // boundary cannot split a UTF-8 character, a JSON line or a call batch.
-      if (start && [...rows.keys()].some(job => !matched.has(job) && !checked.has(job))) {
+      // On growth include the new bytes and overlap the previous tail so a
+      // planner call and its receipt can straddle two polls.
+      const from = backfill ? 0 : Math.max(0, cached.size - transcriptTailLimit);
+      if (start > from && matched.size < candidates.size) {
         const chunks = [tail];
-        while (start && opened.size - start < transcriptScanLimit) chunks.unshift(previous());
+        while (start > from && opened.size - start < transcriptScanLimit) chunks.unshift(previous());
         scan(Buffer.concat(chunks), start);
       }
       cached.size = opened.size;
-      cached.checked = new Set(rows.keys());
+      cached.mtimeMs = opened.mtimeMs;
+      cached.checked = new Map([...candidates].map(([job, row]) => [job, row.thread_id]));
       bindings.set(file, cached);
     } finally { fs.closeSync(fd); }
   } catch { /* A missing transcript cannot establish a new association. */ }
-  return cached?.matched ?? new Set();
+  return new Set(cached?.matched);
 }
 
 export function readLiveSnapshot(options = {}) {
   const { pluginDataDir = pluginData, jobId, conversationId, appDataDir } = options;
-  const now = Date.now();
   const prefs = interfacePreferences(readRecord(preferencesFile(options.pluginDataDir))?.advanced);
-  const feed = readRecord(path.join(pluginDataDir, "jobs-snapshot.json"))?.jobs;
-  const rows = new Map();
-  for (const row of Array.isArray(feed) ? feed : []) {
-    if (!validId(row?.job_id) || row.expires_at <= now || (active(row) && expired(row, now))) continue;
-    // Only a successfully started trace can link to a draft. Never trust a requested feed ID.
-    const { job_id, thread_id, title, mode, status, phase, started_at, elapsed_seconds } = row;
-    rows.set(job_id, { job_id, thread_id, title, mode, status, phase, started_at, elapsed_seconds });
-  }
-  for (const trace of traces(path.join(pluginDataDir, "live"))) {
-    if (expired(trace, now)) continue;
-    const row = rows.get(trace.job_id);
-    if (row?.status === "history_changed") continue;
-    const status = row && (!active(row) || trace.status === "starting") ? row.status : trace.status;
-    rows.set(trace.job_id, { ...row, ...trace, status });
-  }
+  const rows = retainedRows(pluginDataDir);
   const scoped = conversationId !== undefined;
   if (scoped && !validConvId(conversationId)) rows.clear();
   const mine = scoped && rows.size ? conversationJobIds(conversationId, rows, appDataDir) : new Set();
   for (const row of rows.values()) if (scoped && row.conversation_id === conversationId) mine.add(row.job_id);
-  const rank = (a, b) => Number(mine.has(b.job_id)) - Number(mine.has(a.job_id)) || recentFirst(a, b);
+  const rank = (a, b) => Number(mine.has(b.job_id)) - Number(mine.has(a.job_id)) ||
+    (mine.has(a.job_id) ? 0 : Number(active(b)) - Number(active(a))) || recentFirst(a, b);
+  const threadGroups = new Map();
+  for (const row of rows.values()) {
+    if (!row.thread_id) continue;
+    const key = (scoped && mine.has(row.job_id) ? "1:" : "0:") + row.thread_id;
+    if (!threadGroups.has(key)) threadGroups.set(key, []);
+    threadGroups.get(key).push(row);
+  }
+  const threadTurn = new Map();
+  for (const group of threadGroups.values()) {
+    if (group.length < 2) continue;
+    group.sort((a, b) => (a.started_at || 0) - (b.started_at || 0) || a.job_id.localeCompare(b.job_id));
+    group.forEach((row, index) => threadTurn.set(row.job_id, index + 1));
+  }
   const jobs = [...rows.values()].sort(rank).map(row => ({
     job_id: row.job_id, title: typeof row.title === "string" ? prefix(redact(row.title), 120) : "", mode: row.mode,
     status: row.status, phase: row.phase, started_at: row.started_at, finished_at: row.finished_at,
     elapsed_seconds: active(row) ? undefined : row.elapsed_seconds,
     cwd_name: row.cwd_name, draft_id: validId(row.draft_id) ? row.draft_id : undefined,
+    ...(threadTurn.has(row.job_id) ? { thread_turn: threadTurn.get(row.job_id) } : {}),
     ...(scoped ? { current_conversation: mine.has(row.job_id) } : {}),
   }));
   const selected = jobs.find(row => row.job_id === jobId) ??
     (scoped ? jobs.find(row => row.current_conversation) : jobs[0]);
-  const trace = rows.get(selected?.job_id);
+  const trace = selected && traceBody(path.join(pluginDataDir, "live"), selected.job_id) || {};
   const job = selected ? { ...selected, plan: trace.plan ?? [], files: trace.files ?? [],
     events: trace.events ?? [], omitted_events: trace.omitted_events ?? 0, event_limit_reached: trace.event_limit_reached,
     usage: trace.usage, usage_exact: trace.usage_exact } : null;
@@ -686,10 +854,8 @@ export function readLiveSnapshot(options = {}) {
 
 export function readLiveDiff({ pluginDataDir = pluginData, jobId, snapshot, conversationId }) {
   if (!validId(jobId) || (conversationId !== undefined && !validConvId(conversationId))) return null;
-  const dir = path.join(pluginDataDir, "live");
-  if (!fs.lstatSync(dir, { throwIfNoEntry: false })?.isDirectory()) return null;
-  const trace = readRecord(path.join(dir, jobId + ".json"));
-  if (trace?.job_id !== jobId || expired(trace, Date.now()) || trace.status === "history_changed") return null;
+  const trace = retainedRows(pluginDataDir).get(jobId);
+  if (!trace) return null;
   const draft = readDraft(pluginDataDir, trace.draft_id, true);
   if (!draft?.has_diff || (snapshot !== undefined && draft.snapshot !== snapshot)) return null;
   return { snapshot: draft.snapshot, diff: draft.diff, truncated: draft.truncated };

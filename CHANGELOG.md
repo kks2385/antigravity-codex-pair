@@ -2,6 +2,19 @@
 
 All notable changes to **Codex Pair** (`codex-pair`) are documented in this file.
 
+## [2.3.2] - 2026-12-24
+
+### Improved
+
+- **Reliable Codex Live button on dispatch**: `sidecars/live/main.mjs` now registers a one-shot runtime entry (`live-sidecar.json` with `pid`, `port`, `instance_id` and `started_at`, without storing UI tokens) once listening with a valid token, and exposes a lightweight `GET /healthz` probe while keeping `/api/live` and `/api/live/diff` strictly POST + token-authenticated. `scripts/codex-app-mcp.mjs` verifies the live instance on demand for confirmed active persistent dispatches, returns `live_link` in both text and `structuredContent`, and guides the agent via `next_action` and `rules/AGENTS.md` to call `codex_app_wait` and surface `[Codex Live](sidecar://codex-pair/live/)` in the final user-facing waiting reply rather than only inside a collapsed pre-tool step.
+- **Unified 3-day / 20-task Codex Live retention**: Decoupled Codex Live trace retention from the 30-minute MCP in-memory result cache. Finished traces are now kept for 72 hours (`finished_at`), capped at the 20 most recently finished tasks across all conversations (active tasks do not count toward the cap, and ephemeral or trace-less summaries are excluded). Disk pruning, snapshot listing and draft diff reads share one retention rule, and the side pane states the rule in both the empty state and footer.
+- **200,000-character responses & 4 MiB event budget**: Raised `agentMessage` and native review display limits from 16,000 to 200,000 characters and per-task event budgets from 1 MiB to 4 MiB. Protected the latest final response and review from budget eviction, kept growing prefixes instead of clearing streaming replies on budget cuts, safeguarded redaction across truncation boundaries, and added incremental byte/char tracking, cached trace summaries and DOM reuse when only the task list changes.
+- **Multi-dispatch auto-follow & same-thread numbering**: Ordered tasks within the current conversation strictly by `started_at` descending so finishing a newer concurrent task no longer jumps back to an older running one. Fixed `conversationJobIds()` negative-match caching, expanded cold-start transcript backfill to 8 MiB, and supported forked receipts and fork title inheritance. Added local start timestamps (with dates across days and seconds on same-minute collisions), `-1` / `-2` / `-3` turn suffixes whenever a Codex thread has multiple turns in the same conversation (no suffix on single-turn threads), current-conversation counts, an inline **Back to latest** prompt when browsing earlier tasks or receiving a quick completion, 2-second visible idle polling, and unfocused-pane stale-focus handling.
+
+### Fixed
+
+- **Windows installer directory lock fallback**: `scripts/install.ps1` now falls back to in-place file updates with staging and rollback when Antigravity holds a lock on the plugin directory during an upgrade.
+
 ## [2.3.1] - 2026-12-21
 
 ### Changed

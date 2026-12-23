@@ -90,6 +90,8 @@ header .row { flex-wrap: nowrap }
 .icon { width: 16px; height: 16px; flex: none; vertical-align: middle }
 #workspace { display: grid; gap: 12px; min-width: 0; grid-template-columns: minmax(0,1fr) }
 #task { display: grid; gap: 9px; min-width: 0; margin: 3px 1px 2px }
+.retention { text-align: center; font-size: 11.5px; color: var(--muted) }
+#returnLatest { padding: 2px 4px; min-height: 24px; color: var(--primary); border: 0; box-shadow: none; background: transparent }
 #title { font-size: 16px; line-height: 1.4; letter-spacing: -.24px }
 #jobs { font-weight: 550; font-size: 13px; padding-block: 8px }
 #meta { gap: 9px; font-size: 12px; color: var(--muted) }
@@ -305,16 +307,23 @@ details.prompt-more .prompt-full { margin-top: 6px }
     </div>
   </header>
   <div id="offline" role="status" data-i="offline" hidden></div>
+  <p id="expired" class="muted" role="status" data-i="expired" hidden></p>
   <section id="empty" hidden>
     <span class="symbol" data-icon="activity"></span>
     <h2 id="emptyTitle"></h2>
     <p class="muted" data-i="emptyHint"></p>
     <button id="others" hidden></button>
+    <small class="retention" data-i="retention"></small>
   </section>
   <div id="workspace" hidden>
     <div id="task">
+      <small id="chatCount" hidden></small>
       <span class="select-wrap" id="jobsWrap" hidden><select id="jobs" hidden></select></span>
       <h2 id="title"></h2>
+      <div id="followHint" class="row muted" hidden>
+        <span id="followText" role="status"></span>
+        <button id="returnLatest" data-i="returnLatest"></button>
+      </div>
       <div id="meta" class="row">
         <span id="status" role="status"></span>
         <span id="project" class="row"><span data-icon="folder"></span><span id="folder"></span></span>
@@ -341,6 +350,7 @@ details.prompt-more .prompt-full { margin-top: 6px }
       <p id="saved"></p>
       <pre id="patch" tabindex="0"></pre>
     </details>
+    <small class="retention" data-i="retention"></small>
   </div>
 </main>
 <script>
@@ -351,9 +361,18 @@ const words = {
   empty: ["No recent tasks", "暂无近期任务"],
   emptyHere: ["No tasks in this conversation", "当前对话暂无任务"],
   follow: ["Automatically follow this conversation", "自动跟随当前对话"],
+  returnLatest: ["Back to latest", "回到最新"],
+  earlierTask: ["Viewing an earlier task", "正在查看较早任务"],
+  otherTask: ["Viewing another conversation", "正在查看其他对话的任务"],
+  newResult: ["A new result is available", "有新的任务结果"],
+  newTask: ["A new task is running", "有新任务运行中"],
+  expired: ["The previously selected task is no longer available.", "此前查看的任务已过期或已撤回。"],
+  retention: ["Finished tasks are kept for 3 days, up to 20 across all conversations.", "已结束的任务保留 3 天，所有对话合计最多 20 条。"],
   loading: ["Loading preview…", "正在加载预览…"],
   diffError: ["Preview unavailable. Reopen to try again.", "预览暂不可用，请重新展开。"],
-  longReply: ["Showing the first 16,000 characters. See the conversation or Codex Desktop for the full response.", "正文较长，已显示前 16,000 字。完整内容请查看对话或 Codex 桌面端。"],
+  longReply: ["Each response is limited to 200,000 characters. This redacted excerpt is incomplete. See Codex Desktop for the full response.", "单条回复最多显示 200,000 个字符。这里只显示脱敏后的部分内容，完整回复请在 Codex 桌面端查看。"],
+  budgetReply: ["The 4 MiB task limit shortened this response. See Codex Desktop for the full response.", "本任务的执行记录已达到 4 MiB 上限，仅显示部分回复。完整回复请在 Codex 桌面端查看。"],
+  oldReply: ["This saved response is incomplete. See Codex Desktop for the full response.", "这条历史记录只保留了部分回复。完整回复请在 Codex 桌面端查看。"],
   editing: ["Editing…", "正在修改文件…"],
   emptyHint: ["Start a task with Codex Pair to see its progress here.", "通过 Codex Pair 发起任务后，可在这里查看进度。"],
   jobs: ["Switch task", "切换任务"], start: ["Codex task", "Codex 任务"], continue: ["Continued task", "继续任务"],
@@ -524,31 +543,45 @@ function clockTime(ts) {
 }
 function tick(job) {
   if (job) $("timer").textContent = duration(job);
+  $("expired").hidden = Date.now() >= noticeUntil;
 }
 function renderTask({ job, jobs, draft }) {
-  const baseTitle = j => j.title || tr(j.mode || "start");
-  const groups = new Map(), titles = new Map();
+  const baseTitle = j => {
+    const name = j.title || tr(j.mode || "start");
+    return Number.isInteger(j.thread_turn) && j.thread_turn > 0 ? name + " -" + j.thread_turn : name;
+  };
+  const counts = new Map(), labelsById = new Map();
+  const today = new Date().toDateString();
+  renderedDay = today;
   for (const j of jobs) {
-    const t = baseTitle(j);
-    if (!groups.has(t)) groups.set(t, []);
-    groups.get(t).push(j);
+    const d = new Date(j.started_at);
+    if (!Number.isFinite(j.started_at) || !Number.isFinite(d.getTime())) continue;
+    const day = d.toDateString() === today ? "" : pair(d.getMonth() + 1) + "/" + pair(d.getDate()) + " ";
+    const time = clockTime(j.started_at);
+    const key = day + time.slice(0, 5) + " " + baseTitle(j);
+    counts.set(key, (counts.get(key) || 0) + 1);
+    labelsById.set(j.job_id, { day, time, key });
   }
-  const start = j => Number.isFinite(j.started_at) && j.started_at > 0 && j.started_at <= 8.64e15 ? j.started_at : Infinity;
-  for (const [t, group] of groups) {
-    if (group.length === 1) continue;
-    group.sort((a, b) => start(a) - start(b) || a.job_id.localeCompare(b.job_id));
-    group.forEach((j, i) => {
-      const time = start(j) === Infinity ? "" : " · " + clockTime(j.started_at).slice(0, 5);
-      titles.set(j.job_id, t + (zh ? "（第 " + (i + 1) + " 轮" + time + "）" : " (Turn " + (i + 1) + time + ")"));
-    });
+  function title(j) {
+    const label = labelsById.get(j.job_id);
+    if (!label) return baseTitle(j);
+    const time = counts.get(label.key) > 1 ? label.time : label.time.slice(0, 5);
+    return label.day + time + " · " + baseTitle(j);
   }
-  const title = j => titles.get(j.job_id) ?? baseTitle(j);
   const mine = jobs.filter(j => j.current_conversation);
+  const running = mine.filter(active).length;
+  $("chatCount").hidden = mine.length < 2;
+  $("chatCount").textContent = zh
+    ? "当前对话 " + mine.length + " 条" + (running ? " · " + running + " 条运行中" : "")
+    : "This conversation: " + mine.length + " tasks" + (running ? " · " + running + " running" : "");
+  $("followHint").hidden = !selected || !mine.length;
+  $("followText").textContent = tr(unseenJob && unseenJob === mine[0]?.job_id ? (active(mine[0]) ? "newTask" : "newResult")
+    : job.current_conversation ? "earlierTask" : "otherTask");
   const showSelect = Boolean(selected) || jobs.length > 1;
   const select = $("jobs");
   $("jobsWrap").hidden = select.hidden = !showSelect;
   $("title").hidden = showSelect;
-  $("title").textContent = title(job);
+  $("title").textContent = baseTitle(job);
   if (!select.hidden) {
     const others = jobs.filter(j => !j.current_conversation);
     const grouped = others.length > 0 && others[0].current_conversation === false;
@@ -781,7 +814,10 @@ function eventRow(event, job, final = false) {
     if (text) body.append(markdown(text, "steer-card"));
   } else {
     if (event.text) body.append(markdown(event.text));
-    if (event.type === "agentMessage" && event.truncated) body.append(node("p", tr("longReply"), "truncation"));
+    if (event.type === "agentMessage" && event.truncated) {
+      const key = event.truncation_reason === "budget" ? "budgetReply" : event.truncation_reason === "length" ? "longReply" : "oldReply";
+      body.append(node("p", tr(key), "truncation"));
+    }
     if (event.output) body.append(outputFor(event));
   }
   row.append(mark, body);
@@ -919,14 +955,24 @@ function readingPosition(root, reverse) {
 }
 
 let snapshot, conversationId, selected = "", timer, request, lastRenderedJob, lastEventSig, processOpen, hadResult;
-const seenMine = new Set();
+let newestSeen, unseenJob, renderedDay, lastTimeline, noticeUntil = 0;
+const newestMine = jobs => jobs.find(j => j.current_conversation === true);
+function newerThanSeen(j) {
+  return j && (!newestSeen || j.started_at > newestSeen.started_at ||
+    (j.started_at === newestSeen.started_at && j.job_id.localeCompare(newestSeen.job_id) < 0));
+}
+function interacting() {
+  const selection = window.getSelection();
+  const focus = (!document.hasFocus || document.hasFocus()) ? document.activeElement : null;
+  return (selection && !selection.isCollapsed) || (focus && focus !== document.body && focus !== document.documentElement);
+}
 function clearTask() {
   openedDetails.clear();
-  lastRenderedJob = lastEventSig = processOpen = undefined;
+  lastRenderedJob = lastEventSig = lastTimeline = processOpen = undefined;
   hadResult = false;
   $("draft").open = false;
   clearDiff();
-  for (const id of ["events", "jobs", "steps", "files", "title", "folder", "usage", "timer", "status"]) $(id).replaceChildren();
+  for (const id of ["events", "jobs", "steps", "files", "title", "folder", "usage", "timer", "status", "chatCount", "followText"]) $(id).replaceChildren();
   delete $("jobs").dataset.key;
   $("workspace").hidden = $("empty").hidden = true;
 }
@@ -935,6 +981,7 @@ function render() {
   const { job, draft, jobs } = snapshot;
   const jobChanged = lastRenderedJob !== job?.job_id;
   if (jobChanged) clearTask();
+  $("expired").hidden = Date.now() >= noticeUntil;
   $("empty").hidden = !!job;
   $("workspace").hidden = !job;
   if (!job) {
@@ -944,6 +991,15 @@ function render() {
     return;
   }
   const reverse = snapshot.live_order === "newest_first";
+  // A change elsewhere in the list must not rebuild this task's Markdown or lose a selection.
+  // Compare all events: an earlier item can be revised while the last one is unchanged.
+  const signature = JSON.stringify([zh, reverse, job.status, job.started_at, job.finished_at, job.elapsed_seconds,
+    job.events, job.plan, job.files, job.omitted_events, job.event_limit_reached]);
+  if (signature === lastTimeline) {
+    renderTask(snapshot);
+    renderDraft(draft);
+    return;
+  }
   const root = $("events"), blocks = buildTimeline(job.events, job);
   const timeline = splitTimeline(blocks, job);
   const restore = jobChanged ? null : readingPosition(root, reverse);
@@ -969,7 +1025,7 @@ function render() {
   renderPlan(job, timeline.folded);
   renderDraft(draft);
   $("omitted").hidden = !job.omitted_events;
-  const limit = job.event_limit_reached === false ? "1 MiB" : (zh ? "500 条" : "500 entries");
+  const limit = job.event_limit_reached === false ? "4 MiB" : (zh ? "500 条" : "500 entries");
   $("omitted").textContent = !job.omitted_events ? "" : zh
     ? "已达到 " + limit + " 展示上限，" + job.omitted_events + " 条记录未显示。完整记录请在 Codex 桌面端查看。"
     : "Display limit reached (" + limit + "). " + job.omitted_events + " entries omitted. See Codex Desktop for the full history.";
@@ -985,6 +1041,7 @@ function render() {
     el.scrollTop = prev.end && prev.text !== el.textContent ? el.scrollHeight : prev.top;
   }
   lastRenderedJob = job.job_id;
+  lastTimeline = signature;
   lastEventSig = eventSig;
   const hasResult = timeline.results.length > 0;
   if (restore) {
@@ -1014,13 +1071,15 @@ async function post(url, data, controller) {
   if (!response.ok) throw new Error();
   return response.json();
 }
-async function poll(wanted = selected) {
+async function poll(wanted = selected, manual = false, switching = false) {
   clearTimeout(timer);
   request?.abort();
   const chat = context().conversationId;
   if (conversationId !== chat) {
     conversationId = chat;
-    seenMine.clear();
+    newestSeen = unseenJob = undefined;
+    noticeUntil = 0;
+    $("expired").hidden = true;
     wanted = selected = "";
     snapshot = undefined;
     clearTask();
@@ -1031,19 +1090,30 @@ async function poll(wanted = selected) {
     const next = await post("/api/live", { etag: wanted === selected ? snapshot?.etag : undefined, job_id: wanted }, controller);
     if (request !== controller) return;
     if (context().conversationId !== chat) return poll();
-    if (next.unchanged) tick(snapshot.job);
+    if (next.unchanged) {
+      tick(snapshot.job);
+      if (snapshot.job && renderedDay !== new Date().toDateString()) renderTask(snapshot);
+    }
     else {
-      const mine = next.jobs.filter(j => j.current_conversation === true);
-      const fresh = mine.find(j => active(j) && !seenMine.has(j.job_id));
-      for (const j of mine) seenMine.add(j.job_id);
-      if (fresh && wanted) {
-        wanted = selected = "";
-        // A pinned response contains the old task's events. Ask for the
-        // server's newest active task before changing anything on screen.
-        if (next.job?.job_id !== fresh.job_id) return poll();
+      const latest = newestMine(next.jobs);
+      const fresh = newerThanSeen(latest);
+      const viewed = snapshot?.job?.job_id;
+      const removed = viewed && !next.jobs.some(j => j.job_id === viewed);
+      if (switching && !removed && (interacting() || !latest || !active(latest) || !fresh)) {
+        return poll(selected);
       }
-      if (wanted && wanted !== selected && wanted !== next.job?.job_id) throw new Error();
-      selected = wanted === next.job?.job_id ? wanted : "";
+      if (wanted && !manual && !removed && fresh && active(latest) && latest.job_id !== wanted && !interacting()) {
+        // Fetch the new body before committing the switch. A failed request leaves
+        // the pin and the observed dispatch time intact for the next poll.
+        return poll("", false, true);
+      }
+      if (manual && wanted && wanted !== next.job?.job_id) throw new Error();
+      if (fresh) newestSeen = { started_at: latest.started_at, job_id: latest.job_id };
+      if (removed && !manual) noticeUntil = Date.now() + 5000;
+      else if (manual) noticeUntil = 0;
+      selected = wanted === next.job?.job_id && wanted !== latest?.job_id ? wanted : "";
+      if (!selected || manual) unseenJob = undefined;
+      else if (fresh) unseenJob = latest.job_id;
       snapshot = next;
       const nextZh = resolveZh(next.ui_language);
       if (nextZh !== zh) { zh = nextZh; translate(); }
@@ -1059,16 +1129,22 @@ async function poll(wanted = selected) {
     clearTimeout(timeout);
     if (request === controller) {
       request = null;
-      timer = setTimeout(poll, document.hidden ? 15000 : snapshot?.jobs.some(active) ? 1000 : 5000);
+      const running = (snapshot?.job && active(snapshot.job)) ||
+        snapshot?.jobs.some(j => j.current_conversation && active(j));
+      timer = setTimeout(poll, document.hidden ? 15000 : running ? 1000 : 2000);
     }
   }
 }
 for (const el of document.querySelectorAll("[data-icon]")) el.append(icon(el.dataset.icon));
-$("others").onclick = () => poll(snapshot.jobs[0].job_id);
+$("others").onclick = () => poll(snapshot.jobs[0].job_id, true);
+$("returnLatest").onclick = () => poll("", true);
 $("jobs").onchange = () => {
-  const wanted = $("jobs").value;
-  $("jobs").value = snapshot.job.job_id;
-  return poll(wanted);
+  const select = $("jobs"), wanted = select.value;
+  // A completed pointer selection may leave the native select focused indefinitely.
+  // Keep keyboard focus while the user is still navigating the options.
+  if (document.activeElement === select && !select.matches(":focus-visible")) select.blur();
+  select.value = snapshot.job.job_id;
+  return poll(wanted === newestMine(snapshot.jobs)?.job_id ? "" : wanted, true);
 };
 document.addEventListener("visibilitychange", () => {
   if (!document.hidden) poll();

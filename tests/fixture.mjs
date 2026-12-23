@@ -9,7 +9,7 @@ export const root = fileURLToPath(new URL("../", import.meta.url));
 const bridge = path.join(root, "scripts/codex-app-mcp.mjs");
 const mock = path.join(root, "tests/mock-codex-app-server.mjs");
 const dist = path.join(root, "dist");
-export const identity = { name: "codex-pair", version: "2.3.1" };
+export const identity = { name: "codex-pair", version: "2.3.2" };
 export const readJson = file => JSON.parse(fs.readFileSync(file, "utf8"));
 
 export function fixture(t, overrides = {}) {
