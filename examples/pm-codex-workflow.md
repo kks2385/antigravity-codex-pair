@@ -14,6 +14,19 @@ Early problem framing benefits from an assistant that clarifies fuzzy intent and
 
 > Keep delegation proportional: let Antigravity handle small lookups and lightweight edits directly, and reserve Codex for complex changes, deep debugging, or thorough verification.
 
+## Workspace and questions
+
+Open the same project root in Antigravity and Codex Desktop. The default aligns a package directory to its registered root and tells Codex which subdirectory you requested. For commands that must run inside the package, choose `project_policy="use_cwd"`. Antigravity can combine project confirmation with the first model selection card.
+
+- With a target folder, the card recommends creating a Codex project for that folder when allowed. You can also select an existing project or run in the current folder without creating one.
+- Without a target folder, choose an existing project. Standalone read-only chats can also use “No project this time”.
+- With multiple attached folders, Antigravity uses the clear target or asks you to pick the primary folder and decide whether to create or select a project.
+- Type “beam” in **Other** and Antigravity calls `codex_app_inspect(action="projects", search="beam")` to search project names and paths. For a new name, it asks for the full path. You can also enter a path directly, such as `D:\Projects\Beam`. If `D:\Projects` exists, the bridge can create the final folder.
+
+After confirmation, Antigravity uses `project_policy="create_project"`. Existing roots are reused. The first creation opens Codex Desktop once via `codex://threads/new?path=...`. Desktop automatically groups previously unassigned conversations from that directory under the new project. If registration is still unconfirmed after ten seconds, the task proceeds in the specified directory. When you see `create_project_pending`, check Desktop for a folder trust prompt.
+
+Under **Codex questions**, `ask_user` sends every question to you by default. With `agent_triage`, Gemini answers established facts and asks you to decide open issues. Choose `agent_auto` to delegate decisions within scope or `off` to disable questions. Each group expires after five minutes. Codex then receives an empty response and can continue. Check Codex Live for the answer source or timeout before adding instructions.
+
 ## End-to-end flow
 
 Consider a familiar UI issue: keyboard page turning misfires while typing, and the top toolbar crowds when the window narrows. The request starts as a general usability complaint rather than a finished specification.

@@ -13,7 +13,7 @@ test("only wait is backgrounded and start, inspect, steer, wait, continue use th
   assert.deepEqual(Object.keys(config.tools).filter(k => config.tools[k].background === "always"), ["codex_app_wait"]);
   const f = fixture(t);
   const { data } = await f.connect();
-  const job = await data("start", { prompt: "[hold]" });
+  const job = await data("start", { cwd: f.dir, prompt: "[hold]" });
   const { thread_id, job_id, turn_id } = job;
   assert.equal(job.status, "running");
   assert.equal(job.deep_link, "codex://threads/" + thread_id);
@@ -60,7 +60,7 @@ test("dispatches guide Live in final waiting reply, observers and attached waite
     assert(text.indexOf("next_action:") < text.indexOf("model:"));
     return res.structuredContent;
   };
-  const args = { prompt: "[hold]", client_request_key: "live" };
+  const args = { cwd: f.dir, prompt: "[hold]", client_request_key: "live" };
   const { job_id, thread_id } = await launch("start", args);
   const wait = data("wait", { job_id });
   for (const [tool, params] of [["inspect", { action: "jobs", job_id }], ["start", args], ["wait", { job_id, wait_seconds: 0 }]]) {
@@ -76,7 +76,7 @@ test("dispatches guide Live in final waiting reply, observers and attached waite
   const cancel = job => data("control", { action: "cancel", job_id: job.job_id });
   await cancel(await launch("continue", { thread_id, prompt: "[hold]", wait_seconds: 0 }));
   for (const fields of [{}, { thread_id }]) {
-    await cancel(await launch("review", { target: "uncommitted", ...fields }));
+    await cancel(await launch("review", { cwd: f.dir, target: "uncommitted", ...fields }));
   }
   for (const fork_policy of ["force", "on_lock"]) {
     if (fork_policy === "on_lock") f.env.MOCK_LOCKED_THREADS = thread_id;
@@ -92,7 +92,7 @@ test("dispatches guide Live in final waiting reply, observers and attached waite
   }
   f.env.MOCK_EPHEMERAL = "1";
   const temporary = await f.connect();
-  const temp = await temporary.data("start", { prompt: "[hold]" });
+  const temp = await temporary.data("start", { cwd: f.dir, prompt: "[hold]" });
   assert.equal(temp.live_link, null);
   assert(!fs.existsSync(path.join(dir, "live", temp.job_id + ".json")));
   await temporary.data("control", { action: "cancel", job_id: temp.job_id });
@@ -103,7 +103,7 @@ test("steering leaves an unconfirmed target or timeout uncertain without resendi
   for (const timeout of [false,true]) {
     if (timeout) f.env.MOCK_HANG_METHOD = "turn/steer";
     const { data } = await f.connect();
-    const { job_id } = await data("start",{prompt:"[hold]"});
+    const { job_id } = await data("start",{ cwd: f.dir, prompt:"[hold]"});
     const before = Date.now();
     const result = await data("control",{action:"steer",job_id,prompt:timeout ? "go" : "[wrong-ack]"});
     assert.equal(result.status,"uncertain");
@@ -120,7 +120,7 @@ test("steering leaves an unconfirmed target or timeout uncertain without resendi
 test("only one terminal waiter owns cancellation and explicit observers detach", async t => {
   const f = fixture(t);
   const { data, notify } = await f.connect();
-  const { job_id } = await data("start", { prompt: "[hold]" });
+  const { job_id } = await data("start", { cwd: f.dir, prompt: "[hold]" });
   const watch = (id, options) => notify("tools/call", { name: "codex_app_wait", arguments: { job_id, ...options } }, id);
   const abort = requestId => notify("notifications/cancelled", { requestId });
   watch(110, {});
@@ -140,7 +140,7 @@ test("startup has a bounded foreground window, no premature link and no steering
   const f = fixture(t, { MOCK_HANG_METHOD: "thread/start" });
   const { data } = await f.connect();
   const before = Date.now();
-  const j = await data("start", { prompt: "test" });
+  const j = await data("start", { cwd: f.dir, prompt: "test" });
   assert.equal(j.status, "starting");
   assert(Date.now() - before >= 14500);
   assert.equal(j.deep_link, null);
@@ -166,9 +166,10 @@ test("v1 settings migrate on update and model controls reach thread start, resum
   await data("preferences", { action: "set", preset: "default_fast" });
   assert.deepEqual(readJson(f.preferences).advanced, { ...initial.advanced, ...advanced });
   await data("preferences", { action: "set", advanced: { personality: "friendly" } }, { error: true });
-  const task = await data("start", { prompt: "Hello", wait_seconds: 4 });
+  const task = await data("start", { cwd: f.dir, prompt: "Hello", wait_seconds: 4 });
   await data("continue", { thread_id: task.thread_id, prompt: "More", wait_seconds: 4, reasoning_summary: "detailed" });
-  const expected = { model_reasoning_summary: "concise", model_verbosity: "high", web_search: "indexed" };
+  const expected = { "features.default_mode_request_user_input": true, "tools.experimental_request_user_input.enabled": true,
+    model_reasoning_summary: "concise", model_verbosity: "high", web_search: "indexed" };
   assert.deepEqual(f.events("thread/start")[0].params.config, expected);
   assert.deepEqual(f.events("thread/resume")[0].params.config, { ...expected, model_reasoning_summary: "detailed" });
   assert.deepEqual(f.events("turn/start").map(e => e.params.summary), ["concise","detailed"]);
@@ -191,7 +192,7 @@ test("native review uses all inline targets and prioritizes the completed review
     [{ target: "commit", sha: "abc", title: "Fix" }, { type: "commit", sha: "abc", title: "Fix" }],
     [{ target: "custom", instructions: "Inspect" }, { type: "custom", instructions: "Inspect" }],
   ]) {
-    const job = await data("review", params);
+    const job = await data("review", { cwd: f.dir, ...params });
     assert.equal(job.status, "running");
     assert(job.deep_link);
     assert.deepEqual(f.events("review/start").at(-1).params, { threadId: job.thread_id, target, delivery: "inline" });
@@ -263,7 +264,7 @@ for (const changed of [false,true]) test("deferred archive " + (changed ? "prese
   if (changed) fs.writeFileSync(tip,"new-turn");
   await data("inspect", { action: "jobs" });
   assert.equal(f.events("thread/archive").length,1);
-  const next = await data("start", { prompt:"Next", wait_seconds:5 });
+  const next = await data("start", { cwd: f.dir, prompt:"Next", wait_seconds:5 });
   assert.equal(next.archive_status,changed ? "skipped" : "archived");
   assert.equal(f.events("thread/archive").length,changed ? 1 : 2);
   assert.deepEqual(readJson(f.state).pendingArchive,[]);
@@ -280,7 +281,7 @@ test("a locked archive rotates behind the next entry, with one attempt per compl
   const ownedThreads = pendingArchive.flatMap(e => [e.threadId,e.forkedTo]);
   fs.writeFileSync(f.state,JSON.stringify({ownedThreads,pendingArchive}));
   const { data } = await f.connect();
-  const run = () => data("start",{prompt:"Next",wait_seconds:10});
+  const run = () => data("start",{ cwd: f.dir, prompt:"Next",wait_seconds:10});
   assert.equal((await run()).archive_status,"pending");
   assert.deepEqual(readJson(f.state).pendingArchive.map(e => [e.threadId,e.attempts]),[["second",0],["first",1]]);
   fs.unlinkSync(lock);
@@ -320,7 +321,7 @@ test("revert rejects an active writer and a concurrent bridge job", async t => {
   assert.equal((await client.data("revert",{action:"preview", thread_id:"a"})).status,"stale_preview");
   delete f.env.MOCK_THREAD_STATUS;
   const { data } = await f.connect();
-  const job = await data("start",{prompt:"[hold]"});
+  const job = await data("start",{ cwd: f.dir, prompt:"[hold]"});
   assert.equal((await data("revert",{action:"preview", thread_id:job.thread_id})).status,"busy");
   assert.equal(f.events("thread/revert").length,0);
 });

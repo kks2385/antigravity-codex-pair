@@ -65,7 +65,7 @@ test("a 2.2 reverse registration is detected, guarded and left for the old plugi
     assert.match(await call("preferences", { action, confirm: true }, { error: true }), /--disable-reverse/);
     assert.equal(fs.readFileSync(file, "utf8"), legacy);
   }
-  await data("start", { prompt: "OK", wait_seconds: 4 });
+  await data("start", { cwd: f.dir, prompt: "OK", wait_seconds: 4 });
   assert(f.events("guard")[0].params.args.includes("mcp_servers.antigravity_bridge.enabled=false"));
 });
 
@@ -96,7 +96,7 @@ test("TOML manager refuses unmanaged, malformed, duplicated and edited registrat
 test("forward child guard is scoped and applies the configuration override only while registered", async t => {
   const f = fixture(t, { MOCK_CHECK_GUARD: "1" });
   const { data } = await f.connect();
-  const start = () => data("start",{prompt:"OK",wait_seconds:4});
+  const start = () => data("start", { cwd: f.dir, prompt: "OK", wait_seconds: 4 });
   await start();
   f.cli(["--enable-reverse"]);
   await start();

@@ -9,22 +9,25 @@ export const root = fileURLToPath(new URL("../", import.meta.url));
 const bridge = path.join(root, "scripts/codex-app-mcp.mjs");
 const mock = path.join(root, "tests/mock-codex-app-server.mjs");
 const dist = path.join(root, "dist");
-export const identity = { name: "codex-pair", version: "2.3.2" };
+export const identity = { name: "codex-pair", version: "2.4.0" };
 export const readJson = file => JSON.parse(fs.readFileSync(file, "utf8"));
 
 export function fixture(t, overrides = {}) {
   fs.mkdirSync(dist, { recursive: true });
   assert(fs.lstatSync(dist).isDirectory());
   const dir = fs.mkdtempSync(path.join(dist, ".bridge-test-"));
+  const temp = path.join(dir, "tmp");
+  fs.mkdirSync(temp);
   const log = path.join(dir, "events.jsonl");
   const state = path.join(dir, "state.json");
   const preferences = path.join(dir, "preferences.json");
   const env = {
     ...Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^(MOCK_|CODEX_BRIDGE_)/i.test(k))),
-    HOME: dir, USERPROFILE: dir, TMPDIR: dir, TEMP: dir, TMP: dir, CODEX_HOME: path.join(dir, ".codex"),
+    HOME: dir, USERPROFILE: dir, TMPDIR: temp, TEMP: temp, TMP: temp, CODEX_SQLITE_HOME: "", CODEX_HOME: path.join(dir, ".codex"),
     CODEX_AGY_BRIDGE_ORIGIN: "", ANTIGRAVITY_CONVERSATION_ID: "",
     CODEX_JS_PATH: mock,
     CODEX_BIN_PATH: path.join(dir, "missing-binary"),
+    CODEX_BRIDGE_OPENER_JS: path.join(dir, "disabled-opener.mjs"),
     CODEX_BRIDGE_STATE_FILE: state,
     CODEX_BRIDGE_PREFERENCES_FILE: preferences,
     PLUGIN_DATA: path.join(dir, "data"),
@@ -110,9 +113,9 @@ function mcpClient(env, reverse) {
     });
   }
 
-  async function call(tool, args, { error = false, progressToken, timeout } = {}) {
+  async function call(tool, args, { error = false, progressToken, timeout, meta } = {}) {
     const result = await rpc("tools/call", {
-      name: "codex_app_" + tool, arguments: args, _meta: { progressToken },
+      name: "codex_app_" + tool, arguments: args, _meta: { progressToken, ...meta },
     }, timeout);
     const text = result.content[0].text;
     assert.equal(Boolean(result.isError), error, text);

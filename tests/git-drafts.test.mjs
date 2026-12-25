@@ -105,7 +105,8 @@ for (const dirty of [false,true]) test("Git draft integrates additions, CRLF and
   const [listed] = (await data("draft",{action:"list"})).drafts;
   assert.equal(listed.draft_id, draft_id);
   assert.equal(listed.changed_file_count, 3);
-  assert.equal(f.events("thread/start")[0].params.cwd,path.join(dir,"repo","sub"));
+  assert.equal(f.events("thread/start")[0].params.cwd, undefined);
+  assert.equal(f.events("config/read")[0].params.cwd, path.join(dir,"repo","sub"));
   assert.equal(fs.readFileSync(f.code,"utf8"),dirty ? "C\r\n" : "A\r\n");
   const m = JSON.parse(fs.readFileSync(path.join(dir,"metadata.json"),"utf8"));
   assert.equal(m.owner, identity.name);
@@ -123,7 +124,7 @@ for (const dirty of [false,true]) test("Git draft integrates additions, CRLF and
   const next = await data("continue", { thread_id: job.thread_id, prompt:"Inspect", wait_seconds:10 });
   assert.equal(next.draft_id,draft_id);
   assert.equal(f.events("thread/resume")[0].params.cwd,path.join(dir,"repo","sub"));
-  const review = await data("review", { draft_id, target:"uncommitted", wait_seconds:10 });
+  const review = await data("review", { cwd: f.cwd, draft_id, target:"uncommitted", wait_seconds:10 });
   assert.equal(review.draft_id,draft_id);
   const applied = await request("apply",{confirm:true,snapshot:diff.snapshot});
   assert.equal(applied.status,"cleaned",JSON.stringify(applied));

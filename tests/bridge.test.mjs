@@ -1,4 +1,5 @@
 import test from "node:test";
+import { files as releaseFiles } from "../scripts/pack-release.mjs";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { createServer } from "node:http";
@@ -57,7 +58,7 @@ test("preferences persist across sessions, apply overrides, recompute presets an
   const defaults = {
     schema_version: 2, advanced: { reasoning_summary: null, verbosity: null, web_search: null,
       timeout_seconds: 43200, idle_timeout_seconds: 1200, max_concurrent_tasks: 10, ui_language: null,
-      live_order: "chronological", on_writer_lock: "prompt", draft_workspace: "off", reverse_model: null },
+      live_order: "chronological", on_writer_lock: "prompt", draft_workspace: "off", question_policy: "ask_user", reverse_model: null },
     initialized: false, preset: "interactive", tier_prompt: "first_turn", receipt_card: "compact",
     confirm_before_write: true, updated_at: null, storage_path: f.preferences,
   };
@@ -77,7 +78,7 @@ test("preferences persist across sessions, apply overrides, recompute presets an
   assert.equal((await pref({ action: "set", tier_prompt: "first_turn" })).preset, "interactive");
   assert.deepEqual(await pref({ action: "reset" }), defaults);
   assert.deepEqual(await pref({ action: "reset" }), defaults);
-  assert.deepEqual(fs.readdirSync(f.dir), []);
+  assert.deepEqual(fs.readdirSync(f.dir), ["tmp"]);
 });
 
 test("the default bridge accepts ten simultaneous jobs and blocks the eleventh", async t => {
@@ -111,7 +112,7 @@ test("the saved concurrency limit gates new jobs without interrupting active job
   assert(!Object.hasOwn(readJson(f.preferences).advanced, "max_concurrent_tasks"));
 
   await setLimit(1);
-  const args = { prompt: "[hold]", client_request_key: "first", wait_seconds: 0 };
+  const args = { cwd: f.dir, prompt: "[hold]", client_request_key: "first", wait_seconds: 0 };
   const first = await data("start", args);
   assert.equal((await data("start", args)).job_id, first.job_id);
   const blocked = await data("review", { target: "uncommitted" });
@@ -151,7 +152,7 @@ test("interface-only saves preserve onboarding and invalid stored UI preferences
   assert.equal(prefs.advanced.ui_language, null);
   assert.equal(prefs.advanced.live_order, "chronological");
   assert.match(prefs.warning, /ui_language.*live_order/);
-  assert.equal((await data("start", { prompt: "test", wait_seconds: 5 })).status, "completed");
+  assert.equal((await data("start", { cwd: f.dir, prompt: "test", wait_seconds: 5 })).status, "completed");
   assert.deepEqual(readJson(f.preferences), saved);
 });
 
@@ -182,7 +183,7 @@ test("invalid preferences recover without rewriting and invalid requests cannot 
   const saved = JSON.parse(await call("preferences", { action: "set", receipt_card: "off" }));
   assert.equal(saved.preset, "custom");
   assert.equal(saved.confirm_before_write, true);
-  assert.deepEqual(fs.readdirSync(f.dir), ["preferences.json"]);
+  assert.deepEqual(fs.readdirSync(f.dir), ["preferences.json", "tmp"]);
 });
 
 test("PLUGIN_DATA is created on demand and concurrent preference updates preserve both changes", async t => {
@@ -272,7 +273,7 @@ test("the bridge stops before turn/start when Codex returns a more permissive sa
 test("continue resumes normally and archives only successfully superseded bridge threads", async t => {
   const f = fixture(t, { MOCK_THREAD_ID: "owned", MOCK_LOCKED_THREADS: "owned,external" });
   const client = await f.connect();
-  await client.call("start", { prompt: "Create", wait_seconds: 12, title: "Original title" });
+  await client.call("start", { cwd: f.dir, prompt: "Create", wait_seconds: 12, title: "Original title" });
   await client.close();
   const { call } = await f.connect();
   const resume = (thread_id, overrides, options) => call("continue", { thread_id, prompt: "Continue", fork_on_lock: true, wait_seconds: 12, ...overrides }, options);
@@ -316,7 +317,7 @@ test("Live discovery rejects stale or wrong instances, redirects and timeouts wi
   const state = { pid: process.pid, port: server.address().port, instance_id: "current", started_at: Date.now() };
   const write = fields => fs.writeFileSync(file, JSON.stringify({ ...state, ...fields }));
   const { rpc, data } = await f.connect();
-  const args = { prompt: "[hold]", client_request_key: "same-launch", wait_seconds: 0 };
+  const args = { cwd: f.dir, prompt: "[hold]", client_request_key: "same-launch", wait_seconds: 0 };
   const start = () => rpc("tools/call", { name: "codex_app_start", arguments: args });
   const offline = result => {
     assert.equal(result.structuredContent.live_link, null);
@@ -362,7 +363,7 @@ test("Live discovery rejects stale or wrong instances, redirects and timeouts wi
 test("wait snapshots, retries and completed results share one job per client_request_key", async t => {
   const f = fixture(t);
   const { call } = await f.connect();
-  const args = { prompt: "[slow]", wait_seconds: 0, idle_timeout_seconds: 65, client_request_key: "retry" };
+  const args = { cwd: f.dir, prompt: "[slow]", wait_seconds: 0, idle_timeout_seconds: 65, client_request_key: "retry" };
   const snapshot = await call("start", args);
   const job_id = field(snapshot, "job_id");
   const thread_id = field(snapshot, "thread_id");
@@ -387,7 +388,7 @@ test("wait snapshots, retries and completed results share one job per client_req
 test("cancel interrupts the running turn once and closes the child before returning", async t => {
   const f = fixture(t);
   const { call } = await f.connect();
-  const snapshot = await call("start", { prompt: "[hold]", wait_seconds: 0, client_request_key: "cancel" });
+  const snapshot = await call("start", { cwd: f.dir, prompt: "[hold]", wait_seconds: 0, client_request_key: "cancel" });
   const job_id = field(snapshot, "job_id");
   const threadId = field(snapshot, "thread_id");
   const turnId = field(snapshot, "turn_id");
@@ -402,7 +403,7 @@ test("cancel interrupts the running turn once and closes the child before return
 test("MCP stdin EOF also interrupts active turns and reaps the child", async t => {
   const f = fixture(t);
   const { call, close } = await f.connect();
-  await call("start", { prompt: "[hold]", wait_seconds: 0 });
+  await call("start", { cwd: f.dir, prompt: "[hold]", wait_seconds: 0 });
   await close();
   assert.equal(f.events("turn/interrupt").length, 1);
   assertExited(f, f.events("turn/start")[0].pid);
@@ -422,7 +423,7 @@ test("a child that stays alive after EOF is terminated and the completed result 
 test("headless mode responds to interactive command approval with decline", async t => {
   const f = fixture(t);
   const { call } = await f.connect();
-  const result = await call("start", { prompt: "[approval]", wait_seconds: 12, approval_policy: "on-request" });
+  const result = await call("start", { cwd: f.dir, prompt: "[approval]", wait_seconds: 12, approval_policy: "on-request" });
   assert.equal(field(result, "status"), "completed");
   assert.match(result, /Headless bridge declined.*requestApproval/);
   assert.deepEqual(f.events("approval/response").map(e => e.params), [{ decision: "decline" }]);
@@ -503,22 +504,16 @@ test("doctor reports missing CLI and handshake errors without echoing child cred
 
 test("release check verifies an isolated archive with only the plugin runtime and documentation", t => {
   const { dir, env } = fixture(t);
-  const runtime = [
-    "plugin.json", "mcp_config.json", "README.md", "README.zh-CN.md", "CHANGELOG.md", "LICENSE",
-    "assets/logo.svg", "assets/console.html", "catalog/reverse-models.json", "rules/AGENTS.md", "scripts/codex-app-mcp.mjs",
-    "scripts/antigravity-mcp.mjs", "scripts/lib/common.mjs", "scripts/lib/console.mjs", "scripts/lib/job-snapshots.mjs",
-    "scripts/lib/history.mjs", "scripts/lib/drafts.mjs", "scripts/lib/live-trace.mjs",
-    "scripts/lib/reverse-projects.mjs", "scripts/lib/reverse-transcript.mjs", "scripts/lib/reverse-models.mjs",
-    "scripts/lib/reverse-client.mjs", "scripts/lib/registration.mjs", "sidecars/reverse/sidecar.json", "sidecars/reverse/main.mjs",
-    "sidecars/live/sidecar.json", "sidecars/live/main.mjs", "sidecars/live/index.html",
-    "examples/pm-codex-workflow.md", "examples/pm-codex-workflow.zh-CN.md",
-  ];
-  assert.equal(runtime.length, 30);
+  const runtime = [...releaseFiles];
   for (const name of [...runtime, "scripts/pack-release.mjs"]) {
     fs.mkdirSync(path.dirname(path.join(dir,name)), { recursive: true });
     fs.copyFileSync(path.join(root,name), path.join(dir,name));
   }
   const pack = path.join(dir, "scripts/pack-release.mjs");
+  const dry = spawnSync(process.execPath, [pack, "--check", "--dry-run"], { cwd: dir, env, encoding: "utf8", windowsHide: true });
+  assert.equal(dry.status, 0, dry.stderr);
+  assert.match(dry.stdout, /No archive written/);
+  assert(!fs.existsSync(path.join(dir, "dist")));
   const run = spawnSync(process.execPath, [pack, "--check"], { cwd: dir, env, encoding: "utf8", windowsHide: true, timeout: 15000 });
   assert.ifError(run.error);
   assert.equal(run.status, 0, run.stderr);

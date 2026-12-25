@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Codex Pair (codex-pair) v2.3.2 runs ephemeral and persistent turns through Codex app-server over stdio.
+// Codex Pair (codex-pair) v2.4.0 runs ephemeral and persistent turns through Codex app-server over stdio.
 
 import { spawn, execFile } from "node:child_process";
 import crypto from "node:crypto";
@@ -14,6 +14,9 @@ import { registration, changeRegistration, reverseStatus } from "./lib/registrat
 import { cachedReverseModels, reverseModels } from "./lib/reverse-models.mjs";
 import { manageDraft, prepareDraft, verifyDraftSandbox, releaseDraft } from "./lib/drafts.mjs";
 import { consoleTool, supportsUI, resource, readConsole, callConsole } from "./lib/console.mjs";
+import { answerProperties, createInputQueue, displayAsyncQuestion, questionPolicies, validateAnswer } from "./lib/user-input.mjs";
+import { checkedDirectory, createProject, inspectProjects, projectProperties, resolveProject, serverProjectId,
+  verifyProjectDirectory } from "./lib/codex-projects.mjs";
 import { jobFeed } from "./lib/job-snapshots.mjs";
 import { createLiveTrace, forgetThreadTraces, liveDeltas, pruneLiveTraces } from "./lib/live-trace.mjs";
 import { latest, revertTurn, finishArchive } from "./lib/history.mjs";
@@ -164,9 +167,11 @@ function spawnAppServer(launch, cwd) {
 
 const SERVER_INFO = {
   name: "codex-pair",
-  version: "2.3.2",
+  version: "2.4.0",
 };
 const CLIENT_INFO = { ...SERVER_INFO, title: "Codex Pair" };
+
+const initializeParams = { clientInfo: CLIENT_INFO, capabilities: { experimentalApi: true } };
 
 const SUPPORTED_PROTOCOL_VERSIONS = [
   "2025-11-25",
@@ -239,6 +244,7 @@ const advancedSchema = {
   ui_language: { type: ["string", "null"], enum: ["zh-CN", "en", null],
     description: "Display language for the console and Codex Live. Use null to follow the host or system locale." },
   live_order: choices("Order of activity entries in Codex Live.", "chronological", "newest_first"),
+  question_policy: choices("Who answers Codex questions during a turn.", ...questionPolicies),
   on_writer_lock: choices("Default writer conflict behavior.", "prompt", "auto_fork_and_archive", "never_fork"),
   draft_workspace: choices("Default write isolation.", "off", "auto_on_write"),
   reverse_model: { type: ["string", "null"], minLength: 1, maxLength: 120, pattern: "^[^\\s\\u0000-\\u001f\\u007f-\\u009f]+$",
@@ -249,7 +255,7 @@ const advancedDefaults = {
   timeout_seconds: DEFAULT_TASK_TIMEOUT_SECONDS, idle_timeout_seconds: DEFAULT_IDLE_TIMEOUT_SECONDS,
   max_concurrent_tasks: advancedSchema.max_concurrent_tasks.default,
   ...interfacePreferences(),
-  on_writer_lock: "prompt", draft_workspace: "off", reverse_model: null,
+  question_policy: "ask_user", on_writer_lock: "prompt", draft_workspace: "off", reverse_model: null,
 };
 
 const commonProperties = {
@@ -258,7 +264,7 @@ const commonProperties = {
   draft_id: stringArg("Use an existing managed draft."),
 
   prompt: { type: "string", description: "Instructions to send to Codex." },
-  cwd: { type: "string", description: "Absolute path of an existing working directory." },
+  cwd: { type: "string", description: "Absolute working directory. Only create_project may create a missing final folder." },
   sandbox: { type: "string", enum: [...ALLOWED_SANDBOXES], description: "Defaults to read-only. Explicitly request workspace-write for approved edits." },
   approval_policy: { type: "string", enum: [...VALID_APPROVALS], description: "Approval policy. Defaults to never." },
   model: { type: "string", description: "Optional model name." },
@@ -276,12 +282,12 @@ const commonProperties = {
 const inspectProperties = {
   job_id: stringArg("Specific job for jobs."),
   client_request_key: stringArg("Find job by request key."),
-  action: { type: "string", enum: ["models", "rate_limits", "threads", "thread_read", "jobs", "doctor", "reverse_status", "reverse_models"], description: "Information to retrieve without starting a turn." },
+  action: { type: "string", enum: ["models", "rate_limits", "threads", "thread_read", "projects", "jobs", "doctor", "reverse_status", "reverse_models"], description: "Information to retrieve without starting a turn." },
   refresh: { type: "boolean", default: false, description: "Only for reverse_models. Fetch the curated bridge catalog and query the optional agy CLI on request." },
   scan_history: { type: "boolean", default: false, description: "Only for reverse_models. Inspect up to 30 recent Desktop log tails on request." },
   cwd: commonProperties.cwd,
-  search: { type: "string", description: "Filter threads by a substring of the title." },
-  limit: { type: "integer", minimum: 1, maximum: 50, default: 20, description: "Maximum number of threads per page." },
+  search: { type: "string", description: "Filter threads by title or projects by name or root path (case-insensitive substring)." },
+  limit: { type: "integer", minimum: 1, maximum: 50, default: 20, description: "Maximum number of threads or projects to return." },
   cursor: { type: "string", description: "Page cursor from the previous threads result." },
   thread_id: { type: "string", description: "Thread to read for thread_read." },
   max_chars: { type: "integer", minimum: 1, maximum: 40000, default: 20000, description: "Maximum number of characters to return for thread_read." },
@@ -311,13 +317,14 @@ const TOOLS = [
   {
     name: "codex_app_start",
     description:
-      "Start a Codex thread and run one turn. The headless bridge declines interactive approval requests. Omit wait_seconds for the handshake, then call codex_app_wait and share a returned live_link in your final waiting reply. Use ephemeral for one-off read-only checks.",
+      "Start one Codex turn. Supply cwd for persistent jobs or explicitly choose project_policy=none for standalone read-only work. Ask the user on project_confirmation_needed. The headless bridge declines interactive approval requests. Omit wait_seconds for the handshake, then call codex_app_wait and share a returned live_link in your final waiting reply. Use ephemeral for one-off read-only checks.",
     inputSchema: {
       type: "object",
       additionalProperties: false,
       required: ["prompt"],
       properties: {
         ...commonProperties,
+        ...projectProperties,
         title: { type: "string", minLength: 1, maxLength: 120, description: "Single-line title for a persistent thread." },
         developer_instructions: {
           type: "string",
@@ -362,13 +369,13 @@ const TOOLS = [
   },
   {
     name: "codex_app_inspect",
-    description: "Read Codex models and defaults (models), quotas, threads, jobs, diagnostics, or Desktop model candidates (reverse_models). Refresh or scan history only on explicit request.",
+    description: "Read Codex models and defaults (models), quotas, projects, threads, jobs, diagnostics, or Desktop model candidates (reverse_models). Refresh or scan history only on explicit request.",
     inputSchema: { type: "object", additionalProperties: false, required: ["action"], properties: inspectProperties },
   },
   {
     name: "codex_app_wait",
     description:
-      "Wait in the background until terminal state. Use inspect jobs for foreground snapshots.",
+      "Wait for completion or needs_input. On needs_input follow question_policy, submit control answer and wait again. Use inspect jobs for foreground snapshots.",
     inputSchema: {
       type: "object",
       additionalProperties: false,
@@ -405,12 +412,12 @@ const TOOLS = [
       },
     },
   },
-  tool("control", "Steer or cancel a specific execution.", ["action", "job_id"], {
-    action: choices("Control operation.", "steer", "cancel"), job_id: stringArg("Exact job ID."),
-    thread_id: threadArg, prompt: stringArg("Steering message."),
+  tool("control", "Answer the current pending_input, steer a running turn, or cancel an execution.", ["action", "job_id"], {
+    action: choices("Control operation.", "answer", "steer", "cancel"), job_id: stringArg("Exact job ID."),
+    ...answerProperties, thread_id: threadArg, prompt: stringArg("Steering message."),
   }),
   tool("review", "Launch native inline review with a fresh reviewer context. Call codex_app_wait and share a returned live_link in your final waiting reply.", ["target"], {
-    ...reviewProperties, thread_id: threadArg, client_request_key: stringArg("Unique retry key."),
+    ...reviewProperties, ...projectProperties, thread_id: threadArg, client_request_key: stringArg("Unique retry key."),
     target: choices("Review target.", "uncommitted", "base_branch", "commit", "custom"),
     branch: stringArg("Base branch."), sha: stringArg("Commit SHA."), title: stringArg("Commit title."),
     instructions: stringArg("Custom review instructions."),
@@ -657,6 +664,7 @@ function buildRequestFingerprint(mode, args) {
     thread_id: args.thread_id ?? null,
     prompt: args.prompt,
     cwd: args.cwd ?? null,
+    project_policy: args.project_policy, project_id: args.project_id, question_policy: args.question_policy,
     sandbox: args.sandbox,
     approval_policy: args.approval_policy,
     service_tier: args.service_tier ?? null,
@@ -697,10 +705,19 @@ function removeJobFromRegistry(job) {
   }
 }
 
+function scheduleResultCleanup(job, extended = false) {
+  clearTimeout(job.cleanupTimer);
+  job.extendedRetention = extended;
+  const ms = extended ? 43_200_000 : RESULT_KEEP_ALIVE_MS;
+  job.expiresAt = Date.now() + ms;
+  job.cleanupTimer = setTimeout(() => removeJobFromRegistry(job), ms).unref();
+  pruneFinishedJobs();
+}
+
 function pruneFinishedJobs() {
   const finished = [];
   for (const job of jobs.values()) {
-    if (job.status !== "running") {
+    if (job.status !== "running" && !job.extendedRetention) {
       finished.push(job);
     }
   }
@@ -795,6 +812,10 @@ function validateArgs(tool, args) {
     const schema = TOOLS.find(t => t.name === "codex_app_" + tool).inputSchema;
     if (!schema.properties.action.enum.includes(args.action)) throw new Error("Invalid " + tool + " action.");
     for (const key of Object.keys(args)) {
+      if (tool === "control" && Object.hasOwn(answerProperties, key)) {
+        if (args.action !== "answer") throw new Error("Only answer accepts " + key);
+        continue;
+      }
       if (key === "confirm") {
         if (typeof args[key] !== "boolean") throw new Error("confirm must be boolean.");
       } else requiredText(key);
@@ -802,7 +823,11 @@ function validateArgs(tool, args) {
     if (tool === "control") {
       requiredText("job_id");
       if (args.action === "steer") requiredText("prompt");
-      else if ("prompt" in args) throw new Error("Cancel does not take a prompt.");
+      else if ("prompt" in args) throw new Error("Only steer accepts a prompt.");
+      if (args.action === "answer") {
+        requiredText("request_id");
+        validateAnswer(args);
+      }
     }
     if (tool === "draft" && args.action !== "list") requiredText("draft_id");
     if (tool === "draft" && args.action === "apply") requiredText("snapshot");
@@ -813,7 +838,7 @@ function validateArgs(tool, args) {
     return;
   }
   if (tool === "inspect") {
-    const options = { doctor: [], reverse_status: [], reverse_models: ["refresh", "scan_history"],
+    const options = { projects: ["cwd", "search", "limit"], doctor: [], reverse_status: [], reverse_models: ["refresh", "scan_history"],
       jobs: ["job_id", "thread_id", "client_request_key"], models: [], rate_limits: [],
       threads: ["cwd", "search", "limit", "cursor"], thread_read: ["thread_id", "max_chars"] };
     if (typeof args.action !== "string" || !Object.hasOwn(options, args.action)) throw new Error("Unknown inspect action.");
@@ -839,6 +864,13 @@ function validateArgs(tool, args) {
   }
   for (const [k, spec] of Object.entries(advancedOptions)) {
     if (k in args && !spec.enum.includes(args[k])) throw new Error("Invalid " + k);
+  }
+  if ("project_policy" in args || "project_id" in args) {
+    if ((args.thread_id || args.ephemeral) && (args.project_id || args.project_policy !== "auto")) {
+      throw new Error("Project options require a new persistent thread.");
+    }
+    if ("project_policy" in args && !projectProperties.project_policy.enum.includes(args.project_policy)) throw new Error("Invalid project_policy.");
+    validateOptionalNonEmptyString(args.project_id, "project_id");
   }
   if ("draft_workspace" in args && typeof args.draft_workspace !== "boolean") throw new Error("draft_workspace must be boolean.");
   validateOptionalNonEmptyString(args.draft_id, "draft_id");
@@ -874,14 +906,16 @@ function validateArgs(tool, args) {
     if (typeof args.cwd !== "string" || !isValidWindowsAbsolutePath(args.cwd)) {
       throw new Error("cwd must be an absolute path. On Windows, include a drive letter or a UNC share.");
     }
-    let stat;
-    try {
-      stat = fs.statSync(args.cwd);
-    } catch {
-      throw new Error(`Working directory does not exist: ${args.cwd}`);
-    }
-    if (!stat.isDirectory()) {
-      throw new Error(`cwd is not a directory: ${args.cwd}`);
+    if (args.project_policy !== "create_project") {
+      let stat;
+      try {
+        stat = fs.statSync(args.cwd);
+      } catch {
+        throw new Error(`Working directory does not exist: ${args.cwd}`);
+      }
+      if (!stat.isDirectory()) {
+        throw new Error(`cwd is not a directory: ${args.cwd}`);
+      }
     }
   }
   if (args.sandbox !== undefined && !ALLOWED_SANDBOXES.has(args.sandbox)) {
@@ -960,6 +994,8 @@ function normalizeLaunchArgs(args, defaults) {
   return { ...args, reviewTarget, thread_id: args.thread_id?.trim(),
     model: args.model?.trim(), effort: args.effort?.trim(), title: reviewTarget ? undefined : args.title?.trim(),
     fork_policy: policy,
+    question_policy: reviewTarget ? "off" : defaults.question_policy,
+    project_policy: args.project_policy ?? "auto",
     ...Object.fromEntries(Object.keys(advancedOptions).map(k => [k, args[k] ?? defaults[k] ?? undefined])),
     service_tier: args.service_tier === "fast" ? "priority" : args.service_tier,
     timeout_seconds: args.timeout_seconds ?? defaults.timeout_seconds,
@@ -1225,6 +1261,8 @@ function receiptLines(job) {
     `service_tier_requested: ${job.tierRequest ?? (job.configTier ? `inherited ${job.configTier}` : "inherited")}`,
     `service_tier: ${confirmed ?? "unconfirmed"}`,
   ];
+  if (job.projectResolution) lines.push("project_resolution: " + job.projectResolution);
+  if (job.requestedRelativeDir) lines.push("requested_relative_dir: " + JSON.stringify(job.requestedRelativeDir));
   if (job.title) lines.push(`title: ${job.title}`);
   const notices = [...job.notices];
   if (requested && confirmed && requested !== confirmed) {
@@ -1342,7 +1380,7 @@ async function withAppServer(launch, run) {
     return rpc.request(method, params, remaining);
   };
   try {
-    await call("initialize", { clientInfo: CLIENT_INFO });
+    await call("initialize", initializeParams);
     child.stdin.write('{"method":"initialized","params":{}}\n');
     return await run(call, notices);
   } catch (err) {
@@ -1391,14 +1429,15 @@ async function readModels(call) {
 }
 
 const inspectCache = new Map();
-function inspect(args) {
+function inspect(args, conversationId) {
+  if (args.action === "projects") return toolResult(inspectProjects(args));
   if (args.action === "jobs") {
     if (!args.client_request_key && (args.job_id || args.thread_id)) {
       const match = feed.list().find(row => (!args.job_id || row.job_id === args.job_id) &&
         (!args.thread_id || row.thread_id === args.thread_id));
       if (match && !match.local) return toolResult(match);
     }
-    if (args.job_id || args.client_request_key || args.thread_id) return formatJobResponse(resolveJobByArgs(args));
+    if (args.job_id || args.client_request_key || args.thread_id) return formatJobResponse(resolveJobByArgs(args), { conversationId });
     return formatJobListResponse();
   }
   if (args.action === "reverse_status") return reverseStatus().then(data => toolResult(data));
@@ -1512,6 +1551,7 @@ function createCodexAppJob(mode, args, requestFingerprint, conversationId) {
   const launchSpec = resolveCodexLaunch();
 
   const isEphemeral = mode === "start" && args.ephemeral === true;
+  const creatingProject = args.project_resolution === "creating_project";
   const forkOnLock = mode === "continue" && args.fork_policy === "on_lock";
   const initialThreadId = args.thread_id ?? null;
   const clientRequestKey =
@@ -1529,7 +1569,6 @@ function createCodexAppJob(mode, args, requestFingerprint, conversationId) {
     args.draft_id = binding.id;
   }
   if (binding && args.draft_workspace === false) args.cwd ??= binding.sourceCwd;
-  if (args.isolate && !args.cwd && !args.draft_id && !initialThreadId) args.cwd = process.cwd();
   if (args.isolate && !args.cwd && !args.draft_id) throw new Error("Specify the Git cwd to isolate this workspace.");
   const jobId = crypto.randomUUID();
   const startedAt = performance.now();
@@ -1546,7 +1585,8 @@ function createCodexAppJob(mode, args, requestFingerprint, conversationId) {
   const handshake = new Promise(resolve => { releaseHandshake = resolve; });
   let handshakeResolved = false;
   const job = {
-    jobId,
+    jobId, conversationId, questionPolicy: args.question_policy,
+    projectResolution: args.project_resolution, requestedRelativeDir: args.requested_relative_dir,
     clientRequestKey,
     requestFingerprint,
     mode, requestedTitle: args.title, draftId: null, confirmed: false,
@@ -1554,7 +1594,7 @@ function createCodexAppJob(mode, args, requestFingerprint, conversationId) {
     steer: async () => ({ status: "not_ready" }),
     status: "running", // running | completed | failed | cancelled
     phase: "startup",
-    startupMethod: "initialize",
+    startupMethod: creatingProject ? "project/create" : "initialize",
     startedAt,
     finishedAt: null,
     timeoutSeconds: args.timeout_seconds,
@@ -1567,14 +1607,14 @@ function createCodexAppJob(mode, args, requestFingerprint, conversationId) {
     retryCount: 0,
     eventCount: 0,
     progressSeq: 0,
-    lastActivity: "Starting codex app-server",
+    lastActivity: creatingProject ? "Waiting for Codex Desktop to register the project" : "Starting codex app-server",
     threadId: initialThreadId,
     forkedFrom: null,
     ephemeral: isEphemeral,
     turnId: null,
     model: null, tierRequest: args.service_tier, effortRequest: args.effort,
     configTier: null, confirmedEffort: null, serviceTier: undefined, title: null,
-    notices: [], quota: null, usage: null, turnUsage: null, usageExact: false,
+    notices: args.projectNotice ? [args.projectNotice] : [], quota: null, usage: null, turnUsage: null, usageExact: false,
     discarded: 0, files: new Set(), unconfirmedFiles: new Set(), commands: new Map(),
     outcome: null,
     errorMessage: null,
@@ -1655,18 +1695,39 @@ function createCodexAppJob(mode, args, requestFingerprint, conversationId) {
   jobs.set(jobId, job);
   feed.publish(true);
 
-  // Reserve the slot and request key before cloning. Large Git operations run off the MCP event loop.
+  // Reserve the slot and request key before waiting for Desktop or cloning a draft.
   let stopped = false;
-  job.cancel = job.shutdown = async () => { stopped = true; job.phase = "stopping"; return donePromise; };
+  let stopWaitingForProject;
+  job.cancel = job.shutdown = async () => {
+    stopped = true;
+    job.phase = "stopping";
+    stopWaitingForProject?.();
+    return donePromise;
+  };
+  function checkStartup() {
+    if (stopped) throw new Error("Cancelled during startup.");
+    if (performance.now() >= totalDeadline) throw new Error("Total timeout during startup.");
+  }
   void (async () => {
     try {
+      if (creatingProject) {
+        // A cancelled job must not launch a child or cancel another job's shared registration.
+        const stop = new Promise(resolve => { stopWaitingForProject = resolve; });
+        const resolution = await Promise.race([createProject(args.cwd), stop]);
+        checkStartup();
+        Object.assign(args, resolution);
+        job.projectResolution = resolution.project_resolution;
+        if (resolution.projectNotice) job.notices.push(resolution.projectNotice);
+        job.startupMethod = "initialize";
+        job.lastActivity = "Starting codex app-server";
+      }
       if (args.isolate || args.draft_id) {
         job.startupMethod = "draft/prepare";
         job.draft = await prepareDraft(args, renew);
         job.draftId = job.draft.id;
         args.cwd = job.draft.cwd;
       }
-      if (stopped || performance.now() >= totalDeadline) throw new Error(stopped ? "Cancelled during startup." : "Total timeout during startup.");
+      checkStartup();
       runChild();
     } catch (err) {
       releaseThreadLocks();
@@ -1675,9 +1736,7 @@ function createCodexAppJob(mode, args, requestFingerprint, conversationId) {
       job.errorMessage = err.message;
       job.phase = "finished";
       job.lastActivity = stopped ? "Job cancelled" : "Startup failed";
-      job.cleanupTimer = setTimeout(() => removeJobFromRegistry(job), RESULT_KEEP_ALIVE_MS);
-      job.cleanupTimer.unref();
-      pruneFinishedJobs();
+      scheduleResultCleanup(job);
       notifyWaitersHandshake();
       notifyWaitersDone();
       resolveDone(job);
@@ -1686,7 +1745,7 @@ function createCodexAppJob(mode, args, requestFingerprint, conversationId) {
   return job;
 
   function runChild() {
-    const child = spawnAppServer(launchSpec, job.draft?.cwd);
+    const child = spawnAppServer(launchSpec, args.cwd);
 
     let settled = false;
     let childClosed = false;
@@ -1705,13 +1764,15 @@ function createCodexAppJob(mode, args, requestFingerprint, conversationId) {
       sandbox: args.sandbox,
       approvalPolicy: args.approval_policy,
       approvalsReviewer: "user",
-      config: args.effort || args.reasoning_summary || args.verbosity || args.web_search || job.draft ? stripUndefined({
+      config: stripUndefined({
+        "features.default_mode_request_user_input": job.questionPolicy !== "off",
+        "tools.experimental_request_user_input.enabled": job.questionPolicy !== "off",
         model_reasoning_effort: args.effort, model_reasoning_summary: args.reasoning_summary,
         model_verbosity: args.verbosity, web_search: args.web_search,
         ...(job.draft ? { sandbox_workspace_write: {
           writable_roots: [job.draft.repo], exclude_slash_tmp: true, exclude_tmpdir_env_var: true, network_access: false,
         } } : {}),
-      }) : undefined,
+      }),
     });
     const finalText = messageBucket(MAX_FINAL_BUCKET_CHARS);
     const partialText = messageBucket(MAX_RESULT_CHARS);
@@ -1776,6 +1837,7 @@ function createCodexAppJob(mode, args, requestFingerprint, conversationId) {
     }
 
     function activityDeadline() {
+      if (job.phase === "waiting_input") return Infinity;
       return job.turnId ? job.lastProgressAt + idleMs : startupDeadline;
     }
 
@@ -1837,6 +1899,20 @@ function createCodexAppJob(mode, args, requestFingerprint, conversationId) {
       }
     }
 
+    const inputs = job.inputs = createInputQueue(job, {
+      send: sendToAppServer, trace,
+      canAnswer: () => !!job.turnId && !abortIntent && !finalizationStarted && !settled && !expireIfDue(performance.now()),
+      changed(waiting) {
+        job.phase = waiting ? "waiting_input" : "running";
+        if (!waiting) job.lastProgressAt = performance.now();
+        job.lastProgress = waiting ? "Waiting for answers" : "Question resolved";
+        setActivity(job.lastProgress, job.phase);
+        scheduleDeadline();
+        feed.publish(true);
+        if (waiting) for (const waiter of [...job.waiters]) waiter.onInput();
+      },
+    });
+
     async function runPostTurnArchiveCleanup() {
       if (job.ephemeral || serverPhase === "shutting_down" || mode === "review") return;
       try {
@@ -1871,6 +1947,25 @@ function createCodexAppJob(mode, args, requestFingerprint, conversationId) {
       } else {
         await failOrAbort(new Error("Writer lock conflict. Retry the same conversation or fork after user approval."), "locked");
       }
+    }
+
+    async function startThread() {
+      if (args.project) {
+        try { job.projectId = await serverProjectId(args.project, rpc.request); }
+        catch { /* Older app servers may not expose the experimental project API. */ }
+        if (!job.projectId) job.notices.push("Project ID unavailable on this server. Desktop grouping depends on cwd.");
+      }
+      let instructions = args.developer_instructions;
+      if (job.requestedRelativeDir) {
+        const hint = "Requested working subdirectory relative to project root: " + JSON.stringify(job.requestedRelativeDir);
+        instructions = [instructions, hint].filter(Boolean).join("\n");
+      }
+      // Inherit the draft child's cwd to avoid auto-trusting transient Git roots.
+      // prepareTurn verifies both the effective directory and sandbox before submitting work.
+      sendStartupRequest({ id: 2, method: "thread/start", params: stripUndefined({
+        ...threadOverrides, cwd: job.draft ? undefined : args.cwd, projectId: job.projectId,
+        developerInstructions: instructions, ephemeral: isEphemeral ? true : undefined, threadSource: "user",
+      }) });
     }
 
     function resume() {
@@ -1922,15 +2017,6 @@ function createCodexAppJob(mode, args, requestFingerprint, conversationId) {
       return shutdownPromise;
     }
 
-    function scheduleResultCleanup() {
-      job.finishedAt = performance.now();
-      job.cleanupTimer = setTimeout(() => {
-        removeJobFromRegistry(job);
-      }, RESULT_KEEP_ALIVE_MS);
-      job.cleanupTimer.unref();
-      pruneFinishedJobs();
-    }
-
     function commitTerminalState(nextStatus, { outcome = null, errorMessage = null, stillAlive = false } = {}) {
       if (settled) return;
       settled = true;
@@ -1954,7 +2040,9 @@ function createCodexAppJob(mode, args, requestFingerprint, conversationId) {
             ? "Job cancelled"
             : "Job failed";
       notifyWaitersHandshake();
-      scheduleResultCleanup();
+      job.finishedAt = performance.now();
+      scheduleResultCleanup(job, job.autoContinued && ["completed", "failed"].includes(nextStatus) &&
+        ![...job.waiters].some(w => w.waitingForResult));
       notifyWaitersDone();
       resolveDone(job);
     }
@@ -1973,6 +2061,7 @@ function createCodexAppJob(mode, args, requestFingerprint, conversationId) {
     async function finalizeCompletedTurn() {
       if (finalizationStarted || settled) return;
       finalizationStarted = true;
+      inputs.close();
       clearDeadline();
       job.phase = "finalizing";
       setActivity("Finalizing completed turn", "finalizing");
@@ -1997,6 +2086,7 @@ function createCodexAppJob(mode, args, requestFingerprint, conversationId) {
     async function failOrAbort(err, requestedStatus = "failed") {
       if (finalizationStarted || settled) return;
       finalizationStarted = true;
+      inputs.close();
       clearDeadline();
       job.phase = "finalizing";
       setActivity("Finalizing and preserving results received so far", "finalizing");
@@ -2039,6 +2129,7 @@ function createCodexAppJob(mode, args, requestFingerprint, conversationId) {
         if (abortIntent) return "cancelling";
         if (settled || finalizationStarted || completedSeen) return "already_finished";
         if (mode === "review") return "not_steerable";
+        if (job.phase === "waiting_input") return "input_pending";
         if (!job.turnId || job.phase !== "running") return "not_ready";
       };
       if (check()) return { status: check() };
@@ -2066,6 +2157,7 @@ function createCodexAppJob(mode, args, requestFingerprint, conversationId) {
       }
       if (!abortIntent) {
         abortIntent = { kind, reason, timeoutKind };
+        inputs.close();
         clearDeadline();
         job.phase = "stopping";
         setActivity(`Stopping job (${reason})`, "stopping");
@@ -2157,6 +2249,7 @@ function createCodexAppJob(mode, args, requestFingerprint, conversationId) {
         reviewText = item.review.slice(0, MAX_RESULT_CHARS);
       }
       if (!item?.id) return;
+      item = displayAsyncQuestion(item);
       if (item.type === "agentMessage" && typeof item.text === "string" && item.text) {
         const buckets = { final_answer: finalText, partial_answer: partialText, commentary: commentaryText };
         const bucket = Object.hasOwn(buckets, item.phase) ? buckets[item.phase] : otherText;
@@ -2214,6 +2307,7 @@ function createCodexAppJob(mode, args, requestFingerprint, conversationId) {
         if (result.thread?.status?.type === "active") throw new Error("This thread has an active turn. Wait for it to finish before resuming.");
         threadPolicy = checkedSandboxPolicy(result.sandbox, args.sandbox);
         workdir ??= result.cwd ?? result.thread?.cwd;
+        if (!job.draft && args.project_resolution) verifyProjectDirectory(args, result);
         if (job.draft) {
           verifyDraftSandbox(job.draft, result, threadPolicy);
           if (!job.ephemeral && !mutateBridgeState(s => {
@@ -2248,6 +2342,10 @@ function createCodexAppJob(mode, args, requestFingerprint, conversationId) {
       }
       const currentTurn = job.turnId && evTurnId === job.turnId && tid === job.threadId;
 
+      if (msg.method === "serverRequest/resolved") {
+        if (tid === job.threadId) inputs.resolved(msg.params.requestId);
+        return;
+      }
       if (msg.method === "account/rateLimits/updated") {
         const snapshot = msg.params?.rateLimits;
         if (snapshot) {
@@ -2433,6 +2531,16 @@ function createCodexAppJob(mode, args, requestFingerprint, conversationId) {
 
         // Both peers allocate IDs. Identify server requests by method before matching responses.
         if (msg.id !== undefined && typeof msg.method === "string") {
+          if (msg.method === "item/tool/requestUserInput") {
+            if (abortIntent || finalizationStarted) return;
+            const p = inputs.prepare(msg);
+            if (p && turnPending && !job.turnId) {
+              if (bufferedEvents.length < 256) bufferedEvents.push({ input: p });
+              else sendToAppServer({ id: msg.id, result: { answers: {} } });
+            } else if (p && !job.turnId) sendToAppServer({ id: msg.id, result: { answers: {} } });
+            else inputs.enqueue(p);
+            return;
+          }
           serverNotices.push(`Headless bridge declined or could not handle server request: ${msg.method}`);
           const reply = handleServerReverseRequest(msg.method);
           sendToAppServer({ id: msg.id, ...reply });
@@ -2457,16 +2565,7 @@ function createCodexAppJob(mode, args, requestFingerprint, conversationId) {
               .catch(() => {});
           }
           if (!initialThreadId) {
-            sendStartupRequest({
-              id: 2,
-              method: "thread/start",
-              params: stripUndefined({
-                ...threadOverrides,
-                developerInstructions: args.developer_instructions,
-                ephemeral: isEphemeral ? true : undefined,
-                threadSource: "user",
-              }),
-            });
+            void startThread().catch(err => failOrAbort(err));
           } else if (mode === "continue" && args.fork_policy === "force") {
             void handleConflict(true);
           } else resume();
@@ -2550,7 +2649,8 @@ function createCodexAppJob(mode, args, requestFingerprint, conversationId) {
           }
           notifyWaitersHandshake();
           for (const event of bufferedEvents.splice(0, bufferedEvents.length)) {
-            processNotification(event.msg, event.receivedAt);
+            if (event.input) inputs.enqueue(event.input);
+            else processNotification(event.msg, event.receivedAt);
           }
           return;
         }
@@ -2558,6 +2658,11 @@ function createCodexAppJob(mode, args, requestFingerprint, conversationId) {
         if (typeof msg.method === "string") {
           job.eventCount += 1;
           if (turnPending && !job.turnId) {
+            if (msg.method === "serverRequest/resolved" && msg.params?.threadId === job.threadId) {
+              const i = bufferedEvents.findIndex(e => e.input && e.input.rpcId === msg.params.requestId);
+              if (i >= 0) bufferedEvents.splice(i, 1);
+              return;
+            }
             const critical = ["turn/started","turn/completed","thread/tokenUsage/updated","item/completed","model/rerouted"].includes(msg.method);
             const transient = msg.method === "item/started" || msg.method === "turn/plan/updated" || PROGRESS_DELTA_TYPES.has(msg.method);
             if (critical || transient) {
@@ -2581,7 +2686,7 @@ function createCodexAppJob(mode, args, requestFingerprint, conversationId) {
     sendStartupRequest({
       id: 1,
       method: "initialize",
-      params: { clientInfo: CLIENT_INFO },
+      params: initializeParams,
     });
     scheduleDeadline();
   }
@@ -2599,6 +2704,8 @@ function jobSnapshot(job) {
     forked_from: job.forkedFrom, archive_status: job.archiveStatus, ephemeral: job.ephemeral,
     phase: job.phase, activity: job.lastActivity, elapsed_seconds: secondsSince(job.startedAt, job.finishedAt ?? performance.now()),
     timeout_kind: job.timeoutKind, notices: job.notices,
+    question_policy: job.questionPolicy, needs_input: job.phase === "waiting_input",
+    project_id: job.projectId, project_resolution: job.projectResolution, requested_relative_dir: job.requestedRelativeDir,
     ...(job.status === "locked" ? { turn_started: false, last_turn_id: job.lastTurnId,
       options: ["retry_same_thread", "fork_and_continue"] } : {}),
   };
@@ -2607,10 +2714,8 @@ function jobSnapshot(job) {
 function localSummaries() {
   return Array.from(new Set([...jobs.values(), ...reapingJobs.values()]), job => {
     const row = jobSnapshot(job);
-    const finished = job.finishedAt !== null ? job.wallStart + (job.finishedAt - job.startedAt) : null;
     return { ...row, phase: reapingJobs.has(job.jobId) ? "reaping" : job.phase,
-      started_at: job.wallStart, expires_at: finished === null
-        ? job.wallStart + (job.timeoutSeconds + 120) * 1000 : finished + RESULT_KEEP_ALIVE_MS };
+      started_at: job.wallStart, expires_at: job.expiresAt ?? job.wallStart + (job.timeoutSeconds + 120) * 1000 };
   });
 }
 
@@ -2631,9 +2736,14 @@ function formatJobListResponse() {
 }
 
 async function formatJobResponse(job, options = {}) {
-  const online = job.status === "running" && job.confirmed && !job.ephemeral && await isLiveSidecarRunning();
+  const online = job.status === "running" && job.confirmed && !job.ephemeral &&
+    (options.dispatch || job.phase !== "waiting_input") && await isLiveSidecarRunning();
   // The job can finish while the loopback check is pending. Take one snapshot afterwards.
   const data = jobSnapshot(job);
+  if (data.needs_input && (!job.conversationId || job.conversationId === options.conversationId)) {
+    data.pending_input = job.inputs.snapshot();
+    data.next_action = "answer";
+  }
   if (["locked","busy"].includes(job.status)) {
     const response = toolResult({ ...data, message: job.errorMessage });
     response.structuredContent.live_link = null;
@@ -2659,7 +2769,13 @@ function formatJobText(job, data, { forCancel = false, dispatch = false } = {}) 
     if (data.live_link) lines.push(`live_link: ${data.live_link}`);
     if (job.forkedFrom) lines.push(`forked_from: ${job.forkedFrom}`);
     lines.push(`status: ${data.status}`, `phase: ${job.phase}`);
-    if (dispatch && !Array.from(job.waiters).some(waiter => waiter.waitingForResult)) {
+    if (data.needs_input) {
+      lines.push("needs_input: true", "question_policy: " + job.questionPolicy);
+      if (data.pending_input) {
+        lines.push("pending_input: " + JSON.stringify(data.pending_input),
+          "next_action: Follow question_policy. Call codex_app_control(action=\"answer\", job_id, request_id, answers=[{question_id, values, source}]) or skip=true, then call codex_app_wait again.");
+      } else lines.push("Answer in the originating conversation.");
+    } else if (dispatch && !Array.from(job.waiters).some(waiter => waiter.waitingForResult)) {
       let nextAction = `Call codex_app_wait(job_id="${job.jobId}") once without wait_seconds.`;
       if (data.live_link) {
         nextAction = `Call codex_app_wait(job_id="${job.jobId}") once without wait_seconds. When it enters the background, end your turn (with no tool calls) and include [Codex Live](${data.live_link}) once in that final user-facing reply (not only before the tool call). Hold deep_link until completion or timeout unless requested.`;
@@ -2734,7 +2850,7 @@ function waitForJobWindow(
   isInitialLaunch,
   { cancelJobOnAbort = false } = {}
 ) {
-  if (job.status !== "running") {
+  if (job.status !== "running" || job.phase === "waiting_input") {
     return Promise.resolve({ cancelledByClient: false, job });
   }
   const handshakeOnly = isInitialLaunch && (waitSeconds == null || waitSeconds === 0);
@@ -2776,6 +2892,7 @@ function waitForJobWindow(
       abortWait: (reason, fromClientCancel = false) =>
         cleanup(true, reason, fromClientCancel),
       onDone: () => cleanup(false),
+      onInput: () => cleanup(false),
       onHandshake: handshakeOnly ? () => cleanup(false) : null,
     };
 
@@ -3006,7 +3123,7 @@ async function handleIncomingMessage(msg) {
           return;
         }
         if (action === "inspect") {
-          sendResult(id, await inspect(args));
+          sendResult(id, await inspect(args, conversationId));
           return;
         }
         if (action === "draft" || action === "revert") {
@@ -3036,7 +3153,12 @@ async function handleIncomingMessage(msg) {
             { cancelJobOnAbort: args.cancel_on_abort ?? (waitSeconds === null) }
           );
           if (!cancelledByClient) {
-            sendResult(id, await formatJobResponse(job));
+            const response = await formatJobResponse(job, { conversationId });
+            if (job.extendedRetention) {
+              scheduleResultCleanup(job);
+              feed.publish(true);
+            }
+            sendResult(id, response);
           }
           return;
         }
@@ -3044,15 +3166,25 @@ async function handleIncomingMessage(msg) {
         if (action === "control") {
           const job = resolveJobByArgs({ job_id: args.job_id });
           if (args.thread_id && args.thread_id !== job.threadId) throw new Error("Control thread does not match the current job thread.");
-          if (args.action === "steer") {
-            const status = job.status !== "running" ? { status: "already_finished" } : await job.steer(args.prompt);
-            sendResult(id, toolResult({ ...status, job_id: job.jobId }));
-            return;
+          switch (args.action) {
+            case "answer": {
+              if (job.conversationId && job.conversationId !== conversationId) throw new Error("Answer in the originating conversation.");
+              const status = job.inputs?.answer(args) ?? { status: "stale_request", job_status: job.status };
+              sendResult(id, toolResult({ ...status, job_id: job.jobId }));
+              return;
+            }
+            case "steer": {
+              const status = job.status !== "running" ? { status: "already_finished" } : await job.steer(args.prompt);
+              sendResult(id, toolResult({ ...status, job_id: job.jobId }));
+              return;
+            }
+            case "cancel":
+              if (job.status === "running") await job.cancel("Explicit cancellation request", "cancel");
+              if (job.status === "completed" && !job.notices.includes(COMPLETED_CANCEL_NOTICE)) job.notices.push(COMPLETED_CANCEL_NOTICE);
+              sendResult(id, await formatJobResponse(job, { forCancel: true }));
+              return;
+            default: throw new Error("Invalid control action.");
           }
-          if (job.status === "running") await job.cancel("Explicit cancellation request", "cancel");
-          if (job.status === "completed" && !job.notices.includes(COMPLETED_CANCEL_NOTICE)) job.notices.push(COMPLETED_CANCEL_NOTICE);
-          sendResult(id, await formatJobResponse(job, { forCancel: true }));
-          return;
         }
 
         // Only reuse a job when all execution arguments match.
@@ -3081,7 +3213,7 @@ async function handleIncomingMessage(msg) {
               { cancelJobOnAbort: false }
             );
             if (!cancelledByClient) {
-              sendResult(id, await formatJobResponse(existing, { dispatch: true }));
+              sendResult(id, await formatJobResponse(existing, { dispatch: true, conversationId }));
             }
             return;
           }
@@ -3103,6 +3235,16 @@ async function handleIncomingMessage(msg) {
         }
 
         checkImageFiles(args.images);
+        if (!args.thread_id && !args.ephemeral) {
+          const resolution = resolveProject(args);
+          if (resolution.status) {
+            sendResult(id, { ...toolResult(resolution), isError: false });
+            return;
+          }
+          Object.assign(args, resolution);
+        } else if (args.thread_id && args.cwd) {
+          checkedDirectory(args.cwd);
+        }
         const job = createCodexAppJob(action, args, fingerprint, conversationId);
         const waitSeconds = args.wait_seconds ?? null;
         const cancelJobOnAbort = args.wait_seconds === undefined;
@@ -3115,7 +3257,7 @@ async function handleIncomingMessage(msg) {
           { cancelJobOnAbort }
         );
         if (!cancelledByClient) {
-          sendResult(id, await formatJobResponse(job, { dispatch: true }));
+          sendResult(id, await formatJobResponse(job, { dispatch: true, conversationId }));
         }
       } catch (err) {
         const message = err instanceof Error ? err.message : String(err);

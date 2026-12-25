@@ -338,7 +338,7 @@ test("native pane registers token-protected POST handlers and honors etags witho
   ].join("\n"));
   fs.cpSync(live, path.join(dir, "sidecars/live"), { recursive: true });
   fs.mkdirSync(path.join(dir, "scripts/lib"), { recursive: true });
-  for (const file of ["common.mjs", "live-trace.mjs", "reverse-transcript.mjs"]) fs.copyFileSync(path.join(root, "scripts/lib", file), path.join(dir, "scripts/lib", file));
+  for (const file of ["common.mjs", "live-trace.mjs", "user-input.mjs", "reverse-transcript.mjs"]) fs.copyFileSync(path.join(root, "scripts/lib", file), path.join(dir, "scripts/lib", file));
   env.ANTIGRAVITY_SIDECAR_UI_TOKEN = "test";
   const run = spawnSync(process.execPath, ["sidecars/live/main.mjs"], { cwd: dir, env, encoding: "utf8", windowsHide: true });
   assert.equal(run.status, 0, run.stderr);
@@ -434,7 +434,7 @@ test("a replaced registration survives the old sidecar's exit, and no token prev
   ].join("\n"));
   fs.cpSync(path.join(root, "sidecars/live"), path.join(dir, "sidecars/live"), { recursive: true });
   fs.mkdirSync(path.join(dir, "scripts/lib"), { recursive: true });
-  for (const file of ["common.mjs", "live-trace.mjs", "reverse-transcript.mjs"]) {
+  for (const file of ["common.mjs", "live-trace.mjs", "user-input.mjs", "reverse-transcript.mjs"]) {
     fs.copyFileSync(path.join(root, "scripts/lib", file), path.join(dir, "scripts/lib", file));
   }
   const marker = env.CODEX_BRIDGE_LIVE_SIDECAR_FILE = path.join(dir, "custom.json");
@@ -684,7 +684,7 @@ test("dispatch metadata binds the task directly, ephemeral threads leave no live
   const pluginDataDir = f.env.PLUGIN_DATA, conversationId = "v1/team/worker/task";
   const { data } = await f.connect();
   const meta = { "com.google.antigravity/conversationId": conversationId };
-  const started = await data("start", { prompt: "sample", wait_seconds: 5 }, { meta });
+  const started = await data("start", { cwd: f.dir, prompt: "sample", wait_seconds: 5 }, { meta });
   const { thread_id, job_id } = started;
   const file = id => path.join(pluginDataDir, "live", id + ".json");
   const snapshot = () => readLiveSnapshot({ pluginDataDir, appDataDir: f.dir, conversationId });
@@ -693,7 +693,7 @@ test("dispatch metadata binds the task directly, ephemeral threads leave no live
   assert.equal(readJson(file(job_id)).thread_id, thread_id);
   const second = await data("continue", { thread_id, prompt: "follow up", wait_seconds: 5 }, { meta });
   const third = await data("continue", { thread_id, prompt: "third turn", wait_seconds: 5 }, { meta });
-  const unrelated = await data("start", { prompt: "other", wait_seconds: 5 });
+  const unrelated = await data("start", { cwd: f.dir, prompt: "other", wait_seconds: 5 });
   const numbered = snapshot();
   assert.deepEqual(numbered.jobs.map(j => [j.job_id, j.thread_turn]), [
     [third.job_id, 3], [second.job_id, 2], [job_id, 1], [unrelated.job_id, undefined],
@@ -713,7 +713,7 @@ test("dispatch metadata binds the task directly, ephemeral threads leave no live
   assert.equal(snapshot().job, null);
   f.env.MOCK_EPHEMERAL = "1";
   const service = await f.connect();
-  const result = await service.data("start", { prompt: "server ephemeral", wait_seconds: 5 });
+  const result = await service.data("start", { cwd: f.dir, prompt: "server ephemeral", wait_seconds: 5 });
   assert(result.ephemeral);
   assert(!fs.existsSync(file(result.job_id)));
 });
@@ -723,11 +723,11 @@ test("the bridge captures turn-only and revised replies, native reviews and fail
   const { data } = await f.connect();
   const read = job => readLiveSnapshot({ pluginDataDir: f.env.PLUGIN_DATA, jobId: job.job_id }).job.events
     .filter(e => e.type === "agentMessage").map(e => e.text);
-  const updated = await data("start", { prompt: "[revisions]", wait_seconds: 5 });
+  const updated = await data("start", { cwd: f.dir, prompt: "[revisions]", wait_seconds: 5 });
   assert.deepEqual(read(updated), ["Latest public reply", "Only at turn completion"]);
   const review = await data("review", { target: "uncommitted", cwd: f.dir, wait_seconds: 5 });
   assert.deepEqual(read(review), ["Mock response", "Native review result"]);
-  const failed = await data("start", { prompt: "[fail]", wait_seconds: 5 }, { error: true });
+  const failed = await data("start", { cwd: f.dir, prompt: "[fail]", wait_seconds: 5 }, { error: true });
   assert.deepEqual(read(failed), ["Working"]);
 });
 

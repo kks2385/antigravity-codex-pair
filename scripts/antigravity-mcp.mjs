@@ -77,7 +77,7 @@ async function handle({ id, method, params }) {
     ready = true;
     const v = params?.protocolVersion;
     return send({ protocolVersion: ["2025-11-25","2025-06-18","2025-03-26","2024-11-05"].includes(v) ? v : "2025-11-25",
-      capabilities: { tools: {} }, serverInfo: { name: "antigravity-bridge", version: "2.3.2" },
+      capabilities: { tools: {} }, serverInfo: { name: "antigravity-bridge", version: "2.4.0" },
       ...(suppressed ? {} : { instructions }) });
   }
   if (method === "ping") return send({});

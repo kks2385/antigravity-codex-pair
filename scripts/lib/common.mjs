@@ -2,6 +2,8 @@ import fs from "node:fs";
 import path from "node:path";
 import crypto from "node:crypto";
 import os from "node:os";
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
 import { fileURLToPath } from "node:url";
 
 export const pluginName = "codex-pair";
@@ -13,6 +15,16 @@ export const liveSidecarLink = "sidecar://" + pluginName + "/live/";
 export const daemonFile = path.resolve(process.env.CODEX_BRIDGE_REVERSE_DAEMON_FILE ||
   path.join(pluginData, "reverse-daemon.json"));
 export const conversationFile = path.join(path.dirname(daemonFile), "reverse-conversations.json");
+
+// Only pass bridge-built Codex links. The entire URL is one argument, never a shell command.
+export async function launchCodexUrl(url, timeout = 8000) {
+  const stub = process.env.CODEX_BRIDGE_OPENER_JS;
+  const [exe, ...args] = stub ? [process.execPath, path.resolve(stub), url]
+    : process.platform === "win32"
+      ? [path.join(process.env.SystemRoot, "System32", "rundll32.exe"), "url.dll,FileProtocolHandler", url]
+      : [process.platform === "darwin" ? "/usr/bin/open" : "xdg-open", url];
+  await promisify(execFile)(exe, args, { windowsHide: true, timeout, maxBuffer: 32768 });
+}
 
 export function dataPath(override, filename, fallback, dir = process.env.PLUGIN_DATA) {
   if (override) return path.resolve(override);

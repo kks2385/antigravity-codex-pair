@@ -7,7 +7,7 @@
 
 [English](README.md) · [推荐协作方式](examples/pm-codex-workflow.zh-CN.md) · [安装与升级](#安装与升级) · [版本下载](https://github.com/kks2385/antigravity-codex-pair/releases) · [更新记录](CHANGELOG.md) · [MITNC-1.0](LICENSE)
 
-> **Codex Pair**（`codex-pair` · v2.3.2）——连接 Antigravity 与 Codex 的双向协作桥：在 Antigravity 中委派任务，通过原生 **Codex Live** 侧栏只读追踪进展、运行中追加指令并在汇报阶段直达 Codex 桌面端，结合隔离 Git 草稿先审后写；也可在 Codex 中反向发起并续聊 Antigravity 桌面对话。
+> **Codex Pair**（`codex-pair` · v2.4.0）——连接 Antigravity 与 Codex 的双向协作桥：在 Antigravity 中委派任务，通过原生 **Codex Live** 侧栏只读追踪进展、运行中追加指令并在汇报阶段直达 Codex 桌面端，结合隔离 Git 草稿先审后写；也可在 Codex 中反向发起并续聊 Antigravity 桌面对话。
 
 ![Antigravity × Codex 搭档完整协作流程：口语化提需求、Antigravity 拆解派单、Codex Live 实时追踪与离线看板交付](https://raw.githubusercontent.com/kks2385/antigravity-codex-pair/main/docs/media/workflow-zh.png)
 
@@ -41,7 +41,7 @@
 
 ## 安装与升级
 
-升级前请先等待运行中的任务结束。如果你正在使用 v2.2.x，请先阅读下方的[迁移步骤](#从-v22x-升级)，再安装 v2.3.2。
+升级前请先等待运行中的任务结束。如果你正在使用 v2.2.x，请先阅读下方的[迁移步骤](#从-v22x-升级)，再安装 v2.4.0。
 
 **使用 Antigravity CLI 安装**时，可直接指定 GitHub 仓库地址。
 
@@ -71,14 +71,14 @@ script=$(curl -fsSL https://raw.githubusercontent.com/kks2385/antigravity-codex-
 
 | 用途 | PowerShell | macOS / Linux |
 |---|---|---|
-| 指定版本 | `-Version v2.3.2` | `--version v2.3.2` |
+| 指定版本 | `-Version v2.4.0` | `--version v2.4.0` |
 | 指定插件安装目录 | `-InstallDir 路径` | `--dir 路径` |
 | 使用本地 ZIP | `-ZipPath 文件路径` | `--zip 文件路径` |
 | 跳过版本检查和体检 | `-SkipDoctor` | `--skip-doctor` |
 
 离线测试时，可将环境变量 `CODEX_PAIR_RELEASES_API` 设为本地模拟服务的发布接口地址，例如 `http://127.0.0.1:8080/releases`。脚本会在地址末尾追加 `/latest` 或 `/tags/<版本标签>`。
 
-**手动安装**时，从 [GitHub Releases](https://github.com/kks2385/antigravity-codex-pair/releases) 下载 `codex-pair-2.3.2.zip`，解压到脚本默认使用的 `~/.gemini/config/plugins/codex-pair` 目录（Windows 为 `%USERPROFILE%\.gemini\config\plugins\codex-pair`），确保 `plugin.json` 直接位于该目录下。手动升级前请先备份旧版，完成后启用插件并重新加载 Antigravity。
+**手动安装**时，从 [GitHub Releases](https://github.com/kks2385/antigravity-codex-pair/releases) 下载 `codex-pair-2.4.0.zip`，解压到脚本默认使用的 `~/.gemini/config/plugins/codex-pair` 目录（Windows 为 `%USERPROFILE%\.gemini\config\plugins\codex-pair`），确保 `plugin.json` 直接位于该目录下。手动升级前请先备份旧版，完成后启用插件并重新加载 Antigravity。
 
 **运行 Codex Pair** 需要支持插件的 Antigravity 桌面端、Node.js 18 或更高版本（建议 20 以上），以及已在本机登录的 Codex CLI（`@openai/codex`）。隔离草稿需要 Git，控制台需要客户端支持 MCP Apps，从链接直接跳转线程需要 Codex 桌面应用已注册 URL 处理程序。
 
@@ -98,7 +98,7 @@ node scripts/codex-app-mcp.mjs --doctor --json
 
 1. 在旧版插件中应用或另存未合并的 Git 草稿。确认升级完成前，请保留旧版安装目录和数据目录。新版默认使用 `~/.gemini/antigravity/plugin_data/codex-pair`，不会自动导入旧版草稿和偏好设置。
 2. 如果已启用反向调用，请在旧版 `antigravity-codex-pair` 目录中运行 `node scripts/codex-app-mcp.mjs --disable-reverse`。新版会识别旧版的注册配置，并保留原文。
-3. 停用旧版插件，按上述任一方式安装 v2.3.2。在 **Customizations / Plugins** 中启用 `codex-pair`，重新加载 Antigravity，然后在新版控制台中检查偏好设置。
+3. 停用旧版插件，按上述任一方式安装 v2.4.0。在 **Customizations / Plugins** 中启用 `codex-pair`，重新加载 Antigravity，然后在新版控制台中检查偏好设置。
 4. 如需恢复反向调用，请在新版 `codex-pair` 目录中运行 `node scripts/codex-app-mcp.mjs --enable-reverse`，在 **Automations / Sidecars** 中启用 **Codex Reverse Bridge**，再重新加载 Codex。
 
 ### 从更早版本升级
@@ -122,7 +122,7 @@ node scripts/codex-app-mcp.mjs --doctor --json
 - **工作方式**：三张常显说明卡片直接对比——**任务选档**（新任务先选模型、速度和推理强度，完成后显示用量）、**默认标准**（沿用 Codex 默认设置，显示用量摘要）、**默认精简**（沿用 Codex 默认设置，隐藏用量摘要）。三项默认都开启**写入前确认**；单独勾选复选框后会自动匹配对应预设或显示“自定义”，切换预设时保留高级设置。
 - **运行中与最近任务**：面板可见且有活动任务时约每 2 秒自动刷新，空闲降频、隐藏暂停。支持**在 Codex 中打开**、**复制链接**（剪贴板不可用时提供可选中文本框）、普通任务中**追加指令**，以及两步确认**取消任务**。关闭面板不会中断运行中的任务；若侧栏由另一进程托管，仍可查看摘要，需要控制任务时回到发起任务的对话操作。
 - **草稿工作区**：汇总当前隔离草稿及变更文件数，支持查看完整差异、两步确认应用变更或丢弃草稿。
-- **高级设置**默认折叠。在**界面**中可统一设定控制台与 Codex Live 的显示语言（默认跟随宿主/系统，也可固定为简体中文或 English）以及 Codex Live 执行记录的排列顺序（默认正序最新在下，可选倒序最新在上）。在**输出与搜索**中可以调整推理摘要、回复详略和联网搜索，选择“沿用 Codex 默认”可清除对应设置。**协作与超时**提供会话占用处理方式、草稿工作区、超时和并发设置。**反向调用**提供注册开关和反向默认模型设置。
+- **高级设置**默认折叠。在**界面**中可统一设定控制台与 Codex Live 的显示语言（默认跟随宿主/系统，也可固定为简体中文或 English）以及 Codex Live 执行记录的排列顺序（默认正序最新在下，可选倒序最新在上）。在**输出与搜索**中可以调整推理摘要、回复详略和联网搜索，选择“沿用 Codex 默认”可清除对应设置。**协作与超时**提供提问处理、会话占用处理方式、草稿工作区、超时和并发设置。**反向调用**提供注册开关和反向默认模型设置。
 
 在**协作与超时**中，点击**保存超时设置**可同时保存总超时、空闲超时和最大并发任务数。每个桥接进程默认最多同时运行 10 个任务。可将 `advanced.max_concurrent_tasks` 设为 1 至 20 的整数。调低上限后，已启动的任务会继续运行。
 
@@ -133,6 +133,49 @@ node scripts/codex-app-mcp.mjs --doctor --json
 每条回复和原生代码审查结果最多显示 200,000 个字符。每项任务最多保留 500 条执行记录，正文和输出合计上限为 4 MiB。脱敏或达到上述限制后，侧栏显示的内容可能缩短。完整回复可在 Codex 桌面端查看。要查看草稿，请先在控制台点击**查看差异**保存预览，再在侧栏展开**草稿差异**。侧栏此时才读取补丁的前 64 KiB，脱敏后显示，磁盘上的原补丁保持不变。
 
 ---
+
+## 共享项目工作区
+
+建议在 Antigravity 与 Codex 桌面端打开**同一个项目根目录**。新建持久任务或审查线程时，传入真实工作目录的绝对路径 `cwd`。用 `codex_app_inspect(action="projects", cwd=..., limit=20)` 可以查看本机项目和根目录，匹配项排在前面。
+
+- 默认的 `project_policy="auto"` 会将已登记项目下的子目录对齐到项目根目录。桥接程序在新线程的开发者指令末尾注明你最初指定的子目录，并在回执中返回 `project_resolution="snapped_to_project_root"` 和 `requested_relative_dir`。支持项目接口时，还会向 Codex 传入核实过的项目 ID。
+- 对齐后，命令的相对路径和工作区写入范围都以项目根目录为准。若只想在子包内运行命令，传入 `project_policy="use_cwd"` 保留指定目录。可以同时指定 `project_id`。部分桌面端版本仍按目录分组，此时子包线程可能单独显示。
+- 未指定目录、没有匹配的项目、匹配有歧义、跨越内层 Git 仓库或项目库读取失败时，桥接程序会在派单前返回 `project_confirmation_needed`。仅安装 CLI 且确认没有已登记项目时，普通目录可直接使用。桥接程序拒绝外部传入的临时目录及插件、Codex 内部目录。
+- 若明确选择“本次不设项目”，传入 `project_policy="none"`。任务使用 `PLUGIN_DATA/standalone` 下的空目录，只读执行，不指定项目 ID。写入、隔离草稿和代码审查需要真实工作目录。新建草稿线程在独立副本内执行，桥接程序在发出任务前核对目录和沙箱权限。
+
+### 怎样选择项目
+
+| 场景 | 确认卡片上的选择 |
+|---|---|
+| 已指定工作目录 | 若 `can_create_project=true`，首选“（推荐）在 Codex 新建项目「目录名」”。也可归入列出的已有项目，改用该项目的根目录和 `project_id`，或选择“不建项目，仅在当前目录执行”并使用 `use_cwd`。 |
+| 未指定工作目录 | 选择已有项目。独立只读对话还可选择“本次不设项目”并使用 `none`。 |
+| 对话绑定多个文件夹 | 目标明确时直接使用该目录。否则先从绑定的文件夹中选定主目录，再决定新建项目还是归入已有项目。 |
+| 在“其他”中输入名称或完整路径 | 输入“磁浮梁”等简称时，主 Agent 调用 `codex_app_inspect(action="projects", search="磁浮梁")`，在全部项目名和根路径中查找包含该词的项目，不区分大小写。多个匹配项由你选择。新名称未匹配时会追问存放路径。输入绝对路径可直接建项或复用已有项目。 |
+
+确认新建后，主 Agent 传入 `project_policy="create_project"` 和绝对路径 `cwd`，省略 `project_id`，使用持久线程。直接父目录必须存在，桥接程序只会按需新建最后一级文件夹。不能将文件系统根目录、用户主目录、主目录下的桌面、下载、文档文件夹本身，或已包含其他登记项目的上级目录建为一个项目。已有根目录直接复用，普通子目录仍对齐到父项目。独立的嵌套 Git 仓库可以单独建项。
+
+首次建项会通过官方深链 `codex://threads/new?path=...` 唤起一次 Codex 桌面端。桌面端登记项目时会自动归入该目录下此前未分组的会话。桥接程序最多等待 10 秒，确认登记后返回 `project_resolution="created_project"`，并向服务端核实项目 ID。若无法唤起桌面端或登记尚未确认，任务会先在指定目录运行，回执中显示 `create_project_pending` 和提示。若桌面端弹出文件夹信任请求，请在那里确认。
+
+## 处理 Codex 的中途提问
+
+在控制台的**高级设置 → 协作与超时 → 提问处理**中选择策略。切换工作方式会保留这项偏好，已启动的任务沿用启动时的策略。
+
+| 策略 | 处理方式 |
+|---|---|
+| 总是问我 `ask_user`（默认） | Antigravity 在原对话中展示问题和选项，由你回答。 |
+| Gemini 先分流 `agent_triage` | Gemini 根据已有上下文和仓库事实回答已明确的问题，请你确认尚未明确的偏好和方案取舍。 |
+| 全由 Gemini 决断 `agent_auto` | Gemini 在已授权范围内自行回答，不弹出提问卡片。 |
+| 禁止 GPT 提问 `off` | 关闭提问工具。原生审查始终采用此设置。 |
+
+**每组问题最多等待 5 分钟。** 超时后桥接程序自动提交空答案，Codex 可继续执行。等待期间暂停空闲计时，总时限仍然有效。此时可以取消任务，处理完问题后可继续追加指令。Codex Live 只读展示经过脱敏的问题、回答和来源，每条回答最多显示 240 个字符。只要有一道题标为敏感，桥接程序就跳过整组，记录固定提示。请勿在普通回答里输入密码或密钥。
+
+直接使用 MCP 时，若返回 `needs_input=true`，请读取 `pending_input`。即使 `is_blocking=false`，也要按 `question_policy` 处理。下面的示例提交一组只有一道题的回答。
+
+```json
+{"action":"answer","job_id":"<job_id>","request_id":"<pending_input.request_id>","answers":[{"question_id":"path","values":["unit"],"source":"user"}]}
+```
+
+调用 `codex_app_control` 时，每题提交一项。用 `source` 标明回答来源，`user` 表示用户确认，`context` 表示 Gemini 根据上下文回答，`agent` 表示 Gemini 自主决定。整组跳过时省略 `answers` 并传入 `skip=true`。提交后对同一任务再调用一次 `codex_app_wait`。旧卡片返回 `auto_continued_on_timeout` 或 `stale_request` 时直接查询当前状态或结果，避免重复提交。
 
 ## 隔离 Git 草稿
 
@@ -239,12 +282,12 @@ node scripts/codex-app-mcp.mjs --doctor --json
 |---|---|
 | `codex_app_start` | 发起新 Codex 任务（支持 `prompt`、`cwd`、`title`、`ephemeral`、`images` 等）。 |
 | `codex_app_continue` | 续聊指定 `thread_id`，自动继承其草稿绑定。 |
-| `codex_app_wait` | 后台等待 `job_id` 直至结束并回收完整结果。 |
-| `codex_app_control` | 用 `steer` 向运行中的普通任务追加指令，或用 `cancel` 取消任务。若追加指令返回 `uncertain`，请先核实任务进展，避免重复发送。 |
+| `codex_app_wait` | 后台等待任务提问或结束，任务结束时返回完整结果。 |
+| `codex_app_control` | 用 `answer` 回答或跳过问题，用 `steer` 向运行中的普通任务追加指令，或用 `cancel` 取消任务。若追加指令返回 `uncertain`，请先核实任务进展，避免重复发送。 |
 | `codex_app_review` | 在独立上下文中发起原生代码审查（`uncommitted`、`base_branch`、`commit`、`custom`）。 |
 | `codex_app_revert` | 两步预览（`preview`）并确认（`confirm` + `target_turn_id`）撤回最近一轮对话。**只改对话历史，磁盘文件不变。** |
 | `codex_app_draft` | 管理隔离草稿（`list`、`diff`、`apply`、`discard`）。 |
-| `codex_app_inspect` | 前台查询 `jobs`、`doctor`、`reverse_status`、`reverse_models`、`models`、`rate_limits`、`threads`、`thread_read`。 |
+| `codex_app_inspect` | 前台查询 `projects`、`jobs`、`doctor`、`reverse_status`、`reverse_models`、`models`、`rate_limits`、`threads`、`thread_read`。 |
 | `codex_app_preferences` | 读写或重置本地偏好，启用或停用反向桥接注册。 |
 
 默认权限固定为 `sandbox="read-only"` 与 `approval_policy="never"`，无头桥接会拒绝交互式审批请求；允许修改文件必须显式传入 `sandbox="workspace-write"`（关闭界面上的“写入前确认”不会放宽沙箱权限）。
@@ -252,7 +295,7 @@ node scripts/codex-app-mcp.mjs --doctor --json
 ### 运行机制与协议细节
 
 - **前台握手与后台等待**。调用 `start`、`continue`、`review` 时省略 `wait_seconds`，前台最多等待 15 秒。如果线程尚未确认，代理会按任务编号调用一次 `codex_app_inspect(action="jobs", job_id=…)`。对于已确认且仍在运行的持久任务，包括分叉后的任务，桥接程序会在生成回执时检查本机侧栏；代理先发起一次不限时的 `codex_app_wait(job_id=…)`，待其转入后台等待后，在无工具调用的最终可见回复中展示一次 [Codex Live](sidecar://codex-pair/live/) 入口（当回执 `live_link` 非空时）。为避免提前占用写入锁，除非用户要求，代理会在任务完成或超时汇报时再提供桌面端 `deep_link`。
-- 每项活动任务只调用一次不限时的 `codex_app_wait(job_id=…)`。首个不限时等待请求默认拥有取消权。只查看进度时，可使用 `inspect` 或设置 `cancel_on_abort=false`。同一进程内重试时，使用相同的 `client_request_key` 和执行参数即可找回原任务。默认总超时为 43,200 秒（可设 10–43,200 秒），空闲超时为 1,200 秒（可设 60–7,200 秒）。追加指令不延长总时限。
+- 同一任务同时只保留一个不限时的 `codex_app_wait(job_id=…)`，每次处理完提问后重新等待。首个不限时等待请求默认拥有取消权。只查看进度时，可使用 `inspect` 或设置 `cancel_on_abort=false`。同一进程内重试时，使用相同的 `client_request_key` 和执行参数即可找回原任务。默认总超时为 43,200 秒（可设 10–43,200 秒），空闲超时为 1,200 秒（可设 60–7,200 秒）。追加指令不延长总时限。
 - **写锁冲突与延迟归档**：返回 `locked` 表示本轮尚未启动（桌面端切换标签后仍可能短时占锁）。默认先询问用户选择**重试原对话**（`fork_policy="never"`）或**创建分支并继续**（`fork_policy="force"` 并带 `last_turn_id`）；也可在偏好中设为 `auto_fork_and_archive` 或 `never_fork`（旧参数 `fork_on_lock` 仍可单独兼容）。派生成功后会自动尝试归档由桥接创建的原线程；若暂时受阻，在后续任务结束且原线程空闲未变时自动重试（打开控制台不触发归档）。返回 `busy` 表示已有活动任务或清理流程占用该线程。
 - **反向回执与续聊细节**：`antigravity_wait` 返回工作区归属字段（`conversation_scope`、`project_id`、`project_matched`、`project_resolution`）以及模型回执字段（`model_requested`、`model_reported`、`models_observed`、`model_source`、`effort_source`、`model_match`、`model_match_status`：`exact / mismatch / auto_routed / unreported`）。即使长回复正文从完整日志补回，`usage` 仍仅统计最终回复步骤的有效 `input_tokens`、`cache_read_tokens` 和 `output_tokens`；正文超 200,000 字符时返回 `reply_truncated: true`。上一条续聊送达不确定时，下次续聊会先核对桌面端状态与日志，无法确认完成时返回 `busy` 而绝不自动重发。`antigravity_control(action="cancel")` 仅停止桥接等待，已在桌面端运行的任务需在 Antigravity 内手动停止。
 - **反向注册命令行（可选）**：在已安装插件目录中也可直接执行以下命令（停用边车服务需在桌面端单独操作）：
@@ -271,7 +314,7 @@ node scripts/codex-app-mcp.mjs --disable-reverse
 
 - **妥善保管 `PLUGIN_DATA`**：存放偏好设置、线程归属、`reverse-catalog.json`、`reverse-models.json`、草稿仓库与恢复副本、反向会话元数据以及含本机令牌的连接文件。跨进程共享的 `jobs-snapshot.json` 仅保留有限摘要（标题、活动状态、任务 ID、所属进程号），不保存提示词、回复正文或请求键。
 - **Codex Live 历史记录**。已结束的任务自结束时起保留 3 天（72 小时），所有对话合计最多保留最近结束的 20 条。启动中和运行中的任务不计入上限。达到任一限制后，较早的记录会从侧栏消失，桥接程序在写入或清理时删除 `PLUGIN_DATA/live/` 中的对应文件。记录可能包含脱敏后的指令、回复和命令输出末尾的片段。请避免在任务和命令中包含敏感信息。
-- **结果保留与重启恢复**：已结束任务在原进程中默认保留 30 分钟；桥接重启后可用 `codex_app_inspect(action="thread_read")` 找回持久线程历史，追加指令与取消需要原进程仍在运行。
+- **结果保留与重启恢复**：已结束任务在原进程中默认保留 30 分钟。若曾因提问超时自动继续，且任务成功或失败时没有等待者领取结果，原进程会保留结果及用量回执 12 小时。首次通过 `codex_app_wait` 领取后恢复默认保留周期。桥接重启后可用 `codex_app_inspect(action="thread_read")` 找回持久线程历史，追加指令与取消需要原进程仍在运行。
 - **常见问题**：找不到控制台请检查插件是否启用及客户端是否支持 MCP Apps；链接无法拉起桌面端请复制链接并检查 Codex Desktop 的 URL 处理程序注册；反向连接失败请核对 **Codex Reverse Bridge** 边车状态与项目登记目录。
 
 ---
@@ -285,7 +328,8 @@ node --test
 node scripts/pack-release.mjs --check
 ```
 
-- **发行包校验**：重新读取 `dist/codex-pair-2.3.2.zip`，核对 30 个运行时文件清单、解压内容、CRC32、JSON 清单与隐私规则（自动排除测试、安装脚本、巡检脚本、打包脚本与本地状态）。
+- 在打包命令后加上 `--dry-run`，即可在内存中完成校验，不生成压缩包。
+- **发行包校验**：重新读取 `dist/codex-pair-2.4.0.zip`，按打包清单核对运行时文件、解压内容、CRC32、JSON 清单与隐私规则（自动排除测试、安装脚本、巡检脚本、打包脚本与本地状态）。
 - **模型目录定期巡检**：仓库内置 GitHub Actions 工作流于每周一、周四 UTC 02:17（北京时间 10:17）自动巡检四个官方公开数据源（也支持手动触发），有变化时只维护同一条带固定标记的审核 Issue，由维护者核对更新 `catalog/reverse-models.json` 并递增 `revision`。源码目录可执行 `node scripts/check-reverse-models.mjs` 查看只读巡检报告。
 
 另见：[Antigravity × Codex 推荐协作方式](examples/pm-codex-workflow.zh-CN.md) · [代理内置规则](rules/AGENTS.md)

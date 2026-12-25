@@ -728,3 +728,24 @@ test("stable event sequences retain nested folds and scroll positions across evi
   await h.last().respond(show());
   assert.deepEqual(outputs().map(el => el.scrollTop), [30, 200]);
 });
+
+test("waiting badges and read-only question cards use plain text for questions and attributed answers", async () => {
+  const h = pane();
+  const q = { ...job("task", [event(1, "question", "[Link](https://example.com)", { status: "running" })]), phase: "waiting_input" };
+  await h.last().respond(snapshot(q, { jobs: [q, job("other")] }));
+  assert.equal(h.get("status").textContent, "等待确认问题");
+  assert.match(h.get("jobs").textContent, /等待确认问题/);
+  assert.match(h.events.textContent, /Link.*example.com/);
+  const roles = { user: "用户确认", context: "Gemini 依据上下文回答", agent: "Gemini 自主决定" };
+  const answers = Object.keys(roles).map((source, i) => event(i + 1, "question", "Choose", {
+    status: "answered", source, answer: "<img src=x> [answer](https://example.org)" }));
+  await refresh(h, snapshot(job("task", [...answers, event(4, "question", "Later", { status: "auto_continued_timeout" }),
+    event(5, "question", "Skip", { status: "skipped" })])));
+  for (const label of [...Object.values(roles), "超时未答自动放行", "已跳过", "<img src=x>", "https://example.org"]) {
+    assert(h.events.textContent.includes(label), label);
+  }
+  assert.equal(h.events.byClass("question-card").length, 5);
+  for (const card of h.events.byClass("question-card")) {
+    assert(card.children.every(child => ["div", "small"].includes(child.tag) && !child.children.length));
+  }
+});

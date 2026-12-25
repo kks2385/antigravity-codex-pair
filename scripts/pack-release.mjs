@@ -7,11 +7,11 @@ import { fileURLToPath } from "node:url";
 import { deflateRawSync, inflateRawSync } from "node:zlib";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
-const files = [
+export const files = [
   "plugin.json", "mcp_config.json", "README.md", "README.zh-CN.md", "CHANGELOG.md", "LICENSE",
   "assets/logo.svg", "assets/console.html", "catalog/reverse-models.json", "rules/AGENTS.md", "scripts/codex-app-mcp.mjs",
   "scripts/antigravity-mcp.mjs", "scripts/lib/common.mjs", "scripts/lib/console.mjs", "scripts/lib/job-snapshots.mjs",
-  "scripts/lib/history.mjs", "scripts/lib/drafts.mjs", "scripts/lib/live-trace.mjs",
+  "scripts/lib/user-input.mjs", "scripts/lib/codex-projects.mjs", "scripts/lib/history.mjs", "scripts/lib/drafts.mjs", "scripts/lib/live-trace.mjs",
   "scripts/lib/reverse-projects.mjs", "scripts/lib/reverse-transcript.mjs", "scripts/lib/reverse-models.mjs",
   "scripts/lib/reverse-client.mjs", "scripts/lib/registration.mjs", "sidecars/reverse/sidecar.json", "sidecars/reverse/main.mjs",
   "sidecars/live/sidecar.json", "sidecars/live/main.mjs", "sidecars/live/index.html",
@@ -132,8 +132,9 @@ function checkZip(zip, entries) {
 
 function main() {
   const args = process.argv.slice(2);
-  const check = args.length === 1 && args[0] === "--check";
-  if (args.length && !check) throw new Error("Usage: node scripts/pack-release.mjs [--check]");
+  const dryRun = args.includes("--dry-run");
+  const check = dryRun || args.includes("--check");
+  if (args.some(arg => !["--check", "--dry-run"].includes(arg))) throw new Error("Usage: node scripts/pack-release.mjs [--check] [--dry-run]");
   const entries = new Map();
   for (const name of files) {
     const file = path.join(root, name);
@@ -166,11 +167,16 @@ function main() {
       assert(entries.get(script).includes('version: "' + version + '"'), "Bridge version mismatch: " + script);
     }
   }
+  const zip = buildZip(entries);
+  if (dryRun) {
+    checkZip(zip, entries);
+    console.log(`Verified ${name}-${version}.zip in memory (${entries.size} files, ${zip.length} bytes). No archive written.`);
+    return;
+  }
   const dist = path.join(root, "dist");
   fs.mkdirSync(dist, { recursive: true });
   assert(fs.lstatSync(dist).isDirectory(), "dist must be a local directory");
   const output = path.join(dist, `${name}-${version}.zip`);
-  const zip = buildZip(entries);
   const temp = fs.mkdtempSync(path.join(dist, ".pack-"));
   const file = path.join(temp, "release.zip");
   try {
@@ -186,9 +192,11 @@ function main() {
   if (check) console.log("Verified ZIP directory, exclusions, decompression, CRC32, source contents, README images, JSON manifests and privacy checks.");
 }
 
-try {
-  main();
-} catch (err) {
-  console.error("Release packaging failed:", err.message);
-  process.exitCode = 1;
+if (process.argv[1] && !path.relative(process.argv[1], fileURLToPath(import.meta.url))) {
+  try {
+    main();
+  } catch (err) {
+    console.error("Release packaging failed:", err.message);
+    process.exitCode = 1;
+  }
 }

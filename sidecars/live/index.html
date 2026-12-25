@@ -101,7 +101,8 @@ header .row { flex-wrap: nowrap }
 .status { display: inline-flex; gap: 7px; align-items: center; font-size: 12px; font-weight: 550 }
 .status::before { content: ""; background: currentColor; width: 7px; height: 7px; border-radius: 50% }
 .running,.starting,.inProgress { color: var(--primary) }
-.running::before,.starting::before { animation: pulse 2.6s ease-in-out infinite }
+.waiting_input { color: var(--warn) }
+.running::before,.starting::before,.waiting_input::before { animation: pulse 2.6s ease-in-out infinite }
 .completed { color: var(--ok) }
 .failed,.declined,.interrupted { color: var(--danger) }
 #usage { font-size: 11.5px; color: var(--muted); font-variant-numeric: tabular-nums }
@@ -177,11 +178,17 @@ pre {
   background: var(--tint); border: 1px solid color-mix(in srgb, var(--accent) 20%, var(--border));
   font-size: 12.5px; line-height: 1.6; white-space: pre-wrap;
 }
-.steer-card {
+.question-card { white-space: pre-wrap; overflow-wrap: anywhere }
+.question-card small { display: block; color: var(--ok); margin-top: 6px }
+.question-card, .steer-card {
   margin-top: 5px; padding: 8px 11px; border-radius: 9px;
   background: var(--fresh); border: 1px solid color-mix(in srgb, var(--ok) 22%, var(--border));
   font-size: 12.5px; line-height: 1.55; white-space: pre-wrap;
 }
+.question-card.waiting { background: var(--sand); border-color: color-mix(in srgb, var(--warn) 26%, var(--border)) }
+.question-card.waiting small { color: var(--warn) }
+.question-card.muted-card { background: var(--well); border-color: var(--border) }
+.question-card.muted-card small { color: var(--muted) }
 details.fold {
   margin-top: 5px; padding: 6px 10px; border-radius: 8px;
   background: var(--well); border: 1px solid var(--border); box-shadow: none;
@@ -390,6 +397,11 @@ const words = {
   reasoning: ["Reasoning summary", "推理摘要"], thinking: ["Thinking…", "正在思考…"],
   commandExecution: ["Command", "执行命令"], cmdRan: ["Ran", "已运行"],
   cmdRunning: ["Running command…", "正在运行命令…"], editFile: ["Edited", "修改了"],
+  question: ["Codex question", "Codex 提问"], waiting_input: ["Waiting for answers", "等待确认问题"],
+  user: ["Confirmed by user", "用户确认"], context: ["Gemini answered from context", "Gemini 依据上下文回答"],
+  agent: ["Gemini decided", "Gemini 自主决定"], skipped: ["Skipped", "已跳过"],
+  auto_continued_timeout: ["Timed out after 5 minutes. Codex continued automatically.", "超时未答自动放行 · 等待超 5 分钟未作答，已自动放行继续执行"],
+  withdrawn: ["Withdrawn", "问题已撤回"],
   agentMessage: ["Response", "回复"], fileChange: ["File edit", "文件修改"], steer: ["Steering", "追加指令"],
   commentary: ["Progress note", "过程说明"], partial_answer: ["Partial reply", "阶段回复"],
   final_answer: ["Final response", "最终回复"], reviewResult: ["Review", "评审结果"],
@@ -409,6 +421,7 @@ function context() {
 }
 let zh = resolveZh(null);
 const tr = key => words[key]?.[zh ? 1 : 0] ?? key;
+const jobState = job => active(job) && ["stopping", "finalizing", "waiting_input"].includes(job.phase) ? job.phase : job.status;
 const active = job => ["running", "starting"].includes(job.status);
 const paths = {
   activity: "M2 12h5l3-8 4 16 3-8h5", folder: "M3 6a2 2 0 0 1 2-2h5l2 3h7a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z",
@@ -418,6 +431,7 @@ const paths = {
   prompt: "M4 6a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-6l-4 4v-4H6a2 2 0 0 1-2-2Z M8 9h8m-8 4h5",
   reasoning: "M9 17c0-4-4-4-4-9a7 7 0 0 1 14 0c0 5-4 5-4 9Z M10 21h4 M12 17v-6l-2-2m2 2 2-2",
   commandExecution: "m4 6 6 6-6 6m9 0h7", fileChange: "M14 3H5v18h14V8Z M14 3v5h5 M9 13h6m-6 4h4",
+  question: "M9 8a3 3 0 1 1 4.5 2.6Q12 11.5 12 14m0 3v1",
   agentMessage: "M5 4h14a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H9l-5 3V6a2 2 0 0 1 1-2Z M8 9h9m-9 4h6",
   steer: "M3 4l18 8-18 8 3-8Z M6 12h15", plan: "m3 6 2 2 3-4m3 2h9M4 13h2m5 0h9M4 19h2m5 0h9",
   diff: "M4 4h16v16H4Z M12 4v16 M6.5 12h3m5 0h3m-1.5-1.5v3",
@@ -585,11 +599,11 @@ function renderTask({ job, jobs, draft }) {
   if (!select.hidden) {
     const others = jobs.filter(j => !j.current_conversation);
     const grouped = others.length > 0 && others[0].current_conversation === false;
-    const labels = jobs.map(j => [j.job_id, title(j) + " · " + tr(j.status), !!j.current_conversation]);
+    const labels = jobs.map(j => [j.job_id, title(j) + " · " + tr(jobState(j)), !!j.current_conversation]);
     const key = JSON.stringify([zh, grouped, labels]);
     if (key !== select.dataset.key) {
       select.dataset.key = key;
-      const makeOption = j => new Option(title(j) + " · " + tr(j.status), j.job_id);
+      const makeOption = j => new Option(title(j) + " · " + tr(jobState(j)), j.job_id);
       const follow = new Option(tr("follow"), "");
       if (grouped) {
         const gMine = node("optgroup"), gOther = node("optgroup");
@@ -606,8 +620,8 @@ function renderTask({ job, jobs, draft }) {
   }
   $("folder").textContent = draft?.source_name || job.cwd_name || "";
   $("project").hidden = !$("folder").textContent;
-  $("status").className = "status " + job.status;
-  $("status").textContent = tr(active(job) && ["stopping", "finalizing"].includes(job.phase) ? job.phase : job.status);
+  $("status").className = "status " + jobState(job);
+  $("status").textContent = tr(jobState(job));
   tick(job);
   const usage = job.usage;
   $("usage").hidden = usage?.totalTokens == null;
@@ -784,7 +798,7 @@ function eventRow(event, job, final = false) {
   const mark = node("span", null, "symbol " + (current ? "current" : event.type));
   mark.append(icon(event.type));
   head.append(node("strong", eventLabel(event, final)));
-  if (current || !["running", "completed"].includes(event.status)) {
+  if (event.type !== "question" && (current || !["running", "completed"].includes(event.status))) {
     head.append(node("small", tr(event.status), event.status));
   }
   if (event.at) head.append(node("time", clockTime(event.at)));
@@ -808,6 +822,14 @@ function eventRow(event, job, final = false) {
     } else {
       card.append(markdown(event.text));
     }
+    body.append(card);
+  } else if (event.type === "question") {
+    const tone = event.status === "answered" ? "" : (current || event.status === "running" ? " waiting" : " muted-card");
+    const card = node("div", null, "question-card" + tone);
+    card.append(node("div", event.text));
+    const label = event.source || (current ? "waiting_input" : event.status);
+    card.append(node("small", tr(label)));
+    if (event.answer) card.append(node("div", event.answer));
     body.append(card);
   } else if (event.type === "steer") {
     const text = event.text && event.text !== "Steering applied" ? event.text : "";

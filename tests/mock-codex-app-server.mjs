@@ -69,10 +69,31 @@ function serve() {
     active = null;
   }
 
+  function question(id) {
+    const questions = [{ id: "path", header: "Location", question: "Where should auth token tests go?", isOther: true,
+      isSecret: false, options: [{ label: "unit", description: "Fast tests" }, { label: "integration", description: "Server tests" }] }];
+    if (active.prompt.includes("[secret]")) {
+      questions[0].question = "Do not forward this public sibling";
+      questions.push({ id: "private", isSecret: true, question: "Never expose this password prompt" });
+    } else if (active.prompt.includes("[pair]")) {
+      questions.push({ id: "name", isSecret: false, question: "Choose a test name", options: null });
+    }
+    active.requests.add(id);
+    send({ id, method: "item/tool/requestUserInput", params: { threadId: active.threadId, turnId: active.id,
+      itemId: "input-" + id, isBlocking: id !== 3, questions } });
+  }
+
+  function withdraw(id) {
+    active.requests.delete(id);
+    notify("serverRequest/resolved", { threadId: active.threadId, requestId: id });
+  }
+
   function startTurn(params, reply) {
     active = { id: "turn-" + process.pid, threadId: params.threadId };
     active.review = !!params.target;
     const prompt = params.target ? (env.MOCK_REVIEW_PROMPT || "[slow]") : params.input[0].text;
+    active.prompt = prompt;
+    active.requests = new Set();
     active.revisions = prompt.includes("[revisions]");
     if (prompt.includes("[edit-draft]")) {
       if (!currentCwd || !currentCwd.startsWith(env.PLUGIN_DATA) || !currentCwd.includes("drafts")) throw new Error("Unexpected edit target");
@@ -85,6 +106,10 @@ function serve() {
     activity("turn/started", { turn });
     if (prompt.includes("[trace]")) {
       activity("turn/plan/updated", { plan: [{ step: "Check changes", status: "inProgress" }] });
+    }
+    if (prompt.includes("[early]")) {
+      question(3);
+      if (prompt.includes("[withdraw]")) withdraw(3);
     }
     reply({ turn, reviewThreadId: active.review ? active.threadId : undefined });
     if (prompt.includes("[trace]")) {
@@ -112,7 +137,22 @@ function serve() {
     activity("item/agentMessage/delta", { itemId: "answer", delta: "Working" });
     activity("thread/tokenUsage/updated", { tokenUsage: { last: tokens, total: tokens, modelContextWindow: 64000 } });
     notify("account/rateLimits/updated", { rateLimits });
-    if (prompt.includes("[repeat-plan]")) {
+    if (prompt.includes("[async]")) {
+      activity("item/completed", { item: { id: "advisory", type: "agentMessage", delivery: "async", text: "",
+        phase: "final_answer", questions: [{ title: "Choose a folder", options: ["src", "lib"] }] } });
+      complete("completed");
+    } else if (prompt.includes("[question]")) {
+      const ask = () => {
+        if (!prompt.includes("[early]")) question(3);
+        if (prompt.includes("[queue]")) question("second");
+        if (prompt.includes("[withdraw]")) {
+          if (!prompt.includes("[early]")) withdraw(3);
+          if (!active.requests.size) complete("completed", "Question withdrawn");
+        } else if (prompt.includes("[end]")) complete("completed", "Server ended the turn");
+      };
+      if (prompt.includes("[defer]")) timer = setTimeout(ask, 250);
+      else ask();
+    } else if (prompt.includes("[repeat-plan]")) {
       const notifyPlan = () => activity("turn/plan/updated", { plan: [{ step: "Same plan", status: "inProgress" }] });
       notifyPlan();
       timer = setInterval(notifyPlan, 5000);
@@ -129,6 +169,15 @@ function serve() {
   }
 
   function dispatch({ id, method, params = {}, result }) {
+    if (!method && active?.requests.has(id)) {
+      record("question/response", { id, result });
+      withdraw(id);
+      if (active.prompt.includes("[next]") && id === 3) question("second");
+      if (!active.requests.size && !active.prompt.includes("[hold]")) {
+        complete(active.prompt.includes("[fail]") ? "failed" : "completed", "Resumed after question");
+      }
+      return;
+    }
     if (!method && approvalId != null && id === approvalId) {
       record("approval/response", result);
       approvalId = null;
@@ -150,6 +199,7 @@ function serve() {
     }
     if (!initialized) return fail("Missing initialized notification");
     switch (method) {
+      case "project/list": return reply({ data: JSON.parse(env.MOCK_PROJECTS || "[]"), nextCursor: null });
       case "config/read": return reply({ config });
       case "model/list": {
         const second = params.cursor === "second";

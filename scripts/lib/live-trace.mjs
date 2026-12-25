@@ -1,3 +1,4 @@
+import { displayAsyncQuestion } from "./user-input.mjs";
 import fs from "node:fs";
 import path from "node:path";
 import { createHash } from "node:crypto";
@@ -138,9 +139,9 @@ function traces(dir) {
       if (!cached || ["ino", "dev", "size", "mtimeMs"].some(k => stat[k] !== cached.stat[k])) {
         const row = readRecord(file);
         if (row?.job_id !== id) continue;
-        const { job_id, thread_id, conversation_id, title, mode, status, owner_pid, ephemeral,
+        const { job_id, thread_id, conversation_id, title, mode, status, phase, owner_pid, ephemeral,
           started_at, finished_at, updated_at, cwd_name, draft_id } = row;
-        cached = { stat, summary: { job_id, thread_id, conversation_id, title, mode, status, owner_pid, ephemeral,
+        cached = { stat, summary: { job_id, thread_id, conversation_id, title, mode, status, phase, owner_pid, ephemeral,
           started_at, finished_at, updated_at, cwd_name, draft_id } };
         summaries.set(file, cached);
       }
@@ -181,7 +182,7 @@ function retainedRows(pluginDataDir, discard) {
     if (!row || excluded(trace)) return trace;
     const status = !active(row) || trace.status === "starting" ? row.status : trace.status;
     return { ...trace, status, ephemeral: row.ephemeral, thread_id: trace.thread_id || row.thread_id,
-      title: trace.title || row.title, phase: row.phase, elapsed_seconds: row.elapsed_seconds };
+      title: trace.title || row.title, phase: row.phase ?? trace.phase, elapsed_seconds: row.elapsed_seconds };
   });
   let finished = 0;
   for (const row of candidates.sort((a, b) => endedAt(b) - endedAt(a) || recentFirst(a, b))) {
@@ -292,7 +293,7 @@ export function createLiveTrace({ pluginDataDir = pluginData, jobId, mode, title
         const shown = prefix(text, limit);
         visible.push({
           seq: e.seq, type: e.type, at: e.at, status: e.status, exit_code: e.exit_code,
-          phase: e.phase, review: e.review,
+          phase: e.phase, review: e.review, source: e.source, answer: e.answer && prefix(clean(e.answer), 240),
           text: shown, truncated: e.truncated || shown.length < text.length || undefined,
           truncation_reason: e.truncationReason || (shown.length < text.length ? "length" : undefined),
           output: e.output ?? outputTail(e, clean),
@@ -390,7 +391,7 @@ export function createLiveTrace({ pluginDataDir = pluginData, jobId, mode, title
       e.output = outputTail(e, clean);
       delete e.rawOutput;
     }
-    e.bytes = (e.textBytes ?? Buffer.byteLength(e.text)) + Buffer.byteLength(e.output ?? e.rawOutput ?? "");
+    e.bytes = (e.textBytes ?? Buffer.byteLength(e.text)) + Buffer.byteLength(e.output ?? e.rawOutput ?? "") + Buffer.byteLength(e.answer ?? "");
     bytes += e.bytes;
     // Reclaim completed output tails before sacrificing any steps.
     if (bytes > eventBudget) {
@@ -483,7 +484,7 @@ export function createLiveTrace({ pluginDataDir = pluginData, jobId, mode, title
       bound(e);
       return schedule();
     }
-    const item = params.item;
+    const item = displayAsyncQuestion(params.item);
     const done = method === "item/completed";
     if ((!done && method !== "item/started") || !types.has(item?.type)) return;
     const review = item.type === "exitedReviewMode";
@@ -574,6 +575,22 @@ export function createLiveTrace({ pluginDataDir = pluginData, jobId, mode, title
       state.status = "running";
       schedule();
     },
+    question(sequence, questions, status, entries, waiting) {
+      if (!active(state) || ephemeral) return;
+      state.phase = waiting ? "waiting_input" : "running";
+      for (const [index, q] of questions.entries()) {
+        // Numeric group and question indexes only. Never persist RPC IDs or answer tokens.
+        const e = event(-((sequence - 1) * 32 + index + 1), "question");
+        const entry = entries.find(a => a.question_id === q.id);
+        const choices = q.options?.map(o => "• " + o.label + (o.description ? " — " + o.description : "")).join("\n");
+        setText(e, clean(choices ? q.question + "\n" + choices : q.question));
+        e.status = status;
+        e.source = entry?.source;
+        e.answer = entry && prefix(clean(entry.values.join(" / ")), 240);
+        bound(e);
+      }
+      flush();
+    },
     steered(promptText) {
       if (!active(state) || ephemeral) return;
       const e = event(Symbol(), "steer");
@@ -585,6 +602,7 @@ export function createLiveTrace({ pluginDataDir = pluginData, jobId, mode, title
     finish(status, usage, exact, name) {
       title = name || title;
       state.status = status;
+      state.phase = "finished";
       state.finished_at = Date.now();
       for (const e of events.values()) {
         if (e.status !== "running") continue;

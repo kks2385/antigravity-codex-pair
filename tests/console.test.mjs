@@ -117,7 +117,7 @@ test("only a persistent job, its known UUID or an owned thread can reach the OS 
   const f = fixture(t, { MOCK_THREAD_ID: thread });
   const calls = stub(f);
   const c = await f.connect(false, ui);
-  const { job_id } = await c.data("start", { prompt: "[hold]" });
+  const { job_id } = await c.data("start", { cwd: f.dir, prompt: "[hold]" });
   const open = (args, error = false) => c.data("console", { action: "open_in_codex", ...args }, { error });
   for (const args of [{ job_id }, { thread_id: thread }]) assert.equal((await open(args)).status, "opened");
   for (const args of [{}, { thread_id: unknown }, { job_id: unknown }, { thread_id: thread + "\n" },
@@ -148,7 +148,7 @@ test("app-server ephemeral metadata prevents an accidental persistent link and o
   const f = fixture(t, { MOCK_THREAD_ID: thread, MOCK_EPHEMERAL: "1" });
   const calls = stub(f);
   const c = await f.connect(false, ui);
-  const job = await c.data("start", { prompt: "[hold]" });
+  const job = await c.data("start", { cwd: f.dir, prompt: "[hold]" });
   assert.equal(job.deep_link, null);
   assert.equal(job.ephemeral, true);
   await c.data("console", { action: "open_in_codex", thread_id: thread }, { error: true });
@@ -162,8 +162,8 @@ test("sibling progress is visible without spilling prompt, key or reply and cont
   f.env.MOCK_THREAD_ID = unknown;
   const b = await f.connect(false, ui);
   const [one, two] = await Promise.all([
-    a.data("start", { prompt: "[hold] do not share", title: "Plan", client_request_key: "secret-key" }),
-    b.data("start", { prompt: "[hold]" }),
+    a.data("start", { cwd: f.dir, prompt: "[hold] do not share", title: "Plan", client_request_key: "secret-key" }),
+    b.data("start", { cwd: f.dir, prompt: "[hold]" }),
   ]);
   assert.notEqual(one.owner_pid, two.owner_pid);
   const file = path.join(f.env.PLUGIN_DATA, "jobs-snapshot.json");
@@ -205,7 +205,7 @@ test("snapshot filters expired rows and dead owners without mutating a read-only
   fs.writeFileSync(file, raw);
   assert.deepEqual((await c.data("console", {})).jobs, []);
   assert.equal(fs.readFileSync(file, "utf8"), raw);
-  await c.data("start", { prompt: "[hold]" });
+  await c.data("start", { cwd: f.dir, prompt: "[hold]" });
   assert.equal(readJson(file).jobs.length, 1);
 });
 
@@ -213,7 +213,7 @@ test("a history revert invalidates shared progress and retained rows expire whil
   const f = fixture(t, { MOCK_THREAD_ID: thread, CODEX_BRIDGE_KEEP_ALIVE_MS: "2500" });
   const a = await f.connect();
   const b = await f.connect(false, ui);
-  const { job_id } = await a.data("start", { prompt: "test", wait_seconds: 5 });
+  const { job_id } = await a.data("start", { cwd: f.dir, prompt: "test", wait_seconds: 5 });
   const trace = path.join(f.env.PLUGIN_DATA, "live", job_id + ".json");
   assert(fs.existsSync(trace));
   const preview = await a.data("revert", { action: "preview", thread_id: thread });

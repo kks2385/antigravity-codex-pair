@@ -149,7 +149,7 @@ test("both model selectors and all dynamic preferences keep their native select 
   }
   const h = pane();
   await h.start();
-  for (const id of ["ui_language", "live_order", "reasoning_summary", "verbosity", "web_search", "on_writer_lock", "draft_workspace"]) {
+  for (const id of ["ui_language", "live_order", "reasoning_summary", "verbosity", "web_search", "on_writer_lock", "draft_workspace", "question_policy"]) {
     const select = h.get(id);
     assert.equal(select.tag, "select");
     assert.equal(select.parent.className, "select-wrap");
@@ -533,4 +533,28 @@ test("teardown drops queued reads and ignores late messages without sending job 
   await tick();
   assert.equal(h.toolCalls().length, 2);
   assert.deepEqual(h.sent.at(-1), { id: "end", result: {}, jsonrpc: "2.0" });
+});
+
+test("question policy saves separately from draft isolation. Waiting tasks keep Cancel without a steer or answer input", async () => {
+  for (const [lang, waiting, off, cancel] of [["zh-CN", "等待确认问题", "禁止 GPT 提问", "取消任务"], ["en", "Waiting for answers", "Disable Codex questions", "Cancel"]]) {
+    const h = pane();
+    h.data.jobs.jobs = [{ job_id: "task", status: "running", phase: "waiting_input", turn_id: "turn", local: true, mode: "start" }];
+    await h.start({ locale: lang });
+    const select = h.get("question_policy");
+    assert.equal(select.value, "ask_user");
+    assert.deepEqual(select.children.map(c => c.value), ["ask_user", "agent_triage", "agent_auto", "off"]);
+    assert.equal(select.children.at(-1).textContent, off);
+    assert.notEqual(h.get("draft_workspace").children[0].textContent, off);
+    const jobs = h.get("jobs");
+    assert(jobs.find(e => e.textContent === waiting).length);
+    assert(h.btn("jobs", cancel));
+    assert.equal(jobs.find(e => e.tag === "input" || e.tag === "textarea").length, 0);
+    select.value = "agent_auto";
+    const advanced = { question_policy: "agent_auto" };
+    h.data.set = { ...h.data.get, advanced: { ...h.data.get.advanced, ...advanced } };
+    const save = select.onchange();
+    assert.deepEqual(h.toolCalls().at(-1).params.arguments, { action: "set", advanced });
+    await h.drain();
+    await save;
+  }
 });

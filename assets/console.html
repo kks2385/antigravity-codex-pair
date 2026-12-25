@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
-<title>Codex Pair v2.3.2</title>
+<title>Codex Pair v2.4.0</title>
 <style>
 :root {
   color-scheme: light;
@@ -245,7 +245,7 @@ details[open] summary { margin-bottom: 16px }
   <path d="M 43.5 96 L 26.5 67.5 L 41.5 44.2 C 44.2 40.2 48.2 38.2 53 38.2 L 59.2 38.2 L 51.8 28.5 L 62.5 28.5 L 75.5 47.8 L 65.8 60.4 L 55.2 60.4 L 61.5 52.0 L 52.2 52.0 C 50.2 52.0 48.5 53.0 47.4 54.6 L 39.2 67.5 L 55.2 96 Z" fill="url(#cp-accent)" transform="rotate(180 64 64)"/>
 </svg>
       </span>
-      <h1 class="grow">Codex Pair <span class="muted version">v2.3.2</span></h1>
+      <h1 class="grow">Codex Pair <span class="muted version">v2.4.0</span></h1>
       <button id="language">中文 / EN</button>
     </div>
     <div class="row">
@@ -357,6 +357,14 @@ const words = {
   hint_verbosity: ["Controls how detailed final replies are.", "控制正文回答的详细程度"],
   web_search: ["Web search", "联网搜索"],
   hint_web_search: ["Controls web retrieval during tasks.", "控制任务中是否启用联网检索"],
+  question_policy: ["Codex questions", "提问处理"],
+  hint_question_policy: ["Unanswered questions are skipped after 5 minutes. Does not change approval permissions.", "等待 5 分钟未作答会自动跳过，不改变审批权限。"],
+  ask_user: ["Always ask me", "总是问我"],
+  agent_triage: ["Let Gemini answer known facts", "Gemini 先分流"],
+  agent_auto: ["Let Gemini decide", "全由 Gemini 决断"],
+  questions_off: ["Disable Codex questions", "禁止 GPT 提问"],
+  waiting_input: ["Waiting for answers", "等待确认问题"],
+  input_pending: ["Answer the pending questions before steering.", "请先处理待答问题，再追加指令。"],
   on_writer_lock: ["When session is busy", "会话被占用时"],
   hint_on_writer_lock: ["Action when Codex Desktop holds the session lock.", "Codex 桌面端正占用同一会话时的处理方式"],
   draft_workspace: ["Draft workspace", "草稿工作区"],
@@ -628,6 +636,7 @@ const groups = {
     web_search: ["inherit", "disabled", "cached", "indexed", "live"],
   },
   settingsCollab: {
+    question_policy: ["ask_user", "agent_triage", "agent_auto", "off"],
     on_writer_lock: ["prompt", "auto_fork_and_archive", "never_fork"],
     draft_workspace: ["off", "auto_on_write"],
   },
@@ -646,7 +655,7 @@ function drawFields() {
       field.append(node("span", tr(key)), node("span", tr("hint_" + key), "hint"));
       select.id = key;
       for (const value of values) {
-        const option = node("option", tr(value));
+        const option = node("option", tr(key === "question_policy" && value === "off" ? "questions_off" : value));
         option.value = value;
         select.append(option);
       }
@@ -678,7 +687,7 @@ function showPreferences(p) {
   for (const key of presets) $(key).setAttribute("aria-pressed", String(p.preset === key));
   $("confirm").checked = p.confirm_before_write;
   $("receipt").checked = p.receipt_card === "compact";
-  for (const key of Object.keys(choices)) $(key).value = p.advanced[key] ?? emptyChoice(key);
+  for (const key of Object.keys(choices)) $(key).value = p.advanced[key] ?? (key === "question_policy" ? "ask_user" : emptyChoice(key));
   const values = { max_concurrent_tasks: 10, ...p.advanced };
   for (const key of limits) if (!editedLimits.has(key)) $(key).value = values[key];
   updateTimeHints();
@@ -911,7 +920,7 @@ function taskCard(job) {
   const job_id = job.job_id;
   if (active(job) && !job.local) entry.append(node("small", tr("other")));
   if (active(job) && job.local && !["finalizing", "stopping"].includes(job.phase)) {
-    if (job.turn_id && job.mode !== "review") {
+    if (job.turn_id && job.mode !== "review" && job.phase !== "waiting_input") {
       const steer = node("div", null, "row"), input = node("input", null, "grow");
       input.placeholder = tr("steer");
       input.setAttribute("aria-label", tr("steer"));
@@ -938,11 +947,11 @@ function taskCard(job) {
   function update(j) {
     title.textContent = j.title || tr(j.mode) + " · " + j.job_id.slice(0, 8);
     entry.title = j.job_id;
-    const phase = ["stopping", "finalizing"].includes(j.phase) ? j.phase : j.status;
+    const phase = ["stopping", "finalizing", "waiting_input"].includes(j.phase) ? j.phase : j.status;
     pill(status, tr(phase), active(j) ? "live" : j.status === "completed" ? "good" : "warn");
     const sec = j.elapsed_seconds;
     const elapsed = Math.floor(sec / 60) + ":" + String(sec % 60).padStart(2, "0");
-    const description = zh ? activities.get(j.activity) || j.activity : j.activity;
+    const description = j.phase === "waiting_input" ? tr("hint_question_policy") : zh ? activities.get(j.activity) || j.activity : j.activity;
     activity.textContent = [elapsed, description].filter(Boolean).join(" · ");
   }
   return { entry, update };
@@ -1127,7 +1136,7 @@ $("language").onclick = () => save({ advanced: { ui_language: zh ? "en" : "zh-CN
 document.documentElement.classList.toggle("dark", Boolean(window.matchMedia?.("(prefers-color-scheme: dark)").matches));
 translate();
 request("ui/initialize", {
-  protocolVersion: "2026-01-26", appInfo: { name: "codex-pair", version: "2.3.2" }, appCapabilities: {},
+  protocolVersion: "2026-01-26", appInfo: { name: "codex-pair", version: "2.4.0" }, appCapabilities: {},
 }, 15000).then(host => {
   context(host.hostContext);
   connected = true;

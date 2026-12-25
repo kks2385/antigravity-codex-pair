@@ -2,6 +2,21 @@
 
 All notable changes to **Codex Pair** (`codex-pair`) are documented in this file.
 
+## [2.4.0] - 2026-12-26
+
+### Added
+
+- Codex can ask questions during a turn. The console offers four policies under `advanced.question_policy`. Pending groups wake the current waiter and accept an answer or a skip through `codex_app_control`. The read-only Live pane shows redacted questions, responses and their sources. The bridge skips entire groups marked secret and disables questions for native review.
+- Each unanswered group expires after five minutes. Codex receives an empty answer and can continue. Unclaimed completed or failed results from these jobs remain available for 12 hours in the original bridge process, until collected by `codex_app_wait`.
+- New persistent tasks and new review threads check the local project registry before launch. The default aligns a subdirectory to its registered root and passes a verified server project ID when available. `use_cwd` keeps an exact directory. `none` uses a managed empty folder for read-only tasks.
+- `project_policy="create_project"` can create the last folder and opens Codex Desktop once via `codex://threads/new?path=...` to register a new project. Desktop groups previously unassigned conversations from that directory. Existing roots are reused and independent nested Git repositories can be registered separately. An unconfirmed request proceeds in the requested directory with `create_project_pending`.
+- Project confirmation uses `can_create_project` to recommend creation only for eligible folders. With no working folder, read-only users can choose standalone mode. For multiple folders, select the primary one. **Other** accepts a full path or a short name for case-insensitive name and root matching via `codex_app_inspect(action="projects", search=...)`.
+
+### Changed
+
+- Supply an absolute workspace path for persistent dispatches or explicitly choose standalone read-only work. Handle `project_confirmation_needed` before retrying. A verified empty registry allows ordinary directories directly.
+- New Git draft threads inherit their isolated child directory. The bridge verifies the effective working directory and sandbox before starting the turn, avoiding automatic trust entries for new draft paths on supported Codex versions.
+
 ## [2.3.2] - 2026-12-24
 
 ### Improved
