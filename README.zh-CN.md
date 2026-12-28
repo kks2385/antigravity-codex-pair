@@ -156,6 +156,10 @@ node scripts/codex-app-mcp.mjs --doctor --json
 
 首次建项会通过官方深链 `codex://threads/new?path=...` 唤起一次 Codex 桌面端。桌面端登记项目时会自动归入该目录下此前未分组的会话。桥接程序最多等待 10 秒，确认登记后返回 `project_resolution="created_project"`，并向服务端核实项目 ID。若无法唤起桌面端或登记尚未确认，任务会先在指定目录运行，回执中显示 `create_project_pending` 和提示。若桌面端弹出文件夹信任请求，请在那里确认。
 
+### 续聊时核对项目
+
+如果首轮任务返回了服务端的 `project_id`，续聊时可将它作为 `expected_project_id` 传给 `codex_app_continue`。桥接程序会在发送提示前核对恢复或分叉后的线程。服务端没有返回项目 ID 或 ID 不一致时，本轮停止。普通工作区如果还指定了 `cwd`，Codex 返回的工作目录也必须与之一致。旧版服务端可省略这个选项，沿用默认行为。必须使用原线程时，另设 `fork_policy="never"`。
+
 ## 处理 Codex 的中途提问
 
 在控制台的**高级设置 → 协作与超时 → 提问处理**中选择策略。切换工作方式会保留这项偏好，已启动的任务沿用启动时的策略。

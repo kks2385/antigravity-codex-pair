@@ -357,6 +357,7 @@ const TOOLS = [
           description: "ID of the persistent thread to resume.",
         },
         ...commonProperties,
+        expected_project_id: stringArg("Require the resumed or forked thread to report this Codex server project ID before sending the prompt."),
         fork_policy: choices("Writer conflict policy. Force forks directly.", "inherit", "never", "on_lock", "force"),
         last_turn_id: stringArg("Optional inclusive terminal fork boundary."),
         fork_on_lock: { type: "boolean", description: "Deprecated alias for on_lock or never." },
@@ -674,6 +675,7 @@ function buildRequestFingerprint(mode, args) {
     effort: args.effort ?? null,
     developer_instructions: mode === "start" ? (args.developer_instructions ?? null) : null,
     ephemeral: mode === "start" ? Boolean(args.ephemeral === true) : null,
+    expected_project_id: args.expected_project_id,
     fork_policy: args.fork_policy, last_turn_id: args.last_turn_id,
     reasoning_summary: args.reasoning_summary, verbosity: args.verbosity, web_search: args.web_search,
     draft_workspace: args.draft_workspace, isolate: args.isolate, draft_id: args.draft_id,
@@ -892,6 +894,7 @@ function validateArgs(tool, args) {
     if (typeof args.thread_id !== "string" || args.thread_id.trim().length === 0) {
       throw new Error("thread_id must be a nonempty string.");
     }
+    validateOptionalNonEmptyString(args.expected_project_id, "expected_project_id");
     if ("fork_policy" in args && "fork_on_lock" in args) throw new Error("Supply only one fork policy.");
     if ("fork_policy" in args && !["inherit","never","on_lock","force"].includes(args.fork_policy)) throw new Error("Invalid fork_policy.");
     validateOptionalNonEmptyString(args.last_turn_id, "last_turn_id");
@@ -2305,6 +2308,13 @@ function createCodexAppJob(mode, args, requestFingerprint, conversationId) {
           throw new Error(`Unconfirmed or excessive approval policy: approvalPolicy=${result.approvalPolicy ?? "unknown"}.`);
         }
         if (result.thread?.status?.type === "active") throw new Error("This thread has an active turn. Wait for it to finish before resuming.");
+        if (args.expected_project_id !== undefined) {
+          if (result.thread?.projectId !== args.expected_project_id) {
+            throw new Error("Codex did not confirm the expected project ID. No prompt was sent.");
+          }
+          if (args.cwd && !job.draft) verifyProjectDirectory(args, result);
+          job.projectId = result.thread.projectId;
+        }
         threadPolicy = checkedSandboxPolicy(result.sandbox, args.sandbox);
         workdir ??= result.cwd ?? result.thread?.cwd;
         if (!job.draft && args.project_resolution) verifyProjectDirectory(args, result);

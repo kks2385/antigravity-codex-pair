@@ -258,7 +258,8 @@ function serve() {
           ? "fork-" + params.threadId : env.MOCK_THREAD_ID ?? "thread-" + process.pid;
         const sandbox = params.sandbox === "workspace-write" ? "workspaceWrite" : "readOnly";
         return reply({
-          cwd: currentCwd, thread: { id: tid, ephemeral: env.MOCK_EPHEMERAL === "1" || !!params.ephemeral, name: resume ? "Original title" : null, status: { type: env.MOCK_THREAD_STATUS || "idle" } },
+          cwd: currentCwd, thread: { id: tid, projectId: env.MOCK_THREAD_PROJECT_ID, cwd: env.MOCK_THREAD_CWD,
+            ephemeral: env.MOCK_EPHEMERAL === "1" || !!params.ephemeral, name: resume ? "Original title" : null, status: { type: env.MOCK_THREAD_STATUS || "idle" } },
           model: params.model ?? config.model,
           serviceTier: params.serviceTier === "default" ? null : params.serviceTier ?? config.service_tier,
           reasoningEffort: params.config?.model_reasoning_effort ?? config.model_reasoning_effort,

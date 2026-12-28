@@ -21,6 +21,37 @@ function workspace(t, env = {}) {
   return { ...f, root, sub, other, dir, save, home };
 }
 
+test("continue verifies the server project before turn/start and includes the pin in the retry key", async t => {
+  const f = workspace(t, { MOCK_THREAD_PROJECT_ID: "server-1" });
+  const { data, call } = await f.connect();
+  const args = { thread_id: "existing", prompt: "follow up", cwd: f.root, wait_seconds: 5,
+    expected_project_id: "server-1", client_request_key: "resume-in-project" };
+  assert.match(await call("continue", { ...args, expected_project_id: " " }, { error: true }), /nonempty/);
+  const job = await data("continue", args);
+  assert.equal(job.status, "completed");
+  assert.equal(job.project_id, "server-1");
+  assert.equal((await data("continue", args)).job_id, job.job_id);
+  assert.match(await call("continue", { ...args, expected_project_id: "other" }, { error: true }), /different arguments/);
+  assert.equal(f.events("turn/start").length, 1);
+});
+
+test("continue rejects a missing or different project and conflicting cwd before sending a prompt", async t => {
+  for (const [env, policy, message] of [
+    [{}, "never", /expected project ID/],
+    [{ MOCK_THREAD_PROJECT_ID: "other" }, "never", /expected project ID/],
+    [{ MOCK_THREAD_PROJECT_ID: "other" }, "force", /expected project ID/],
+    [{ MOCK_THREAD_PROJECT_ID: "server-1", MOCK_THREAD_CWD: process.cwd() }, "never", /working directory/],
+  ]) {
+    const f = workspace(t, env);
+    const { data } = await f.connect();
+    const failed = await data("continue", { thread_id: "existing", prompt: "follow up", cwd: f.root,
+      expected_project_id: "server-1", fork_policy: policy, wait_seconds: 5 }, { error: true });
+    assert.equal(failed.status, "failed");
+    assert.match(failed.error, message);
+    assert.equal(f.events("turn/start").length, 0);
+  }
+});
+
 test("confirmation happens before spawning, including empty cwd, new reviews, unmatched and ambiguous projects", async t => {
   const f = workspace(t);
   f.save([["one", f.root]]);

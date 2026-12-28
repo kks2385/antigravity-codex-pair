@@ -156,6 +156,10 @@ Once you confirm creation, the agent supplies `project_policy="create_project"` 
 
 The first creation opens Codex Desktop once via the official `codex://threads/new?path=...` link. Desktop registers the folder and automatically groups previously unassigned conversations from that directory. The bridge waits up to ten seconds for registration, reports `project_resolution="created_project"` on confirmation and checks the project ID with the server. If Desktop cannot open or registration remains unconfirmed, the task proceeds in the specified folder with `create_project_pending` and a notice. Confirm any folder trust prompt in Desktop.
 
+### Check the project on follow-ups
+
+If the original job returned a server `project_id`, pass that value as `expected_project_id` to `codex_app_continue`. The bridge checks the resumed or forked thread before sending the prompt. A missing or different ID stops the turn. For a regular workspace, a supplied `cwd` must also match the directory reported by Codex. Omit the option to keep the default behavior on older servers. Use `fork_policy="never"` when the original thread is required.
+
 ## Answer Codex questions
 
 Choose **Advanced settings → Collaboration & timeouts → Codex questions**. Switching workflow presets preserves this setting. Each job keeps the policy it started with.
