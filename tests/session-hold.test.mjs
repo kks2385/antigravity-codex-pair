@@ -104,6 +104,51 @@ test("expiry and late close callbacks only affect the matching hold, and a faile
   assert.equal(manager.snapshot(), null);
 });
 
+test("a failed project preflight leaves the current session held until a matching continuation", async t => {
+  const f = fixture(t, { MOCK_THREAD_PROJECT_ID: "server-1" });
+  const c = await f.connect();
+  await preferences(c, "5m");
+  const held = await start(c, f);
+  assert(held.session_held);
+  const args = { thread_id: held.thread_id, prompt: "follow up", wait_seconds: 10 };
+  const rejected = await c.data("continue", { ...args, expected_project_id: "other" }, { error: true });
+  assert.equal(rejected.status, "failed");
+  assert.equal((await inspect(c)).hold_id, held.hold_id);
+  assert.equal(f.events("thread/resume").length, 0);
+  const next = await c.data("continue", { ...args, expected_project_id: "server-1" });
+  assert(next.session_held);
+  assert.notEqual(next.hold_id, held.hold_id);
+  const original = f.events("thread/start")[0].pid;
+  const resumed = f.events("thread/resume")[0].pid;
+  const events = f.events();
+  const index = (pid, method) => events.findIndex(e => e.pid === pid && e.method === method);
+  const check = index(resumed, "thread/read"), exit = index(original, "process/exit");
+  assert(check >= 0 && check < exit && exit < index(resumed, "thread/resume"));
+});
+
+test("cancelling during project preflight ignores a late match and keeps the original hold", async t => {
+  const f = fixture(t, { MOCK_THREAD_PROJECT_ID: "server-1", MOCK_READ_ON_CLOSE: "1" });
+  const c = await f.connect();
+  await preferences(c, "5m");
+  const held = await start(c, f);
+  assert(held.session_held);
+  const before = f.events("thread/read").length;
+  const pending = c.rpc("tools/call", { name: "codex_app_continue", arguments: {
+    thread_id: held.thread_id, prompt: "follow up", expected_project_id: "server-1", client_request_key: "checking",
+  } });
+  const deadline = Date.now() + 10000;
+  while (f.events("thread/read").length === before && Date.now() < deadline) await delay(20);
+  assert.equal(f.events("thread/read").length, before + 1);
+  const job = await c.data("inspect", { action: "jobs", client_request_key: "checking" });
+  assert.equal(job.status, "starting");
+  const cancelled = await c.data("control", { action: "cancel", job_id: job.job_id });
+  assert.equal(cancelled.status, "cancelled");
+  assert.equal((await pending).structuredContent.status, "cancelled");
+  assert.equal((await inspect(c)).hold_id, held.hold_id);
+  assert.equal(f.events("thread/resume").length, 0);
+  assert.equal(f.events("turn/start").length, 1);
+});
+
 test("continue and review initialize first, release once and then resume, including a Desktop-created thread", async t => {
   const f = fixture(t, { MOCK_REVIEW_PROMPT: "review" });
   const c = await f.connect();
@@ -243,6 +288,13 @@ test("other windows cannot auto-fork, archive or release a held thread, and only
   assert.equal(locked.held_by_other_window, true);
   assert.deepEqual(locked.options, ["retry_same_thread"]);
   assert.match(locked.message, /another Antigravity window/i);
+  const reads = f.events("thread/read").length, resumes = f.events("thread/resume").length;
+  const checked = await b.data("continue", { thread_id: "source", prompt: "next", expected_project_id: "server-1", wait_seconds: 10 });
+  assert.equal(checked.status, "locked");
+  assert.equal(checked.held_by_other_window, true);
+  assert.deepEqual(checked.options, ["retry_same_thread"]);
+  assert.equal(f.events("thread/read").length, reads);
+  assert.equal(f.events("thread/resume").length, resumes);
   assert.equal(f.events("thread/fork").length, 0);
   assert.deepEqual(readJson(f.state).pendingArchive, []);
   assert.equal((await release(b, held)).released, false);
