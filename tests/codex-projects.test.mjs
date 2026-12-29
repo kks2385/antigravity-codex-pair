@@ -21,34 +21,155 @@ function workspace(t, env = {}) {
   return { ...f, root, sub, other, dir, save, home };
 }
 
-test("continue verifies the server project before turn/start and includes the pin in the retry key", async t => {
+const followUp = { thread_id: "existing", prompt: "follow up", expected_project_id: "server-1", wait_seconds: 10 };
+
+async function rejectedProject(f, client, overrides = {}) {
+  const result = await client.rpc("tools/call", { name: "codex_app_continue", arguments: { ...followUp, ...overrides } });
+  const job = result.structuredContent;
+  const text = result.content[0].text;
+  assert.equal(result.isError, true, text);
+  assert.equal(job.status, "failed");
+  assert.match(job.error, /expected project ID.*No prompt was sent/);
+  assert.match(text, /^status: failed$/m);
+  assert(text.includes(job.error));
+  assert.doesNotMatch(text, /^thread_id:|Writer lock conflict|already has a live local writer/m);
+  for (const key of ["thread_id", "turn_id", "live_link", "deep_link"]) assert.equal(job[key], null);
+  for (const key of ["project_id", "session_held", "turn_started", "unconfirmed_fork_id"]) assert(!Object.hasOwn(job, key));
+  assert(!fs.existsSync(path.join(f.env.PLUGIN_DATA, "live", job.job_id + ".json")));
+  assert.equal(f.events("turn/start").length, 0);
+  return result;
+}
+
+test("only continue accepts an optional nonempty expected_project_id", async t => {
+  const f = workspace(t);
+  const { rpc, call } = await f.connect();
+  const { tools } = await rpc("tools/list");
+  const accepting = tools.filter(tool => Object.hasOwn(tool.inputSchema.properties, "expected_project_id"));
+  assert.deepEqual(accepting.map(tool => tool.name), ["codex_app_continue"]);
+  assert(!accepting[0].inputSchema.required.includes("expected_project_id"));
+  for (const expected_project_id of ["", "  ", null, 1]) {
+    assert.match(await call("continue", { ...followUp, expected_project_id }, { error: true }), /nonempty/);
+  }
+  for (const [tool, args] of [["start", { prompt: "go" }], ["review", { target: "uncommitted", thread_id: "existing" }]]) {
+    assert.match(await call(tool, { ...args, expected_project_id: "server-1" }, { error: true }), /Unknown argument: expected_project_id/);
+  }
+  assert.equal(f.events().length, 0);
+});
+
+test("continue normalizes the project before checking both the thread and the retry key", async t => {
   const f = workspace(t, { MOCK_THREAD_PROJECT_ID: "server-1" });
+  f.env.MOCK_THREAD_CWD = f.root;
   const { data, call } = await f.connect();
-  const args = { thread_id: "existing", prompt: "follow up", cwd: f.root, wait_seconds: 5,
-    expected_project_id: "server-1", client_request_key: "resume-in-project" };
-  assert.match(await call("continue", { ...args, expected_project_id: " " }, { error: true }), /nonempty/);
-  const job = await data("continue", args);
+  const args = { ...followUp, cwd: f.sub, client_request_key: "resume-in-project" };
+  const job = await data("continue", { ...args, expected_project_id: "  server-1 " });
   assert.equal(job.status, "completed");
   assert.equal(job.project_id, "server-1");
-  assert.equal((await data("continue", args)).job_id, job.job_id);
-  assert.match(await call("continue", { ...args, expected_project_id: "other" }, { error: true }), /different arguments/);
+  assert.equal((await data("continue", { ...args, wait_seconds: 0 })).job_id, job.job_id);
+  for (const expected_project_id of ["other", undefined]) {
+    assert.match(await call("continue", { ...args, expected_project_id }, { error: true }), /different arguments/);
+  }
+  assert.deepEqual(f.events("thread/read").map(e => e.params), [{ threadId: "existing", includeTurns: false }]);
+  const resume = f.events("thread/resume")[0].params;
+  assert.equal(resume.cwd, f.sub);
+  assert(!("projectId" in resume || "expected_project_id" in resume));
   assert.equal(f.events("turn/start").length, 1);
 });
 
-test("continue rejects a missing or different project and conflicting cwd before sending a prompt", async t => {
-  for (const [env, policy, message] of [
-    [{}, "never", /expected project ID/],
-    [{ MOCK_THREAD_PROJECT_ID: "other" }, "never", /expected project ID/],
-    [{ MOCK_THREAD_PROJECT_ID: "other" }, "force", /expected project ID/],
-    [{ MOCK_THREAD_PROJECT_ID: "server-1", MOCK_THREAD_CWD: process.cwd() }, "never", /working directory/],
-  ]) {
-    const f = workspace(t, env);
-    const { data } = await f.connect();
-    const failed = await data("continue", { thread_id: "existing", prompt: "follow up", cwd: f.root,
-      expected_project_id: "server-1", fork_policy: policy, wait_seconds: 5 }, { error: true });
-    assert.equal(failed.status, "failed");
-    assert.match(failed.error, message);
-    assert.equal(f.events("turn/start").length, 0);
+test("ordinary continue skips preflight and cannot acquire a project constraint on retry", async t => {
+  const f = workspace(t, { MOCK_THREAD_PROJECT_ID: "server-1" });
+  const { data, call } = await f.connect();
+  const args = { ...followUp, client_request_key: "ordinary" };
+  const job = await data("continue", { ...args, expected_project_id: undefined });
+  assert.equal(job.status, "completed");
+  assert.equal(job.project_id, undefined);
+  assert.match(await call("continue", args, { error: true }), /different arguments/);
+  assert.equal(f.events("thread/read").length, 0);
+  assert.equal(f.events("turn/start").length, 1);
+});
+
+for (const [reason, env] of [
+  ["missing assignment", {}],
+  ["null assignment", { MOCK_THREAD_PROJECTS: '{"thread/read":null}' }],
+  ["different project", { MOCK_THREAD_PROJECT_ID: "other" }],
+  ["wrong thread", { MOCK_THREAD_PROJECT_ID: "server-1", MOCK_READ_THREAD_ID: "another" }],
+  ["read failure", { MOCK_FAIL_METHOD: "thread/read" }],
+]) test("continue rejects before resume on " + reason, async t => {
+  const f = workspace(t, env);
+  await rejectedProject(f, await f.connect());
+  assert.equal(f.events("thread/read").length, 1);
+  assert.equal(f.events("thread/resume").length, 0);
+  assert.equal(f.events("thread/fork").length, 0);
+});
+
+for (const project of [undefined, null, "other"]) test("continue rejects a resumed project ID of " + project, async t => {
+  const f = workspace(t, { MOCK_THREAD_PROJECTS: JSON.stringify({ "thread/read": "server-1", "thread/resume": project }) });
+  await rejectedProject(f, await f.connect());
+  assert.equal(f.events("thread/resume").length, 1);
+  assert.equal(f.events("thread/fork").length, 0);
+});
+
+for (const [reason, env] of [
+  ["a different project", { MOCK_THREAD_PROJECT_ID: "other" }],
+  ["a failed read", { MOCK_FAIL_METHOD: "thread/read" }],
+  ["unavailable history", { MOCK_THREAD_PROJECT_ID: "server-1", MOCK_FAIL_METHOD: "thread/turns/list" }],
+]) test("force stops before creating a fork on " + reason, async t => {
+  const f = workspace(t, env);
+  await rejectedProject(f, await f.connect(), { fork_policy: "force" });
+  assert.equal(f.events("thread/read").length, 1);
+  assert.equal(f.events("thread/resume").length, 0);
+  assert.equal(f.events("thread/fork").length, 0);
+});
+
+test("a matching project is not reported until the sandbox is confirmed", async t => {
+  const f = workspace(t, { MOCK_THREAD_PROJECT_ID: "server-1", MOCK_SANDBOX: "workspaceWrite" });
+  const { data } = await f.connect();
+  const job = await data("continue", followUp, { error: true });
+  assert.match(job.error, /sandbox permissions/);
+  assert.equal(job.project_id, undefined);
+  assert.equal(f.events("turn/start").length, 0);
+});
+
+test("a project change during writer retries blocks auto-fork but preserves the never lock decision", async t => {
+  const f = workspace(t, { MOCK_LOCKED_THREADS: "existing", MOCK_LOCAL_WRITER: "1",
+    MOCK_THREAD_PROJECTS: '{"thread/read":["server-1","other"]}' });
+  const client = await f.connect();
+  await rejectedProject(f, client, { fork_policy: "on_lock" });
+  assert.equal(f.events("thread/read").length, 2);
+  assert(f.events("thread/resume").length > 1);
+  const locked = await client.data("continue", { ...followUp, fork_policy: "never" });
+  assert.equal(locked.status, "locked");
+  assert.equal(locked.thread_id, "existing");
+  assert.equal(f.events("thread/fork").length, 0);
+  assert.equal(f.events("turn/start").length, 0);
+});
+
+test("a matching project allows an earlier fork boundary without archiving the source", async t => {
+  const f = workspace(t, { MOCK_THREAD_PROJECT_ID: "server-1" });
+  fs.writeFileSync(f.state, JSON.stringify({ ownedThreads: ["existing"] }));
+  const { data } = await f.connect();
+  const job = await data("continue", { ...followUp, fork_policy: "force", last_turn_id: "previous-turn" });
+  assert.equal(job.status, "completed");
+  assert.equal(job.project_id, "server-1");
+  assert.equal(job.thread_id, "fork-existing");
+  assert.equal(f.events("thread/fork")[0].params.lastTurnId, "previous-turn");
+  assert.equal(f.events("thread/archive").length, 0);
+  assert.equal(f.events("turn/start").length, 1);
+});
+
+test("a mismatched fork is neither advertised nor owned and releases both thread locks", async t => {
+  const f = workspace(t, { MOCK_THREAD_PROJECT_ID: "server-1", MOCK_THREAD_PROJECTS: '{"thread/fork":"other"}' });
+  const state = { ownedThreads: ["existing"], pendingArchive: [], draftThreads: {} };
+  fs.writeFileSync(f.state, JSON.stringify(state));
+  const client = await f.connect();
+  const result = await rejectedProject(f, client, { fork_policy: "force", client_request_key: "fork" });
+  assert.equal(f.events("thread/fork").length, 1);
+  assert.equal(result.structuredContent.forked_from, "existing");
+  assert.doesNotMatch(JSON.stringify(result), /fork-existing/);
+  assert.deepEqual(JSON.parse(fs.readFileSync(f.state, "utf8")), state);
+  assert.equal(f.events("thread/archive").length, 0);
+  for (const thread_id of ["existing", "fork-existing"]) {
+    const next = await client.data("continue", { ...followUp, thread_id, client_request_key: "retry-" + thread_id });
+    assert.equal(next.status, "completed");
   }
 });
 

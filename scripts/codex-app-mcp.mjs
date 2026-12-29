@@ -360,7 +360,7 @@ const TOOLS = [
           description: "ID of the persistent thread to resume.",
         },
         ...commonProperties,
-        expected_project_id: stringArg("Require the resumed or forked thread to report this Codex server project ID before sending the prompt."),
+        expected_project_id: stringArg("Check the Codex server project ID from a previous successful result before resuming or forking and again before sending the prompt."),
         fork_policy: choices("Writer conflict policy. Force forks directly.", "inherit", "never", "on_lock", "force"),
         last_turn_id: stringArg("Optional inclusive terminal fork boundary."),
         fork_on_lock: { type: "boolean", description: "Deprecated alias for on_lock or never." },
@@ -1007,6 +1007,7 @@ function normalizeLaunchArgs(args, defaults) {
     custom: { type: "custom", instructions: args.instructions },
   }[args.target];
   return { ...args, reviewTarget, thread_id: args.thread_id?.trim(),
+    expected_project_id: args.expected_project_id?.trim(),
     model: args.model?.trim(), effort: args.effort?.trim(), title: reviewTarget ? undefined : args.title?.trim(),
     fork_policy: policy,
     question_policy: reviewTarget ? "off" : defaults.question_policy,
@@ -1951,6 +1952,17 @@ function createCodexAppJob(mode, args, requestFingerprint, conversationId) {
       return true;
     }
 
+    function matchesExpectedProject(thread) {
+      return args.expected_project_id === undefined || thread?.projectId === args.expected_project_id;
+    }
+
+    function rejectProject() {
+      trace.forget();
+      // A previous resume attempt may have logged a writer conflict. Forking cannot fix this failure.
+      return failOrAbort(new Error("Codex did not confirm the expected project ID. No prompt was sent."),
+        "failed", { includeStderr: false });
+    }
+
     async function handleConflict(force = false) {
       if (!force) {
         if (blockedByPeer()) return;
@@ -1969,6 +1981,7 @@ function createCodexAppJob(mode, args, requestFingerprint, conversationId) {
       }
       job.lastTurnId = ["completed","failed","interrupted"].includes(tip?.status) ? tip.id : forkSource?.previous ?? null;
       if (force || forkOnLock) {
+        if (!matchesExpectedProject(forkSource?.thread)) return rejectProject();
         if (args.last_turn_id && tip?.id !== args.last_turn_id) forkSource = null;
         sendStartupRequest({ id: 4, method: "thread/fork", params: stripUndefined({
           threadId: initialThreadId, lastTurnId: args.last_turn_id ?? (tip?.status === "completed" ? tip.id : undefined),
@@ -1999,6 +2012,15 @@ function createCodexAppJob(mode, args, requestFingerprint, conversationId) {
     }
 
     async function resumeAfterInitialize() {
+      if (args.expected_project_id !== undefined) {
+        if (blockedByPeer()) return;
+        // Resume may persist new settings even if no turn follows. Check before releasing a local hold.
+        job.startupMethod = "thread/read";
+        setActivity("Checking the thread's project", job.startupMethod);
+        const result = await rpc.request("thread/read", { threadId: initialThreadId, includeTurns: false }).catch(() => null);
+        if (abortIntent || finalizationStarted || expireIfDue(performance.now())) return;
+        if (result?.thread?.id !== initialThreadId || !matchesExpectedProject(result.thread)) return rejectProject();
+      }
       if (!await sessions.handOver(initialThreadId)) {
         return failOrAbort(new Error("Codex is still closing the previous session. Wait and retry."), "busy");
       }
@@ -2140,7 +2162,7 @@ function createCodexAppJob(mode, args, requestFingerprint, conversationId) {
       });
     }
 
-    async function failOrAbort(err, requestedStatus = "failed") {
+    async function failOrAbort(err, requestedStatus = "failed", { includeStderr = true } = {}) {
       if (finalizationStarted || settled) return;
       finalizationStarted = true;
       inputs.close();
@@ -2162,7 +2184,7 @@ function createCodexAppJob(mode, args, requestFingerprint, conversationId) {
       }
       if (settled) return;
 
-      const stderrTail = stderrBuf.toString("utf8").trim();
+      const stderrTail = includeStderr ? stderrBuf.toString("utf8").trim() : "";
       let message = err instanceof Error ? err.message : err == null ? "" : normalizeErrorText(err);
       if (abortIntent) {
         const reason = abortIntent.kind === "timeout" ? abortIntent.reason : `Job cancelled (${abortIntent.reason})`;
@@ -2373,13 +2395,7 @@ function createCodexAppJob(mode, args, requestFingerprint, conversationId) {
           throw new Error(`Unconfirmed or excessive approval policy: approvalPolicy=${result.approvalPolicy ?? "unknown"}.`);
         }
         if (result.thread?.status?.type === "active") throw new Error("This thread has an active turn. Wait for it to finish before resuming.");
-        if (args.expected_project_id !== undefined) {
-          if (result.thread?.projectId !== args.expected_project_id) {
-            throw new Error("Codex did not confirm the expected project ID. No prompt was sent.");
-          }
-          if (args.cwd && !job.draft) verifyProjectDirectory(args, result);
-          job.projectId = result.thread.projectId;
-        }
+        if (!matchesExpectedProject(result.thread)) return rejectProject();
         threadPolicy = checkedSandboxPolicy(result.sandbox, args.sandbox);
         workdir ??= result.cwd ?? result.thread?.cwd;
         if (!job.draft && args.project_resolution) verifyProjectDirectory(args, result);
@@ -2391,6 +2407,7 @@ function createCodexAppJob(mode, args, requestFingerprint, conversationId) {
         } else if (binding && args.draft_workspace === false && !mutateBridgeState(s => {
           delete s.draftThreads[job.threadId];
         })) throw new Error("Could not clear draft binding.");
+        if (args.expected_project_id !== undefined) job.projectId = result.thread.projectId;
         job.confirmed = true;
         if (!job.ephemeral && (!initialThreadId || job.forkedFrom)) recordOwnedThread(job.threadId);
         feed.publish();
@@ -2926,7 +2943,7 @@ function formatJobText(job, data, { forCancel = false, dispatch = false } = {}) 
   }
 
   const lines = [`job_id: ${job.jobId}`];
-  if (job.threadId) lines.push(`thread_id: ${job.threadId}`);
+  if (data.thread_id) lines.push(`thread_id: ${data.thread_id}`);
   if (job.turnId) lines.push("turn_id: " + job.turnId);
   if (job.forkedFrom) lines.push("forked_from: " + job.forkedFrom);
   if (job.clientRequestKey) lines.push(`client_request_key: ${job.clientRequestKey}`);

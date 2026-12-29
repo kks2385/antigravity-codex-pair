@@ -44,6 +44,11 @@ function serve() {
   let approvalId;
   let currentCwd, reverted = false, resumeCount = 0;
   const loaded = new Set();
+  const projects = JSON.parse(env.MOCK_THREAD_PROJECTS || "{}");
+  function projectId(method) {
+    const value = Object.hasOwn(projects, method) ? projects[method] : env.MOCK_THREAD_PROJECT_ID;
+    return Array.isArray(value) ? value.shift() : value;
+  }
   const notify = (method, params) => send({ method, params });
   const activity = (method, fields) => notify(method, { threadId: active.threadId, turnId: active.id, ...fields });
 
@@ -256,11 +261,17 @@ function serve() {
       case "thread/goal/get": return reply({ goal: env.MOCK_GOAL ? { status: env.MOCK_GOAL } : null });
       case "thread/backgroundTerminals/list":
         return reply({ data: env.MOCK_TERMINAL ? [{ processId: "1" }] : [], nextCursor: null });
-      case "thread/read": return reply({ thread: {
-        ...(threads.find(t => t.id === params.threadId) ?? { id: params.threadId, name: "Original title", cwd: process.cwd() }),
-        status: { type: (loaded.has(params.threadId) && env.MOCK_LOADED_STATUS) || env.MOCK_THREAD_STATUS || "idle" }, historyMode: env.MOCK_HISTORY_MODE || "paginated",
-        ephemeral: false, updatedAt: 1800000000,
-      } });
+      case "thread/read": {
+        const thread = {
+          ...(threads.find(t => t.id === params.threadId) ?? { name: "Original title", cwd: process.cwd() }),
+          id: env.MOCK_READ_THREAD_ID ?? params.threadId, projectId: projectId(method),
+          status: { type: (loaded.has(params.threadId) && env.MOCK_LOADED_STATUS) || env.MOCK_THREAD_STATUS || "idle" }, historyMode: env.MOCK_HISTORY_MODE || "paginated",
+          ephemeral: false, updatedAt: 1800000000,
+        };
+        // Return a successful preflight only after cancellation closes stdin. Hold checks run on loaded threads.
+        if (env.MOCK_READ_ON_CLOSE && !loaded.has(params.threadId)) return rl.once("close", () => reply({ thread }));
+        return reply({ thread });
+      }
       case "thread/turns/list": {
         const tip = env.MOCK_TIP_FILE && fs.existsSync(env.MOCK_TIP_FILE) ? fs.readFileSync(env.MOCK_TIP_FILE, "utf8") : "past-turn";
         const items = [
@@ -284,9 +295,12 @@ function serve() {
       case "thread/resume":
       case "thread/fork": {
         const resume = method === "thread/resume";
-        currentCwd = params.cwd || process.cwd();
+        currentCwd = env.MOCK_RESULT_CWD || params.cwd || process.cwd();
         if (resume && ++resumeCount <= Number(env.MOCK_UNLOCK_AFTER || 999) && (env.MOCK_LOCKED_THREADS ?? "").split(",").includes(params.threadId)) {
-          if (env.MOCK_LOCAL_WRITER) return fail("Thread already has a live local writer");
+          if (env.MOCK_LOCAL_WRITER) {
+            console.error("Thread already has a live local writer");
+            return fail("Thread already has a live local writer");
+          }
           return fail("Thread already has an active writer", { type: "thread_writer_lock_conflict" });
         }
         const tid = resume ? params.threadId : method === "thread/fork"
@@ -294,7 +308,7 @@ function serve() {
         loaded.add(tid);
         const sandbox = params.sandbox === "workspace-write" ? "workspaceWrite" : "readOnly";
         return reply({
-          cwd: currentCwd, thread: { id: tid, projectId: env.MOCK_THREAD_PROJECT_ID, cwd: env.MOCK_THREAD_CWD,
+          cwd: currentCwd, thread: { id: tid, projectId: projectId(method), cwd: env.MOCK_THREAD_CWD,
             ephemeral: env.MOCK_EPHEMERAL === "1" || !!params.ephemeral, name: resume ? "Original title" : null, status: { type: (resume && env.MOCK_LOADED_STATUS) || env.MOCK_THREAD_STATUS || "idle" } },
           model: params.model ?? config.model,
           serviceTier: params.serviceTier === "default" ? null : params.serviceTier ?? config.service_tier,
