@@ -99,6 +99,11 @@ header > .row + .row { margin-top: 10px; gap: 10px }
 }
 #notice.problem { color: var(--warn); background: var(--sand) }
 section > h2,.section-title { margin-bottom: 14px }
+#heldSession { display: grid; gap: 6px; padding: 10px 12px; margin-bottom: 12px; border-radius: 9px; background: var(--well); border: 1px solid var(--border) }
+#heldSession .session-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0 }
+#heldSession .pill { white-space: nowrap; border-radius: 14px; font-variant-numeric: tabular-nums }
+#heldSession .row { margin-top: 3px; gap: 6px }
+#heldSession button { font-size: 12px; padding: 5px 9px; min-height: 30px }
 .section-title small { font-variant-numeric: tabular-nums }
 #presetNote,#credits { color: var(--muted); font-weight: 500 }
 .caption { margin-top: 5px }
@@ -191,6 +196,11 @@ details[open] summary { margin-bottom: 16px }
 .group-title { font-size: 12px; font-weight: 600; color: var(--muted); margin: 17px 0 12px; padding-top: 16px; border-top: 1px solid var(--border) }
 .group-title:first-of-type { margin-top: 0; padding-top: 0; border-top: 0 }
 #settingsInterface label,#settingsOutput label,#settingsCollab label { grid-template-rows: auto 1fr auto }
+#settingsCollab { grid-template-columns: repeat(2,minmax(0,1fr)) }
+@media (max-width: 480px) {
+  #settingsCollab { grid-template-columns: minmax(0,1fr) }
+  #heldSession button { flex: 1 0 100% }
+}
 #timeouts { margin: 14px 0 12px }
 #timeouts input { width: 100% }
 .time-row { display: flex; align-items: center; gap: 8px }
@@ -275,6 +285,7 @@ details[open] summary { margin-bottom: 16px }
   </section>
   <section>
     <div class="spread section-title"><h2 data-i="tasks"></h2><small id="runningCount"></small></div>
+    <div id="heldSession" hidden></div>
     <div id="jobs"></div>
   </section>
   <section id="draftsSection">
@@ -366,7 +377,21 @@ const words = {
   waiting_input: ["Waiting for answers", "等待确认问题"],
   input_pending: ["Answer the pending questions before steering.", "请先处理待答问题，再追加指令。"],
   on_writer_lock: ["When session is busy", "会话被占用时"],
-  hint_on_writer_lock: ["Action when Codex Desktop holds the session lock.", "Codex 桌面端正占用同一会话时的处理方式"],
+  hint_on_writer_lock: ["What to do when Codex Desktop is using this session.", "Codex 桌面端正占用同一会话时的处理方式"],
+  keep_session_after_turn: ["Keep session after turn", "完成后保留会话"],
+  hint_keep_session_after_turn: ["Keep the latest finished session for a short window so viewing it in Codex Desktop does not block follow-ups. Desktop stays read-only until released.", "任务结束后短时间保留最近 1 个会话，避免去 Codex 桌面端查看结果后再续聊被占用。保留期间桌面端只读显示，随时可交还。"],
+  keep_off: ["Off (release right after each turn)", "关闭（默认，完成后立即释放）"],
+  "5m": ["Keep for 5 minutes", "保留 5 分钟"], "10m": ["Keep for 10 minutes", "保留 10 分钟"],
+  "15m": ["Keep for 15 minutes", "保留 15 分钟"], "30m": ["Keep for 30 minutes", "保留 30 分钟"],
+  held: ["Session held", "已保留会话"],
+  heldHere: ["You can view this session in Codex Desktop and continue here. Release it first to chat, archive or delete it in Desktop.", "Codex 桌面端此时仅只读查看，不会影响继续派单；如需在桌面端对话、归档或删除，请先交还。"],
+  heldElsewhere: ["Another Antigravity window is keeping this session open. Release it there to continue in Codex Desktop.", "此会话正由另一个 Antigravity 窗口保留，如需在 Codex 桌面端继续对话，请先回原窗口交还。"],
+  untitled: ["Untitled session", "未命名会话"],
+  release: ["Release to Codex App", "交还给 Codex 桌面端"],
+  releaseOpen: ["Release & open in Codex", "交还并在 Codex 中打开"],
+  released: ["Session released. Click Retry in Codex Desktop if needed.", "已交还。如桌面端仍显示只读，请点击「重试」。"],
+  openFailed: ["Session released. Open it in Codex Desktop manually.", "已交还，请在 Codex 桌面端手动打开会话。"],
+  releaseFailed: ["Could not confirm release. Check the current session and try again.", "未能确认交还，请查看当前会话状态后再试。"],
   draft_workspace: ["Draft workspace", "草稿工作区"],
   hint_draft_workspace: ["Edit in an isolated Git copy, then review and apply.", "在独立 Git 副本中修改，审核后再应用到项目"],
   inherit: ["Inherit Codex default", "沿用 Codex 默认"],
@@ -525,7 +550,7 @@ function read(key, tool, args) {
     const version = key === "preferences" ? ++preferenceVersion : null;
     const entry = call(tool, args).then(data => {
       if (shared.get(key) !== entry || (version !== null && preferenceVersion !== version)) return;
-      if (key === "jobs") setJobs(data.jobs);
+      if (key === "jobs") setJobs(data.jobs, data.held_session);
       if (key === "drafts") setDrafts(data.drafts);
       if (key === "preferences") showPreferences(data);
       if (key === "reverse_status") showReverse(data);
@@ -639,6 +664,7 @@ const groups = {
     question_policy: ["ask_user", "agent_triage", "agent_auto", "off"],
     on_writer_lock: ["prompt", "auto_fork_and_archive", "never_fork"],
     draft_workspace: ["off", "auto_on_write"],
+    keep_session_after_turn: ["off", "5m", "10m", "15m", "30m"],
   },
 };
 const choices = { ...groups.settingsInterface, ...groups.settingsOutput, ...groups.settingsCollab };
@@ -655,7 +681,8 @@ function drawFields() {
       field.append(node("span", tr(key)), node("span", tr("hint_" + key), "hint"));
       select.id = key;
       for (const value of values) {
-        const option = node("option", tr(key === "question_policy" && value === "off" ? "questions_off" : value));
+        const offLabel = { question_policy: "questions_off", keep_session_after_turn: "keep_off" };
+        const option = node("option", tr(value === "off" ? offLabel[key] ?? value : value));
         option.value = value;
         select.append(option);
       }
@@ -687,7 +714,10 @@ function showPreferences(p) {
   for (const key of presets) $(key).setAttribute("aria-pressed", String(p.preset === key));
   $("confirm").checked = p.confirm_before_write;
   $("receipt").checked = p.receipt_card === "compact";
-  for (const key of Object.keys(choices)) $(key).value = p.advanced[key] ?? (key === "question_policy" ? "ask_user" : emptyChoice(key));
+  for (const key of Object.keys(choices)) {
+    const fallback = key === "question_policy" ? "ask_user" : key === "keep_session_after_turn" ? "off" : emptyChoice(key);
+    $(key).value = p.advanced[key] ?? fallback;
+  }
   const values = { max_concurrent_tasks: 10, ...p.advanced };
   for (const key of limits) if (!editedLimits.has(key)) $(key).value = values[key];
   updateTimeHints();
@@ -706,7 +736,11 @@ async function save(change) {
     if (change.advanced?.reverse_model !== undefined) customEditing = false;
     for (const key of Object.keys(change.advanced ?? {})) editedLimits.delete(key);
     if (zh !== resolveZh()) { zh = resolveZh(); translate(); }
-    notice(tr("saved"));
+    if (change.advanced?.keep_session_after_turn === "off" && state.held?.local) {
+      shared.delete("jobs");
+      await inspect("jobs");
+    }
+    notice(saved.warning || tr("saved"), !!saved.warning);
   } catch (err) { report(err); }
   finally { saving = false; showPreferences(state.preferences); }
 }
@@ -903,6 +937,10 @@ const activities = new Map([
   ["Turn completed", "本轮已完成"], ["Job cancelled", "任务已取消"], ["Job failed", "任务失败"],
   ["Startup failed", "启动失败"], ["Conversation history changed", "对话历史已更改"],
   ["Finalizing completed turn", "正在整理结果"], ["Closing child process", "正在关闭子进程"],
+  ["Codex started another turn after completion. Check the conversation before retrying.", "Codex 又开始了一轮任务，已请求中断。再次派单前请先查看会话。"],
+  ["Queued messages changed. Check the conversation before retrying.", "排队消息已变化，再次派单前请先查看会话。"],
+  ["Codex became active again. Check the conversation before retrying.", "Codex 又开始运行，再次派单前请先查看会话。"],
+  ["Codex requested input after completion. Check the conversation before retrying.", "任务结束后 Codex 又请求输入，已拒绝。请先查看会话。"],
 ]);
 for (const [name, label] of Object.entries({ reasoning: "推理", "command execution": "执行命令",
   "file edit": "编辑文件", response: "生成回复", "plan update": "更新计划", "tool call": "调用工具",
@@ -956,8 +994,55 @@ function taskCard(job) {
   }
   return { entry, update };
 }
+let releasing = false, heldKey, remaining;
+function showHeld(session) {
+  const bar = $("heldSession");
+  state.held = session;
+  bar.hidden = !session;
+  if (!session) {
+    heldKey = null;
+    bar.replaceChildren();
+    return;
+  }
+  const { local, title, thread_id, hold_id, remaining_seconds } = session;
+  const key = JSON.stringify([hold_id, thread_id, local, title, zh, connected]);
+  if (heldKey !== key) {
+    heldKey = key;
+    const top = node("div", null, "spread");
+    remaining = node("span", null, "pill good");
+    top.append(node("strong", tr("held")), remaining);
+    const name = node("div", title || tr("untitled"), "session-name");
+    name.title = name.textContent;
+    bar.replaceChildren(top, name, node("div", tr(local ? "heldHere" : "heldElsewhere"), "hint"));
+    if (local && connected) {
+      const actions = node("div", null, "row");
+      async function release(action) {
+        if (releasing) return;
+        releasing = true;
+        for (const btn of actions.children) btn.disabled = true;
+        try {
+          const result = await call("console", { action, thread_id, hold_id });
+          if (!result.released) notice(tr("releaseFailed"), true);
+          else if (result.opened === false) notice(tr("openFailed"), true);
+          else notice(tr("released"));
+        } finally {
+          releasing = false;
+          for (const btn of actions.children) btn.disabled = false;
+          shared.delete("jobs");
+          await inspect("jobs");
+        }
+      }
+      actions.append(button(tr("release"), () => release("release_session")),
+        button(tr("releaseOpen"), () => release("release_and_open_in_codex"), "soft"));
+      bar.append(actions);
+    }
+  }
+  const minutes = Math.ceil(remaining_seconds / 60);
+  remaining.textContent = minutes > 0 ? (zh ? "剩余 " + minutes + " 分钟" : minutes + "m left") : (zh ? "正在交还" : "Releasing");
+}
 const cards = new Map();
-function setJobs(jobs) {
+function setJobs(jobs, held) {
+  showHeld(held);
   const wasActive = state.jobs.some(active);
   state.jobs = jobs;
   const count = jobs.filter(active).length;
@@ -1056,7 +1141,7 @@ function translate() {
   showReverse(state.reverse_status);
   health(state.doctor);
   quota(state.rate_limits);
-  setJobs(state.jobs);
+  setJobs(state.jobs, state.held);
   setDrafts(state.drafts);
 }
 function context(ctx = {}) {
@@ -1087,7 +1172,7 @@ function acceptSnapshot(result) {
   if (data.doctor) health(data.doctor);
   if (data.rate_limits) quota(data.rate_limits);
   if (!changingReverse) showReverse(data.reverse_status);
-  setJobs(data.jobs);
+  setJobs(data.jobs, data.held_session);
   setDrafts(data.drafts);
   if (connected) {
     void inspect("reverse_status");

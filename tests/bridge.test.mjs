@@ -45,6 +45,9 @@ test("MCP negotiates the protocol and exposes nine English tools with fixed sand
   assert.deepEqual([limit.type, limit.minimum, limit.maximum, limit.default], ["integer", 1, 20, 10]);
   assert.deepEqual(prefs.properties.advanced.properties.ui_language.enum, ["zh-CN", "en", null]);
   assert.deepEqual(prefs.properties.advanced.properties.live_order.enum, ["chronological", "newest_first"]);
+  const keep = prefs.properties.advanced.properties.keep_session_after_turn;
+  assert.equal(keep.default, "off");
+  assert.deepEqual(keep.enum, ["off", "5m", "10m", "15m", "30m"]);
   assert.deepEqual(prefs.properties.action.enum, ["get", "set", "reset", "enable_reverse", "disable_reverse"]);
   assert.deepEqual(prefs.properties.preset.enum, ["interactive", "default_fast", "minimal"]);
   assert.match(await call("start", { prompt: "test", sandbox: "danger-full-access" }, { error: true }), /Invalid sandbox/);
@@ -58,7 +61,7 @@ test("preferences persist across sessions, apply overrides, recompute presets an
   const defaults = {
     schema_version: 2, advanced: { reasoning_summary: null, verbosity: null, web_search: null,
       timeout_seconds: 43200, idle_timeout_seconds: 1200, max_concurrent_tasks: 10, ui_language: null,
-      live_order: "chronological", on_writer_lock: "prompt", draft_workspace: "off", question_policy: "ask_user", reverse_model: null },
+      live_order: "chronological", keep_session_after_turn: "off", on_writer_lock: "prompt", draft_workspace: "off", question_policy: "ask_user", reverse_model: null },
     initialized: false, preset: "interactive", tier_prompt: "first_turn", receipt_card: "compact",
     confirm_before_write: true, updated_at: null, storage_path: f.preferences,
   };
@@ -131,6 +134,30 @@ test("the saved concurrency limit gates new jobs without interrupting active job
   const peer = await f.connect();
   assert.equal((await peer.data("preferences", { action: "get" })).advanced.max_concurrent_tasks, 20);
   assert.equal((await data("preferences", { action: "reset" })).advanced.max_concurrent_tasks, 10);
+});
+
+test("keeping a session preserves onboarding and legacy preferences without changing conflict policy", async t => {
+  const f = fixture(t);
+  const { data, call } = await f.connect();
+  const set = keep_session_after_turn => ({ action: "set", advanced: { keep_session_after_turn } });
+  for (const bad of [null, false, 10, "1h", "0m", "5"]) {
+    assert.match(await call("preferences", set(bad), { error: true }), /keep_session_after_turn/);
+  }
+  assert(!fs.existsSync(f.preferences));
+  const first = await data("preferences", set("5m"));
+  assert.equal(first.initialized, false);
+  assert.equal(first.preset, "interactive");
+  await data("preferences", { action: "set", preset: "minimal", advanced: { on_writer_lock: "never_fork" } });
+  const legacy = readJson(f.preferences);
+  delete legacy.advanced.keep_session_after_turn;
+  fs.writeFileSync(f.preferences, JSON.stringify(legacy));
+  assert.equal((await data("preferences", { action: "get" })).advanced.keep_session_after_turn, "off");
+  assert.deepEqual(readJson(f.preferences), legacy);
+  for (const value of ["10m", "15m", "30m", "off"]) {
+    const saved = await data("preferences", set(value));
+    assert.deepEqual([saved.initialized, saved.preset, saved.advanced.on_writer_lock, saved.advanced.keep_session_after_turn],
+      [true, "minimal", "never_fork", value]);
+  }
 });
 
 test("interface-only saves preserve onboarding and invalid stored UI preferences cannot block tasks", async t => {
@@ -568,8 +595,9 @@ test("release check verifies an isolated archive with only the plugin runtime an
 test("total and idle timeouts interrupt independently even when the same plan keeps arriving", { timeout: 95000 }, async t => {
   const f = fixture(t);
   const { call } = await f.connect();
+  await call("preferences", { action: "set", advanced: { keep_session_after_turn: "5m" } });
   const start = (timeout_seconds, prompt) => call("start", {
-    prompt, ephemeral: true, wait_seconds: 0, timeout_seconds, idle_timeout_seconds: 60,
+    prompt, cwd: f.dir, wait_seconds: 0, timeout_seconds, idle_timeout_seconds: 60,
   });
   const invalid = await call("start", { prompt: "test", idle_timeout_seconds: 59 }, { error: true });
   assert.match(invalid, /idle_timeout_seconds.*60/);
@@ -580,6 +608,11 @@ test("total and idle timeouts interrupt independently even when the same plan ke
   const [idleResult, totalResult] = await Promise.all([wait(idle), wait(total)]);
   assert.equal(field(idleResult, "timeout_kind"), "idle");
   assert.equal(field(totalResult, "timeout_kind"), "total");
+  for (const result of [idleResult, totalResult]) {
+    assert.match(result, /deep_link: codex:\/\/threads\//);
+    assert.doesNotMatch(result, /session_held/);
+  }
+  assert.equal(f.events("thread/loaded/list").length, 0);
   assert(Number(field(idleResult, "elapsed_seconds")) >= 60);
   assert(Number(field(totalResult, "elapsed_seconds")) >= 10);
   assert.equal(f.events("turn/interrupt").length, 2);

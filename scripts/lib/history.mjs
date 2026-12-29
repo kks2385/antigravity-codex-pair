@@ -20,13 +20,14 @@ export async function latest(call, threadId) {
   return { thread, tip: turns[0], previous: turns[1]?.id ?? null };
 }
 
-export async function revertTurn(call, args, invalidate) {
+export async function revertTurn(call, args, invalidate, handOver) {
   const threadId = args.thread_id;
   const confirm = args.action === "confirm";
   const stale = { status: "stale_preview", thread_id: threadId, warning };
   const preview = previews.get(threadId);
   if (confirm) {
     if (!preview || preview.id !== args.target_turn_id || Date.now() > preview.until) return stale;
+    if (!await handOver(threadId)) return { status: "busy", thread_id: threadId, warning };
     const { thread } = await call("thread/resume", {
       threadId, excludeTurns: true, approvalPolicy: "never", sandbox: "read-only",
     });
@@ -61,7 +62,7 @@ export async function revertTurn(call, args, invalidate) {
   }
 }
 
-export async function finishArchive(job, source, call, { load, mutate, active }) {
+export async function finishArchive(job, source, call, { load, mutate, active, isHeld, ifUnheld }) {
   const tid = job.forkedFrom;
   const current = load();
   let entry;
@@ -74,11 +75,17 @@ export async function finishArchive(job, source, call, { load, mutate, active })
     }
     entry = { threadId: tid, forkedTo: job.threadId, expectedLastTurnId: source.tip.id,
       expectedUpdatedAt: source.thread.updatedAt, createdAt: new Date().toISOString(), attempts: 0 };
-    if (!mutate(s => { s.pendingArchive = s.pendingArchive.filter(x => x.threadId !== tid).concat(entry); })) {
-      throw new Error("Could not persist the archive request.");
+    if (!ifUnheld(tid, () => {
+      if (!mutate(s => {
+        s.pendingArchive = s.pendingArchive.filter(x => x.threadId !== tid).concat(entry);
+      })) throw new Error("Could not persist the archive request.");
+    })) {
+      job.archiveStatus = "skipped";
+      job.notices.push("The original conversation is still open in Antigravity. It was left in place.");
+      return;
     }
   } else {
-    entry = current.pendingArchive.find(e => !active.has(e.threadId) && !active.has(e.forkedTo));
+    entry = current.pendingArchive.find(e => !active.has(e.threadId) && !active.has(e.forkedTo) && !isHeld(e.threadId));
   }
   if (!entry) return;
   const { threadId, forkedTo } = entry;
@@ -109,6 +116,8 @@ export async function finishArchive(job, source, call, { load, mutate, active })
     // A fresh app-server typically sees the old thread as notLoaded. Acquire
     // its writer before treating it as idle. A Desktop lock keeps it queued.
     if (thread.status?.type === "notLoaded") {
+      if (isHeld(threadId)) return finish("skipped", "Original conversation is still open in Antigravity.");
+      job.archiveResumeAttempted = true;
       const loaded = await call("thread/resume", { threadId, excludeTurns: true });
       if (loaded.thread?.id !== threadId || loaded.thread.status?.type !== "idle") throw new Error("Source is busy.");
       ({ thread, tip } = await latest(call, threadId));
@@ -118,6 +127,7 @@ export async function finishArchive(job, source, call, { load, mutate, active })
     }
     if (thread.ephemeral || thread.status?.type !== "idle") throw new Error("Source is not confirmed idle.");
     if (!load().pendingArchive.some(matches)) return;
+    if (isHeld(threadId)) return finish("skipped", "Original conversation is still open in Antigravity.");
     await call("thread/archive", { threadId });
     finish("archived", "Archived the original bridge-owned thread after the fork.");
   } catch (err) {

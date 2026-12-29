@@ -99,7 +99,9 @@ for (const dirty of [false,true]) test("Git draft integrates additions, CRLF and
   const index = fs.readFileSync(indexPath);
   const refs = f.git("show-ref");
   const { data } = await f.connect();
+  await data("preferences", { action: "set", advanced: { keep_session_after_turn: "5m" } });
   const job = await launch(f,data);
+  assert.equal(job.session_held, undefined);
   const draft_id = job.draft_id, dir = f.draft(draft_id);
   const request = (action, extra={}) => data("draft",{ draft_id, action, ...extra });
   const [listed] = (await data("draft",{action:"list"})).drafts;
@@ -123,6 +125,8 @@ for (const dirty of [false,true]) test("Git draft integrates additions, CRLF and
   assert.equal(fs.existsSync(diff.patchPath),true);
   const next = await data("continue", { thread_id: job.thread_id, prompt:"Inspect", wait_seconds:10 });
   assert.equal(next.draft_id,draft_id);
+  assert.equal(next.session_held, undefined);
+  assert.equal(f.events("thread/loaded/list").length, 0);
   assert.equal(f.events("thread/resume")[0].params.cwd,path.join(dir,"repo","sub"));
   const review = await data("review", { cwd: f.cwd, draft_id, target:"uncommitted", wait_seconds:10 });
   assert.equal(review.draft_id,draft_id);

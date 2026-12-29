@@ -11,12 +11,12 @@ export function readConsole() {
 
 export const consoleTool = {
   name: "codex_app_console",
-  description: `Open the ${title} console to view tasks, usage, drafts and settings. Pass {} to launch. Only use open_in_codex on a user request to open a known persistent thread.`,
+  description: `Open the ${title} console to view tasks, usage, drafts and settings. Pass {} to launch. Only open or release sessions on user request. open_in_codex leaves the session as is.`,
   inputSchema: {
     type: "object", additionalProperties: false,
     properties: {
-      action: { type: "string", enum: ["snapshot", "open_in_codex"] },
-      job_id: { type: "string" }, thread_id: { type: "string" },
+      action: { type: "string", enum: ["snapshot", "open_in_codex", "release_session", "release_and_open_in_codex"] },
+      job_id: { type: "string" }, thread_id: { type: "string" }, hold_id: { type: "string" },
     },
   },
   _meta: {
@@ -38,11 +38,28 @@ function uuid(id) {
     /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i.test(id);
 }
 
-export async function callConsole(args, { listJobs, ownedThreads, snapshot }) {
+export async function callConsole(args, { listJobs, ownedThreads, snapshot, release }) {
   if (!args || typeof args !== "object" || Array.isArray(args)) throw new Error("Expected console arguments.");
   const keys = Object.keys(args);
   if (!keys.length || (keys.length === 1 && args.action === "snapshot")) {
     return result(await snapshot(), title);
+  }
+  if (["release_session", "release_and_open_in_codex"].includes(args.action)) {
+    const open = args.action === "release_and_open_in_codex";
+    if (keys.length !== 3 || !uuid(args.hold_id) || typeof args.thread_id !== "string" ||
+        !args.thread_id.trim() || (open && !uuid(args.thread_id))) {
+      throw new Error("Release requires thread_id and hold_id from the current session.");
+    }
+    const released = await release(args.thread_id, args.hold_id);
+    if (!open) return result(released);
+    if (!released.released) return result({ ...released, opened: false });
+    const url = "codex://threads/" + args.thread_id;
+    try {
+      await launchCodexUrl(url);
+      return result({ ...released, opened: true, deep_link: url });
+    } catch {
+      return result({ ...released, opened: false, deep_link: url, message: "Session released. Open it in Codex Desktop manually." });
+    }
   }
   const byJob = Object.hasOwn(args, "job_id");
   if (args.action !== "open_in_codex" || keys.length !== 2 || !uuid(byJob ? args.job_id : args.thread_id)) {

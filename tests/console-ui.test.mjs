@@ -149,7 +149,7 @@ test("both model selectors and all dynamic preferences keep their native select 
   }
   const h = pane();
   await h.start();
-  for (const id of ["ui_language", "live_order", "reasoning_summary", "verbosity", "web_search", "on_writer_lock", "draft_workspace", "question_policy"]) {
+  for (const id of ["ui_language", "live_order", "reasoning_summary", "verbosity", "web_search", "on_writer_lock", "draft_workspace", "question_policy", "keep_session_after_turn"]) {
     const select = h.get(id);
     assert.equal(select.tag, "select");
     assert.equal(select.parent.className, "select-wrap");
@@ -533,6 +533,70 @@ test("teardown drops queued reads and ignores late messages without sending job 
   await tick();
   assert.equal(h.toolCalls().length, 2);
   assert.deepEqual(h.sent.at(-1), { id: "end", result: {}, jsonrpc: "2.0" });
+});
+
+test("held session bar and settings are bilingual, local-only and follow the existing jobs poll", async () => {
+  assert.match(html, /id="heldSession" hidden/);
+  assert.match(html, /@media \(max-width: 480px\)[^@]*#heldSession button/);
+  for (const zh of [true, false]) {
+    const h = pane();
+    await h.start({ locale: zh ? "zh-CN" : "en", theme: zh ? "dark" : "light" });
+    const bar = h.get("heldSession");
+    assert(bar.hidden);
+    const select = h.get("keep_session_after_turn");
+    assert.equal(select.value, "off");
+    assert.equal(h.get("settingsCollab").children.length, 4);
+    assert.equal(select.parent.parent.children[0].textContent, zh ? "完成后保留会话" : "Keep session after turn");
+    assert.deepEqual(select.children.map(o => o.value), ["off", "5m", "10m", "15m", "30m"]);
+    assert.equal(select.children[0].textContent, zh ? "关闭（默认，完成后立即释放）" : "Off (release right after each turn)");
+    assert.equal(select.children[2].textContent, zh ? "保留 10 分钟" : "Keep for 10 minutes");
+    const set = async value => {
+      select.value = value;
+      const advanced = { keep_session_after_turn: value };
+      h.data.set = { ...h.data.get, advanced: { ...h.data.get.advanced, ...advanced } };
+      const save = select.onchange();
+      assert.deepEqual(h.toolCalls().at(-1).params.arguments, { action: "set", advanced });
+      await h.drain();
+      await save;
+    };
+    await set("10m");
+    const ids = { thread_id: "conversation", hold_id: "hold" };
+    const held = { ...ids, local: true, title: "<unsafe> Long title", remaining_seconds: 595 };
+    const poll = async session => {
+      h.data.jobs.held_session = session;
+      h.visible(false);
+      h.visible(true);
+      await h.drain();
+    };
+    const find = text => bar.find(el => el.textContent === text).length;
+    await poll({ ...held, local: false });
+    assert(!bar.hidden);
+    assert(bar.find(el => /另一个 Antigravity 窗口|Another Antigravity window/.test(el.textContent)).length);
+    assert.equal(bar.find(el => el.tag === "button").length, 0);
+    for (const [action, label] of [
+      ["release_session", zh ? "交还给 Codex 桌面端" : "Release to Codex App"],
+      ["release_and_open_in_codex", zh ? "交还并在 Codex 中打开" : "Release & open in Codex"],
+    ]) {
+      await poll(held);
+      assert(find(held.title) && find(zh ? "已保留会话" : "Session held") && find(zh ? "剩余 10 分钟" : "10m left"));
+      const btn = h.btn("heldSession", label);
+      await poll({ ...held, remaining_seconds: 534 });
+      assert(find(zh ? "剩余 9 分钟" : "9m left"));
+      assert.equal(h.btn("heldSession", label), btn);
+      h.data[action] = { released: true, opened: action === "release_and_open_in_codex" ? false : undefined };
+      h.data.jobs.held_session = null;
+      const done = btn.click();
+      assert.deepEqual(h.toolCalls().at(-1).params, { name: "codex_app_console", arguments: { action, ...ids } });
+      await h.drain();
+      await done;
+      assert(bar.hidden);
+      if (h.data[action].opened === false) assert.match(h.get("notice").textContent, /手动打开|manually/);
+    }
+    await poll(held);
+    h.data.jobs.held_session = null;
+    await set("off");
+    assert(bar.hidden);
+  }
 });
 
 test("question policy saves separately from draft isolation. Waiting tasks keep Cancel without a steer or answer input", async () => {

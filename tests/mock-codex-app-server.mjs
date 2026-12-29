@@ -43,6 +43,7 @@ function serve() {
   let timer;
   let approvalId;
   let currentCwd, reverted = false, resumeCount = 0;
+  const loaded = new Set();
   const notify = (method, params) => send({ method, params });
   const activity = (method, fields) => notify(method, { threadId: active.threadId, turnId: active.id, ...fields });
 
@@ -66,7 +67,32 @@ function serve() {
     }
     const error = status === "failed" ? { message: "Mock turn failed" } : null;
     activity("turn/completed", { turn: { id: active.id, status, items, error } });
+    const threadId = active.threadId;
     active = null;
+    function afterTurn() {
+      if (env.MOCK_EVENT_FILE && !fs.existsSync(env.MOCK_EVENT_FILE)) {
+        timer = setTimeout(afterTurn, 20);
+        return;
+      }
+      switch (env.MOCK_AFTER_TURN) {
+        case "active-turn":
+        case "turn": {
+          active = { id: "unexpected-turn", threadId, prompt: "", requests: new Set() };
+          const lines = [{ method: "turn/started", params: { threadId, turn: { id: active.id, status: "inProgress" } } }];
+          if (env.MOCK_AFTER_TURN === "active-turn") {
+            lines.unshift({ method: "thread/status/changed", params: { threadId, status: { type: "active" } } });
+          }
+          process.stdout.write(lines.map(line => JSON.stringify(line) + "\n").join(""));
+          break;
+        }
+        case "queue": notify("thread/queue/changed", { threadId }); break;
+        case "active": notify("thread/status/changed", { threadId, status: { type: "active" } }); break;
+        case "closed": notify("thread/closed", { threadId }); break;
+        case "exit": process.exit(0); break;
+        case "request": send({ id: 900, method: "item/tool/requestUserInput", params: { threadId } }); break;
+      }
+    }
+    if (status === "completed" && env.MOCK_AFTER_TURN) afterTurn();
   }
 
   function question(id) {
@@ -169,6 +195,7 @@ function serve() {
   }
 
   function dispatch({ id, method, params = {}, result }) {
+    if (!method && id === 900) return record("after/response", result);
     if (!method && active?.requests.has(id)) {
       record("question/response", { id, result });
       withdraw(id);
@@ -221,9 +248,17 @@ function serve() {
         const end = start + params.limit;
         return reply({ data: matches.slice(start, end), nextCursor: end < matches.length ? String(end) : null });
       }
+      case "thread/loaded/list":
+        if (env.MOCK_EXTRA_PAGE) return reply(params.cursor ? { data: ["unrelated"], nextCursor: null }
+          : { data: [...loaded], nextCursor: "next" });
+        return reply({ data: [...loaded], nextCursor: null });
+      case "thread/queue/list": return reply({ data: env.MOCK_QUEUED ? [{ id: "waiting" }] : [], nextCursor: null });
+      case "thread/goal/get": return reply({ goal: env.MOCK_GOAL ? { status: env.MOCK_GOAL } : null });
+      case "thread/backgroundTerminals/list":
+        return reply({ data: env.MOCK_TERMINAL ? [{ processId: "1" }] : [], nextCursor: null });
       case "thread/read": return reply({ thread: {
         ...(threads.find(t => t.id === params.threadId) ?? { id: params.threadId, name: "Original title", cwd: process.cwd() }),
-        status: { type: env.MOCK_THREAD_STATUS || "idle" }, historyMode: env.MOCK_HISTORY_MODE || "paginated",
+        status: { type: (loaded.has(params.threadId) && env.MOCK_LOADED_STATUS) || env.MOCK_THREAD_STATUS || "idle" }, historyMode: env.MOCK_HISTORY_MODE || "paginated",
         ephemeral: false, updatedAt: 1800000000,
       } });
       case "thread/turns/list": {
@@ -256,10 +291,11 @@ function serve() {
         }
         const tid = resume ? params.threadId : method === "thread/fork"
           ? "fork-" + params.threadId : env.MOCK_THREAD_ID ?? "thread-" + process.pid;
+        loaded.add(tid);
         const sandbox = params.sandbox === "workspace-write" ? "workspaceWrite" : "readOnly";
         return reply({
           cwd: currentCwd, thread: { id: tid, projectId: env.MOCK_THREAD_PROJECT_ID, cwd: env.MOCK_THREAD_CWD,
-            ephemeral: env.MOCK_EPHEMERAL === "1" || !!params.ephemeral, name: resume ? "Original title" : null, status: { type: env.MOCK_THREAD_STATUS || "idle" } },
+            ephemeral: env.MOCK_EPHEMERAL === "1" || !!params.ephemeral, name: resume ? "Original title" : null, status: { type: (resume && env.MOCK_LOADED_STATUS) || env.MOCK_THREAD_STATUS || "idle" } },
           model: params.model ?? config.model,
           serviceTier: params.serviceTier === "default" ? null : params.serviceTier ?? config.service_tier,
           reasoningEffort: params.config?.model_reasoning_effort ?? config.model_reasoning_effort,
@@ -283,7 +319,8 @@ function serve() {
       case "turn/interrupt":
         if (!active || params.threadId !== active.threadId || params.turnId !== active.id) return fail("Wrong turn");
         reply({});
-        complete("interrupted");
+        if (env.MOCK_COMPLETE_ON_INTERRUPT) complete("completed", "Completed during cancellation");
+        else complete("interrupted");
         return;
       default: return fail("Unknown method: " + method);
     }

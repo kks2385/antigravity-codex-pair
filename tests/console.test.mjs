@@ -56,6 +56,9 @@ test("UI negotiation gates both discovery and invocation and an empty launch doe
       ["aux_pane", "global"].map(type => ({ type, title })));
     const snapshot = await c.data("console", {});
     assert.equal(snapshot.preferences.preset, "interactive");
+    assert.equal(snapshot.preferences.advanced.keep_session_after_turn, "off");
+    assert.equal(snapshot.held_session, null);
+    assert.deepEqual(app.inputSchema.properties.action.enum, ["snapshot", "open_in_codex", "release_session", "release_and_open_in_codex"]);
     assert.deepEqual(snapshot.jobs, []);
     assert.deepEqual(snapshot.drafts, []);
     assert.equal(snapshot.reverse_status.registered, false);
@@ -130,6 +133,52 @@ test("only a persistent job, its known UUID or an owned thread can reach the OS 
   const other = await f.connect(false, google);
   assert.equal((await other.data("console", { action: "open_in_codex", thread_id: thread })).status, "opened");
   assert.equal(calls().length, 3);
+});
+
+test("viewing keeps a session open, release checks both IDs and only opens after a confirmed exit", async t => {
+  const f = fixture(t, { MOCK_THREAD_ID: thread });
+  const calls = stub(f);
+  const c = await f.connect(false, ui);
+  await c.data("preferences", { action: "set", advanced: { keep_session_after_turn: "10m" } });
+  const start = () => c.data("start", { cwd: f.dir, title: "My session", prompt: "hello", wait_seconds: 10 });
+  const first = await start();
+  const snapshot = async () => (await c.data("console", {})).held_session;
+  const held = await snapshot();
+  assert.equal(held.title, "My session");
+  assert.equal(held.local, true);
+  assert.equal(held.thread_id, thread);
+  assert.equal(held.hold_id, first.hold_id);
+  assert.equal(held.expires_at, first.hold_expires_at);
+  assert(held.remaining_seconds > 0 && held.remaining_seconds <= 600);
+  assert.equal(held.deep_link, "codex://threads/" + thread);
+  await c.data("console", { action: "open_in_codex", job_id: first.job_id });
+  assert.equal((await snapshot()).hold_id, held.hold_id);
+  assert.equal(f.events("stdin/closed").length, 0);
+  const args = { action: "release_session", thread_id: thread, hold_id: held.hold_id };
+  for (const bad of [{ ...args, job_id: first.job_id }, { ...args, hold_id: undefined }, { ...args, thread_id: undefined }]) {
+    await c.call("console", bad, { error: true });
+  }
+  assert.equal((await c.data("console", args)).released, true);
+  assert.equal(f.events("process/exit").length, 1);
+  assert.equal(await snapshot(), null);
+  const second = await start();
+  const open = { ...args, action: "release_and_open_in_codex" };
+  for (const stale of [open, { ...open, thread_id: unknown, hold_id: second.hold_id }]) {
+    const response = await c.data("console", stale);
+    assert(!response.released && !response.opened);
+  }
+  assert.equal(calls().length, 1);
+  assert.equal((await snapshot()).hold_id, second.hold_id);
+  const result = await c.data("console", { ...open, hold_id: second.hold_id });
+  assert(result.released && result.opened);
+  assert.equal(f.events("process/exit").length, 2);
+  assert.equal(await snapshot(), null);
+  assert.deepEqual(calls(), [[held.deep_link], [held.deep_link]]);
+  const third = await start();
+  fs.writeFileSync(f.env.CODEX_BRIDGE_OPENER_JS, "process.exit(1)");
+  const failed = await c.data("console", { ...open, hold_id: third.hold_id });
+  assert(failed.released && !failed.opened);
+  assert.equal(await snapshot(), null);
 });
 
 test("ephemeral job and thread are refused even when both IDs are well formed", async t => {

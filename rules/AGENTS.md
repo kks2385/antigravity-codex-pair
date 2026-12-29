@@ -35,7 +35,7 @@ Call `codex_app_control(action="answer", job_id=..., request_id=..., answers=[{q
 
 Never poll or relaunch. The primary waiter owns cancellation. Observers use inspect. Wait, steer or cancel by job ID from the originating chat. Check uncertain delivery before resending. After restart use `thread_read`.
 
-For `busy`, wait for the job or cleanup. For `locked`, no turn started. Respect `never_fork` unless the user changes it. Otherwise offer a retry (`fork_policy="never"`) or an approved fork (`fork_policy="force"` with `last_turn_id` if returned). Keep the prompt and draft, use a new request key and follow the confirmed thread. Only bridge-owned originals qualify for automatic archive after a successful fork. Report `archive_status="pending"` as pending.
+For `busy`, wait for the job or cleanup. For `locked`, no turn started. If `held_by_other_window=true`, ask the user to release the session in the original Antigravity window and retry there or here. Do not fork. For other conflicts, respect `never_fork` unless the user changes it. Otherwise offer a retry (`fork_policy="never"`) or an approved fork (`fork_policy="force"` with `last_turn_id` if returned). Keep the prompt and draft, use a new request key and follow the confirmed thread. Only bridge-owned originals qualify for automatic archive after a successful fork. Report `archive_status="pending"` as pending.
 
 ## Drafts and history
 
@@ -45,4 +45,6 @@ Preview `codex_app_revert` and identify the latest turn. Files remain unchanged.
 
 ## Results
 
-Summarize findings with the project, thread title and the confirmed persistent `deep_link` as a Markdown link (using the new thread after a fork). With `receipt_card="compact"`, end completed or timed-out runs with a short localized blockquote. Include actual model, effort, speed, duration, turn usage, cache hits, last call, thread totals and available quota with reset time. Flag missing or observed-only figures, downgrades, timeouts and partial work. With `receipt_card="off"`, omit the receipt.
+Summarize findings with the project, thread title and the confirmed persistent `deep_link` as a Markdown link (using the new thread after a fork). Keep the link in completion and timeout reports. If `session_held=true`, add one sentence with the local time from `hold_expires_at` and explain that the user can release the session in the console or ask you to do it. On request call `codex_app_control(action="release_session", thread_id=..., hold_id=...)` using the current IDs. Only report success if `released=true`.
+
+With `receipt_card="compact"`, end completed or timed-out runs with a short localized blockquote. Include actual model, effort, speed, duration, turn usage, cache hits, last call, thread totals and available quota with reset time. Flag missing or observed-only figures, downgrades, timeouts and partial work. With `receipt_card="off"`, omit the receipt.
