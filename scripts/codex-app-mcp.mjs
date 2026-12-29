@@ -20,6 +20,7 @@ import { checkedDirectory, createProject, inspectProjects, projectProperties, re
 import { jobFeed } from "./lib/job-snapshots.mjs";
 import { createLiveTrace, forgetThreadTraces, liveDeltas, pruneLiveTraces } from "./lib/live-trace.mjs";
 import { latest, revertTurn, finishArchive } from "./lib/history.mjs";
+import { createSessionHold, keepDurations, otherWindowMessage } from "./lib/session-hold.mjs";
 
 const stateFile = () => dataPath(process.env.CODEX_BRIDGE_STATE_FILE, "bridge-state.json", ".bridge-state.json");
 
@@ -246,6 +247,7 @@ const advancedSchema = {
   live_order: choices("Order of activity entries in Codex Live.", "chronological", "newest_first"),
   question_policy: choices("Who answers Codex questions during a turn.", ...questionPolicies),
   on_writer_lock: choices("Default writer conflict behavior.", "prompt", "auto_fork_and_archive", "never_fork"),
+  keep_session_after_turn: { ...choices("Keep the latest finished session open for follow-ups.", ...keepDurations), default: "off" },
   draft_workspace: choices("Default write isolation.", "off", "auto_on_write"),
   reverse_model: { type: ["string", "null"], minLength: 1, maxLength: 120, pattern: "^[^\\s\\u0000-\\u001f\\u007f-\\u009f]+$",
     description: "Default Desktop model ID. Use null for automatic Desktop Pro routing." },
@@ -256,6 +258,7 @@ const advancedDefaults = {
   max_concurrent_tasks: advancedSchema.max_concurrent_tasks.default,
   ...interfacePreferences(),
   question_policy: "ask_user", on_writer_lock: "prompt", draft_workspace: "off", reverse_model: null,
+  keep_session_after_turn: advancedSchema.keep_session_after_turn.default,
 };
 
 const commonProperties = {
@@ -412,9 +415,9 @@ const TOOLS = [
       },
     },
   },
-  tool("control", "Answer the current pending_input, steer a running turn, or cancel an execution.", ["action", "job_id"], {
-    action: choices("Control operation.", "answer", "steer", "cancel"), job_id: stringArg("Exact job ID."),
-    ...answerProperties, thread_id: threadArg, prompt: stringArg("Steering message."),
+  tool("control", "Answer, steer or cancel by job ID. Release a finished session by thread ID on user request.", ["action"], {
+    action: choices("Control operation.", "answer", "steer", "cancel", "release_session"), job_id: stringArg("Exact job ID."),
+    ...answerProperties, thread_id: threadArg, hold_id: stringArg("Current session identifier from the completion report."), prompt: stringArg("Steering message."),
   }),
   tool("review", "Launch native inline review with a fresh reviewer context. Call codex_app_wait and share a returned live_link in your final waiting reply.", ["target"], {
     ...reviewProperties, ...projectProperties, thread_id: threadArg, client_request_key: stringArg("Unique retry key."),
@@ -570,10 +573,10 @@ function managePreferences(args) {
     const current = getPreferences();
     const base = args.preset ? PRESETS[args.preset] : current;
     const values = Object.fromEntries(preferenceFields.map(key => [key, args[key] ?? base[key]]));
-    const uiOnly = !args.preset && !preferenceFields.some(key => Object.hasOwn(args, key)) &&
-      Object.keys(args.advanced ?? {}).every(key => key === "ui_language" || key === "live_order");
+    const preserveSetup = !args.preset && !preferenceFields.some(key => Object.hasOwn(args, key)) &&
+      Object.keys(args.advanced ?? {}).every(key => ["ui_language", "live_order", "keep_session_after_turn"].includes(key));
     return { schema_version: 2, advanced: { ...current.advanced, ...args.advanced },
-      initialized: current.initialized || !uiOnly, preset: matchingPreset(values), ...values, updated_at: new Date().toISOString() };
+      initialized: current.initialized || !preserveSetup, preset: matchingPreset(values), ...values, updated_at: new Date().toISOString() };
   });
   return saved ? { ...saved, storage_path: file } : defaultPreferences();
 }
@@ -593,6 +596,9 @@ const requestKeyToJob = new Map();      // client_request_key -> jobId
 const activeThreadIds = new Map();      // Retain locks during archiving and cleanup.
 const activeWaiters = new Map();        // mcpRequestId -> waiter
 const inFlightRpcIds = new Set();       // All active tools/call request IDs.
+const sessions = createSessionHold({
+  setting: () => getPreferences().advanced.keep_session_after_turn, load: loadBridgeState,
+});
 
 process.stdout.on("error", (err) => {
   stdoutBroken = true;
@@ -821,6 +827,12 @@ function validateArgs(tool, args) {
       } else requiredText(key);
     }
     if (tool === "control") {
+      if (args.action === "release_session") {
+        requiredText("thread_id");
+        if ("job_id" in args || "prompt" in args) throw new Error("Release accepts only thread_id and optional hold_id.");
+        return;
+      }
+      if ("hold_id" in args) throw new Error("Only release_session accepts hold_id.");
       requiredText("job_id");
       if (args.action === "steer") requiredText("prompt");
       else if ("prompt" in args) throw new Error("Only steer accepts a prompt.");
@@ -1462,7 +1474,7 @@ async function consoleSnapshot() {
   catch (err) { reverse = { conflict: true, message: err.message }; }
   const { drafts } = await manageDraft({ action: "list", fast: true });
   return { preferences: getPreferences(), doctor: cached("doctor"), rate_limits: cached("rate_limits"),
-    reverse_status: reverse, reverse_models: cachedReverseModels(), jobs: feed.list(), drafts };
+    reverse_status: reverse, reverse_models: cachedReverseModels(), jobs: feed.list(), held_session: sessions.snapshot(), drafts };
 }
 
 async function inspectCodex(args) {
@@ -1794,6 +1806,8 @@ function createCodexAppJob(mode, args, requestFingerprint, conversationId) {
     let appliedSettings = null;
     let turnPending = false;
     let completedSeen = false;
+    let sessionWatch;
+    let cancelledDuringCompletion = false;
     let quotaRead = null;
     let priorUsage = null;
     let baseline = null;
@@ -1918,12 +1932,25 @@ function createCodexAppJob(mode, args, requestFingerprint, conversationId) {
       try {
         await finishArchive(job, forkSource, (m, p) => rpc.request(m, p, ARCHIVE_ITEM_TIMEOUT_MS), {
           load: loadBridgeState, mutate: mutateBridgeState, active: activeThreadIds,
+          isHeld: sessions.isHeld, ifUnheld: sessions.ifUnheld,
         });
       } catch (err) { serverNotices.push("Archive cleanup failed: " + err.message); }
     }
 
+    function blockedByPeer() {
+      try {
+        if (!sessions.peer(initialThreadId)) return false;
+        job.heldByOtherWindow = true;
+        void failOrAbort(new Error(otherWindowMessage), "locked");
+      } catch {
+        void failOrAbort(new Error("Cannot check which window is using this session. Retry later."), "locked");
+      }
+      return true;
+    }
+
     async function handleConflict(force = false) {
       if (!force) {
+        if (blockedByPeer()) return;
         lockDeadline ??= performance.now() + 2000;
         if (performance.now() < lockDeadline) {
           await new Promise(resolve => setTimeout(resolve, Math.min(500, lockDeadline - performance.now())));
@@ -1932,7 +1959,7 @@ function createCodexAppJob(mode, args, requestFingerprint, conversationId) {
       }
       try { forkSource = await latest(rpc.request, initialThreadId); }
       catch (err) { serverNotices.push("Original history unavailable: " + err.message); }
-      if (abortIntent || finalizationStarted) return;
+      if (abortIntent || finalizationStarted || (!force && blockedByPeer())) return;
       const tip = forkSource?.tip;
       if (tip?.status === "inProgress" && !force) {
         return failOrAbort(new Error("The original conversation has an active turn. Wait for it to finish."), "busy");
@@ -1968,6 +1995,13 @@ function createCodexAppJob(mode, args, requestFingerprint, conversationId) {
       }) });
     }
 
+    async function resumeAfterInitialize() {
+      if (!await sessions.handOver(initialThreadId)) {
+        return failOrAbort(new Error("Codex is still closing the previous session. Wait and retry."), "busy");
+      }
+      resume();
+    }
+
     function resume() {
       sendStartupRequest({ id: 2, method: "thread/resume", params: {
         threadId: initialThreadId, excludeTurns: true, ...threadOverrides,
@@ -1991,7 +2025,7 @@ function createCodexAppJob(mode, args, requestFingerprint, conversationId) {
     function shutdownChildGracefully() {
       if (shutdownPromise) return shutdownPromise;
       shutdownPromise = (async () => {
-        setActivity("Closing child process", "closing");
+        if (!settled) setActivity("Closing child process", "closing");
         if (!child.stdin.destroyed) {
           try {
             child.stdin.end();
@@ -2035,7 +2069,7 @@ function createCodexAppJob(mode, args, requestFingerprint, conversationId) {
       job.errorMessage = errorMessage;
       job.lastActivity =
         nextStatus === "completed"
-          ? "Turn completed"
+          ? job.sessionWarning ?? "Turn completed"
           : nextStatus === "cancelled"
             ? "Job cancelled"
             : "Job failed";
@@ -2066,7 +2100,27 @@ function createCodexAppJob(mode, args, requestFingerprint, conversationId) {
       job.phase = "finalizing";
       setActivity("Finalizing completed turn", "finalizing");
 
+      const canKeep = () => serverPhase !== "shutting_down" && !abortIntent && !cancelledDuringCompletion &&
+        !shutdownPromise && !childClosed && !exitInfo && child.stdin.writable && !child.stdout.destroyed &&
+        !reapingJobs.has(jobId) && !job.archiveResumeAttempted;
+      if (canKeep() && job.confirmed && !job.ephemeral && !job.draftId && !binding && ["start", "continue"].includes(mode)) {
+        try {
+          if (getPreferences().advanced.keep_session_after_turn !== "off") {
+            sessionWatch = sessions.watch({ job, output: child.stdout, request: rpc.request, close: shutdownChildGracefully, canKeep,
+              warn(message) {
+                serverNotices.push(message);
+                job.sessionWarning = message;
+                if (settled) { job.lastActivity = message; feed.publish(true); }
+              } });
+          }
+        } catch { /* If settings cannot be read, finish normally. */ }
+      }
       await Promise.all([refreshQuota(), finalizeTitle(), runPostTurnArchiveCleanup(), configRead]);
+      job.holdId = await sessionWatch?.keep();
+      if (job.holdId) {
+        commitTerminalState("completed", { outcome: { reply: finalReply() } });
+        return;
+      }
       const closeRes = await shutdownChildGracefully();
       const notices = serverNotices;
       const replySnapshot = finalReply();
@@ -2111,8 +2165,8 @@ function createCodexAppJob(mode, args, requestFingerprint, conversationId) {
         const reason = abortIntent.kind === "timeout" ? abortIntent.reason : `Job cancelled (${abortIntent.reason})`;
         message = message ? `${reason}\n${message}` : reason;
       }
-      if (isWriterLockError(message) || isWriterLockError(stderrTail)) {
-        message = `Writer lock conflict on thread ${job.threadId || ""}. Switch away from this thread in Codex Desktop App or enable fork_on_lock.\nOriginal error: ${message}`;
+      if (!job.heldByOtherWindow && (isWriterLockError(message) || isWriterLockError(stderrTail))) {
+        message = `Writer lock conflict on thread ${job.threadId || ""}. Close the application using the conversation and retry, or ask before creating a branch.\nOriginal error: ${message}`;
       }
       if (closeRes.stillAlive) {
         message += "\n\n[Cleanup warning] codex app-server did not exit in time. Thread locks remain held until it exits.";
@@ -2152,7 +2206,10 @@ function createCodexAppJob(mode, args, requestFingerprint, conversationId) {
     job.cancel = async (reason, kind = "cancel", timeoutKind = null) => {
       if (settled) return donePromise;
       if (finalizationStarted) {
-        if (kind === "cancel" && completedSeen) noteCompletedCancel();
+        if (kind === "cancel" && completedSeen) {
+          cancelledDuringCompletion = true;
+          noteCompletedCancel();
+        }
         return donePromise;
       }
       if (!abortIntent) {
@@ -2199,7 +2256,12 @@ function createCodexAppJob(mode, args, requestFingerprint, conversationId) {
       if (!await waitBounded(stopping, INTERRUPT_WAIT_MS)) await shutdownChildGracefully();
     };
 
+    function disconnected() {
+      if (!shutdownPromise) sessionWatch?.stop();
+    }
+    child.stdin.once("close", disconnected);
     child.stdin.on("error", (err) => {
+      disconnected();
       if (!shutdownPromise && !settled) {
         void failOrAbort(new Error(`codex app-server stdin error: ${err.message}`), "failed");
       }
@@ -2210,15 +2272,18 @@ function createCodexAppJob(mode, args, requestFingerprint, conversationId) {
     });
 
     child.on("error", (err) => {
+      disconnected();
       void failOrAbort(new Error(`Failed to start codex app-server: ${err.message}`), "failed");
     });
 
     child.on("exit", (code, signal) => {
       exitInfo = { code, signal };
+      disconnected();
     });
 
     child.on("close", (code, signal) => {
       childClosed = true;
+      sessionWatch?.closed();
       rl.close();
       if (reapingJobs.delete(jobId)) {
         releaseThreadLocks();
@@ -2335,6 +2400,8 @@ function createCodexAppJob(mode, args, requestFingerprint, conversationId) {
 
     function processNotification(msg, receivedAt) {
       const { tid, turnId: evTurnId } = extractEventIds(msg.params);
+      sessionWatch?.observe(msg.method, msg.params, tid, evTurnId);
+      if (settled) return;
       if ((job.threadId && tid && tid !== job.threadId) ||
           (job.turnId && evTurnId && evTurnId !== job.turnId)) {
         recordDiagnostic(`Notification for a different thread or turn (${msg.method})`, receivedAt);
@@ -2505,9 +2572,12 @@ function createCodexAppJob(mode, args, requestFingerprint, conversationId) {
       input: child.stdout,
       crlfDelay: Infinity,
     });
+    rl.on("error", err => {
+      disconnected();
+      if (!shutdownPromise && !settled) void failOrAbort(new Error("Cannot read Codex output: " + err.message));
+    });
 
     rl.on("line", (rawLine) => {
-      if (settled) return;
       try {
         const receivedAt = performance.now();
         const line = rawLine.trim();
@@ -2520,6 +2590,17 @@ function createCodexAppJob(mode, args, requestFingerprint, conversationId) {
           return;
         }
         if (!msg || typeof msg !== "object" || Array.isArray(msg)) {
+          return;
+        }
+
+        if (sessionWatch && msg.id !== undefined && typeof msg.method === "string") {
+          sendToAppServer({ id: msg.id, ...handleServerReverseRequest(msg.method) });
+          sessionWatch.stop("Codex requested input after completion. Check the conversation before retrying.");
+          return;
+        }
+        if (settled) {
+          if (typeof msg.method === "string") processNotification(msg, receivedAt);
+          else rpc.settle(msg);
           return;
         }
 
@@ -2568,7 +2649,7 @@ function createCodexAppJob(mode, args, requestFingerprint, conversationId) {
             void startThread().catch(err => failOrAbort(err));
           } else if (mode === "continue" && args.fork_policy === "force") {
             void handleConflict(true);
-          } else resume();
+          } else void resumeAfterInitialize().catch(err => failOrAbort(err, "busy"));
           return;
         }
 
@@ -2649,7 +2730,10 @@ function createCodexAppJob(mode, args, requestFingerprint, conversationId) {
           }
           notifyWaitersHandshake();
           for (const event of bufferedEvents.splice(0, bufferedEvents.length)) {
-            if (event.input) inputs.enqueue(event.input);
+            if (event.input && sessionWatch) {
+              sendToAppServer({ id: event.input.rpcId, result: { answers: {} } });
+              sessionWatch.stop("Codex requested input after completion. Check the conversation before retrying.");
+            } else if (event.input) inputs.enqueue(event.input);
             else processNotification(event.msg, event.receivedAt);
           }
           return;
@@ -2663,7 +2747,7 @@ function createCodexAppJob(mode, args, requestFingerprint, conversationId) {
               if (i >= 0) bufferedEvents.splice(i, 1);
               return;
             }
-            const critical = ["turn/started","turn/completed","thread/tokenUsage/updated","item/completed","model/rerouted"].includes(msg.method);
+            const critical = ["thread/closed","thread/queue/changed","thread/status/changed","turn/started","turn/completed","thread/tokenUsage/updated","item/completed","model/rerouted"].includes(msg.method);
             const transient = msg.method === "item/started" || msg.method === "turn/plan/updated" || PROGRESS_DELTA_TYPES.has(msg.method);
             if (critical || transient) {
               const { tid } = extractEventIds(msg.params);
@@ -2707,7 +2791,8 @@ function jobSnapshot(job) {
     question_policy: job.questionPolicy, needs_input: job.phase === "waiting_input",
     project_id: job.projectId, project_resolution: job.projectResolution, requested_relative_dir: job.requestedRelativeDir,
     ...(job.status === "locked" ? { turn_started: false, last_turn_id: job.lastTurnId,
-      options: ["retry_same_thread", "fork_and_continue"] } : {}),
+      ...(job.heldByOtherWindow ? { held_by_other_window: true, options: ["retry_same_thread"] }
+        : { options: ["retry_same_thread", "fork_and_continue"] }) } : {}),
   };
 }
 
@@ -2721,7 +2806,8 @@ function localSummaries() {
 
 function formatJobListResponse() {
   const list = feed.list();
-  if (!list.length) return toolResult({ jobs: [] }, "No active or retained bridge jobs.");
+  const data = { jobs: list, held_session: sessions.snapshot() };
+  if (!list.length) return toolResult(data, "No active or retained bridge jobs.");
   const lines = ["total_jobs: " + list.length, ""];
   for (const job of list) {
     const parts = ["job_id=" + job.job_id, "status=" + job.status, "phase=" + job.phase,
@@ -2732,7 +2818,7 @@ function formatJobListResponse() {
     parts.push("activity=" + job.activity);
     lines.push("- " + parts.join(" | "));
   }
-  return toolResult({ jobs: list }, lines.join("\n"));
+  return toolResult(data, lines.join("\n"));
 }
 
 async function formatJobResponse(job, options = {}) {
@@ -2740,6 +2826,7 @@ async function formatJobResponse(job, options = {}) {
     (options.dispatch || job.phase !== "waiting_input") && await isLiveSidecarRunning();
   // The job can finish while the loopback check is pending. Take one snapshot afterwards.
   const data = jobSnapshot(job);
+  if (job.status === "completed") Object.assign(data, sessions.receipt(job.holdId));
   if (data.needs_input && (!job.conversationId || job.conversationId === options.conversationId)) {
     data.pending_input = job.inputs.snapshot();
     data.next_action = "answer";
@@ -2816,6 +2903,10 @@ function formatJobText(job, data, { forCancel = false, dispatch = false } = {}) 
     if (job.forkedFrom) headerLines.push(`forked_from: ${job.forkedFrom}`);
     headerLines.push(`status: completed`, `elapsed_seconds: ${elapsedSec}`);
     if (job.clientRequestKey) headerLines.push(`client_request_key: ${job.clientRequestKey}`);
+    if (data.session_held) {
+      headerLines.push("session_held: true", "hold_id: " + data.hold_id, "hold_expires_at: " + new Date(data.hold_expires_at).toISOString(),
+        "Codex Desktop is read-only until then. Release the session in the console or ask me to release it.");
+    }
     if (job.ephemeral) headerLines.push("ephemeral: true");
     headerLines.push(...receiptLines(job));
     const body = o.reply || "(Codex returned no final text for this turn.)";
@@ -2927,6 +3018,7 @@ async function gracefulShutdown(reason) {
   activeWaiters.clear();
 
   await Promise.allSettled([
+    sessions.releaseCurrent(),
     ...occupiedJobs().map(job => job.shutdown(reason)),
     ...Array.from(inspectChildren).map(killProcessTree),
   ]);
@@ -2972,9 +3064,13 @@ async function revert(args) {
       }
       if (changed) feed.publish(true);
       return ok;
-    }));
+    }, sessions.handOver));
   } catch (err) {
-    if (isWriterLockError(err)) return { status: "locked", thread_id: tid };
+    if (isWriterLockError(err)) {
+      let peer = false;
+      try { peer = !!sessions.peer(tid); } catch { /* A damaged registry cannot hide the lock error. */ }
+      return { status: "locked", thread_id: tid, ...(peer && { held_by_other_window: true, message: otherWindowMessage }) };
+    }
     throw err;
   } finally { activeThreadIds.delete(tid); }
 }
@@ -3112,13 +3208,18 @@ async function handleIncomingMessage(msg) {
       try {
         const conversationId = checkedConversation(params?._meta);
         if (action === "console") {
-          sendResult(id, await callConsole(args, { listJobs: feed.list, ownedThreads: () => loadBridgeState().ownedThreads, snapshot: consoleSnapshot }));
+          sendResult(id, await callConsole(args, { listJobs: feed.list, ownedThreads: () => loadBridgeState().ownedThreads,
+            snapshot: consoleSnapshot, release: sessions.release }));
           return;
         }
         validateArgs(action, args);
         if (action === "preferences") {
           const data = managePreferences(args);
           if (args.action !== "get") inspectCache.delete("doctor");
+          if (["set", "reset"].includes(args.action) && data.advanced.keep_session_after_turn === "off") {
+            const result = await sessions.releaseCurrent();
+            if (result && !result.released) data.warning = "Codex is still closing this session. Wait before retrying.";
+          }
           sendResult(id, toolResult(data));
           return;
         }
@@ -3127,6 +3228,17 @@ async function handleIncomingMessage(msg) {
           return;
         }
         if (action === "draft" || action === "revert") {
+          if (action === "draft" && args.confirm && ["apply", "discard"].includes(args.action)) {
+            for (const [tid, binding] of Object.entries(loadBridgeState().draftThreads)) {
+              if (binding.id !== args.draft_id) continue;
+              let peer = false;
+              try { peer = !!sessions.peer(tid); } catch { /* Fall back to local handover and Git draft lease. */ }
+              if (peer || !await sessions.handOver(tid)) {
+                sendResult(id, toolResult({ status: "busy", draft_id: args.draft_id, message: "Release this session in its Antigravity window first." }));
+                return;
+              }
+            }
+          }
           const data = await (action === "draft" ? manageDraft(args) : revert(args));
           if (data.status === "discarded" && !mutateBridgeState(state => {
             for (const binding of Object.values(state.draftThreads)) {
@@ -3164,6 +3276,10 @@ async function handleIncomingMessage(msg) {
         }
 
         if (action === "control") {
+          if (args.action === "release_session") {
+            sendResult(id, toolResult(await sessions.release(args.thread_id.trim(), args.hold_id)));
+            return;
+          }
           const job = resolveJobByArgs({ job_id: args.job_id });
           if (args.thread_id && args.thread_id !== job.threadId) throw new Error("Control thread does not match the current job thread.");
           switch (args.action) {
