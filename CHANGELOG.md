@@ -1,8 +1,42 @@
 # 更新日志
 
-[English](CHANGELOG.en.md) · [简体中文说明](README.md) · [发版与更新日志规范](docs/RELEASING.md)
+[English](CHANGELOG.en.md) · [简体中文说明](README.md) · [发版与更新日志规范](https://github.com/kks2385/antigravity-codex-pair/blob/main/docs/RELEASING.md)
 
 本文件记录 **Codex Pair**（`codex-pair`）的所有重要变更。
+
+## [2.6.0] - 2026-12-31
+
+### 新增
+
+- 支持 MCP Apps 的宿主默认在对话中显示**持久任务监控卡片**。卡片显示进度、最近的阶段汇报、命令和改动数量。普通任务运行时可追加指令，等待回答和原生审查期间除外。取消任务需二次确认。任务结束后卡片自动收起，可展开摘要，并在对应线程可用时打开 Codex。
+- **过程图片**仅来自本轮 Codex 的 `imageView` 或 `ImageView` 事件。插件不扫描项目中的其他图片。Codex Live 通过令牌保护的接口读取已核验的本地图片，单张上限为 16 MiB。卡片最多预览最近 3 张，单张超过 512 KiB 时提示前往 Codex Live 查看。
+
+### 改进
+
+- **进度估算**结合本机同项目、同推理强度的任务耗时以及本轮计划和执行阶段，根据已用时间更新剩余时间区间。命令连续 45 秒没有新输出时，界面改为显示“等待命令返回”和等待时长。
+- `PLUGIN_DATA/progress-stats.json` 仅保留最近 200 条正常完成的持久任务耗时摘要，不含提示词、回复正文或明文路径。`PLUGIN_DATA/live-images/` 单独保存本机图片路径映射，随相应 Live 记录清理。
+
+### 变更
+
+- Codex Live 默认使用**简报模式**。命令和文件改动按阶段汇总，点击计数可展开。切换到**技术明细**可查看命令输出、推理摘要和交互记录。图片缩略图随汇报显示，顶部画廊可浏览本轮图片。
+- 安装指南增加了可在 Antigravity 对话中直接发送的安装和体检请求。
+
+### 兼容性说明
+
+- 不支持 UI 的客户端仍使用原有 9 个正向工具。临时任务不显示监控卡片。
+- 仅当派发结果返回 `inline_card_recommended=true` 时，调用一次 `codex_app_monitor_card(job_id=…)`，再调用 `codex_app_wait`。`codex_app_monitor_action` 仅供应用调用，模型不可见。
+- 控制台的**高级设置 → 界面 → 对话内监控卡片**对应 `advanced.inline_monitor_card`，默认开启。关闭后，新任务保留文字回复和可用的 Codex Live 链接，不插入空框。切换工作方式预设会保留此设置。
+
+### 升级指引
+
+1. 等待运行中的任务结束，备份自行修改的插件文件。从 v2.2.x 或更早版本升级时，先按 [旧版迁移说明](https://github.com/kks2385/antigravity-codex-pair/blob/main/README.md#安装与升级) 处理草稿和反向调用。
+2. 在仓库根目录，Windows 用户运行 `.\scripts\install.ps1 -Version v2.6.0`，macOS 或 Linux 用户运行 `sh scripts/install.sh --version v2.6.0`。也可以将本页的 ZIP 解压到 `~/.gemini/config/plugins/codex-pair`，确保 `plugin.json` 直接位于该目录下。
+3. 启用 Codex Pair 并重载 Antigravity。在插件目录中运行 `node scripts/codex-app-mcp.mjs --version` 和 `node scripts/codex-app-mcp.mjs --doctor`，核对版本与连接状态。
+
+### 发行包与验证
+
+- `codex-pair-2.6.0.zip` 包含 38 个文件。
+- 已通过 `node --test`、`node scripts/pack-release.mjs --check` 和 `agy plugin validate --strict`。
 
 ## [2.5.0] - 2026-12-30
 

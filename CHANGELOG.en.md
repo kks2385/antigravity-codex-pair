@@ -1,8 +1,42 @@
 # Changelog
 
-[简体中文](CHANGELOG.md) · [English README](README.en.md) · [Release & Changelog Guide](docs/RELEASING.md)
+[简体中文](CHANGELOG.md) · [English README](README.en.md) · [Release & Changelog Guide](https://github.com/kks2385/antigravity-codex-pair/blob/main/docs/RELEASING.md)
 
 All notable changes to **Codex Pair** (`codex-pair`) are documented in this file.
+
+## [2.6.0] - 2026-12-31
+
+### Added
+
+- Hosts that support MCP Apps show an **in-chat monitor card** for persistent tasks by default. It shows progress, the latest report, and command and change counts. You can add instructions during an ordinary running task, except while an answer is pending or during a native review. Cancellation requires confirmation. The card collapses when the task ends. Expand the summary or open Codex when the thread is available.
+- **Process images** come only from Codex `imageView` or `ImageView` events in the current turn. The plugin does not scan the project for other images. Codex Live reads verified local images up to 16 MiB each through a token-protected endpoint. The card previews up to the 3 latest images and directs you to Codex Live for files over 512 KiB.
+
+### Improved
+
+- **Progress estimates** use local task durations for the same project and reasoning effort, the current plan, and execution phases. The remaining time range adjusts as time passes. After 45 seconds without new command output, the UI shows “Waiting for command” and the time spent waiting.
+- `PLUGIN_DATA/progress-stats.json` keeps duration summaries for the 200 most recent successfully completed persistent tasks, without prompts, reply text, or plain-text paths. Local image path mappings are stored separately in `PLUGIN_DATA/live-images/` and removed with the corresponding Live records.
+
+### Changed
+
+- Codex Live opens in **Briefing** by default. Select the command or file change counts under a report to expand them. Switch to **Technical details** for command output, reasoning summaries, and interactions. Thumbnails appear under the relevant reports. The gallery at the top shows images from the current turn.
+- The installation guide includes a request you can paste into an Antigravity chat to install the plugin and run its health checks.
+
+### Compatibility
+
+- Clients without UI support retain the original nine forward tools. Ephemeral tasks do not show a card.
+- Only when dispatch returns `inline_card_recommended=true`, call `codex_app_monitor_card(job_id=…)` once before `codex_app_wait`. Only the app can call `codex_app_monitor_action`. It is hidden from the model.
+- **Advanced settings → Interface → In-chat monitor card** in the console controls `advanced.inline_monitor_card`, which defaults to on. Turning it off keeps text replies and available Codex Live links without adding an empty frame to new tasks. Switching workflow presets preserves this setting.
+
+### Upgrading
+
+1. Let active tasks finish and back up any local edits to plugin files. If upgrading from v2.2.x or earlier, follow the [migration instructions](https://github.com/kks2385/antigravity-codex-pair/blob/main/README.en.md#install-or-upgrade) for drafts and reverse calls first.
+2. From the repository root, run `.\scripts\install.ps1 -Version v2.6.0` on Windows or `sh scripts/install.sh --version v2.6.0` on macOS or Linux. Alternatively, extract the release ZIP to `~/.gemini/config/plugins/codex-pair` with `plugin.json` directly inside that directory.
+3. Enable Codex Pair and reload Antigravity. In the plugin directory, run `node scripts/codex-app-mcp.mjs --version` and `node scripts/codex-app-mcp.mjs --doctor` to verify the version and connection.
+
+### Release Asset
+
+- `codex-pair-2.6.0.zip` contains 38 files.
+- Verified with `node --test`, `node scripts/pack-release.mjs --check`, and `agy plugin validate --strict`.
 
 ## [2.5.0] - 2026-12-30
 

@@ -226,7 +226,7 @@ article:not(.active) footer { border: 0; padding: 0; margin-top: 9px }
         </div>
         <div id="actions">
           <button id="steer" class="raised" aria-controls="composer" aria-expanded="false" aria-describedby="reason">
-            <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg><span id="steerLabel"></span>
+            <svg aria-hidden="true" viewBox="0 0 24 24"><path id="steerIcon"/></svg><span id="steerLabel"></span>
           </button>
           <button id="cancel"><svg aria-hidden="true" viewBox="0 0 24 24"><rect x="5" y="5" width="14" height="14" rx="2"/></svg><span id="cancelLabel"></span></button>
         </div>
@@ -261,7 +261,7 @@ const labels = {
   preview: ["Preview image", "预览图片"], closePhoto: ["Close preview", "关闭预览"],
   moreImages: ["more", "张"], large: ["View large images in Codex Live", "大图请在 Codex Live 查看"],
   missing: ["Image unavailable", "图片不可用"], open: ["Open in Codex", "在 Codex 中打开"],
-  steer: ["Add instruction", "追加指令"], enter: ["Enter an additional instruction", "输入追加指令"], send: ["Send", "发送"],
+  steer: ["Add instruction", "追加指令"], hide: ["Hide", "收起"], enter: ["Enter an additional instruction", "输入追加指令"], send: ["Send", "发送"],
   cancel: ["Cancel task", "取消任务"], confirm: ["Confirm cancellation", "确认取消"], sending: ["Sending…", "正在发送…"],
   input_pending: ["Answer the pending question before adding instructions.", "请先在主对话中回答问题，再追加指令。"],
   native_review: ["Additional instructions are unavailable during a native review.", "原生审查期间无法追加指令。"],
@@ -593,7 +593,8 @@ function controls() {
   $("send").disabled = !steerable || !!acting || !$("input").value.trim();
   $("open").disabled = !!acting;
   text("sendLabel", tr(acting === "steer" ? "sending" : "send"));
-  text("steerLabel", tr(composing ? "collapse" : "steer"));
+  $("steerIcon").setAttribute("d", composing ? "M5 12h14" : "M5 12h14M12 5v14");
+  text("steerLabel", tr(composing ? "hide" : "steer"));
   text("cancelLabel", tr(confirmation ? "confirm" : "cancel"));
   const reason = state.steer_reason === "review" ? "native_review" : state.steer_reason;
   showText("reason", live && !steerable ? tr(reason || "not_ready") : "");
@@ -805,7 +806,7 @@ window.addEventListener("message", ev => {
   pump();
 });
 request("ui/initialize", {
-  protocolVersion: "2026-01-26", appInfo: { name: "codex-pair", version: "2.5.0" }, appCapabilities: {},
+  protocolVersion: "2026-01-26", appInfo: { name: "codex-pair", version: "2.6.0" }, appCapabilities: {},
 }).then(host => {
   if (closed) return;
   context(host.hostContext);

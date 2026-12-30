@@ -538,6 +538,7 @@ test("release check verifies an isolated archive with only the plugin runtime an
     fs.mkdirSync(path.dirname(path.join(dir,name)), { recursive: true });
     fs.copyFileSync(path.join(root,name), path.join(dir,name));
   }
+  fs.cpSync(path.join(root, "docs/media"), path.join(dir, "docs/media"), { recursive: true });
   const pack = path.join(dir, "scripts/pack-release.mjs");
   const dry = spawnSync(process.execPath, [pack, "--check", "--dry-run"], { cwd: dir, env, encoding: "utf8", windowsHide: true });
   assert.equal(dry.status, 0, dry.stderr);
@@ -576,23 +577,42 @@ test("release check verifies an isolated archive with only the plugin runtime an
   }
   assert.equal(zip.readUInt32LE(offset), 0x02014b50);
   assert.deepEqual(names.sort(), runtime.sort());
+  function shouldReject(name, change, reason) {
+    const file = path.join(dir, name);
+    const original = fs.readFileSync(file, "utf8");
+    const changed = change(original);
+    assert.notEqual(changed, original);
+    fs.writeFileSync(file, changed);
+    try {
+      const bad = spawnSync(process.execPath, [pack, "--check", "--dry-run"], { cwd: dir, env, encoding: "utf8", windowsHide: true });
+      assert.equal(bad.status, 1, bad.stdout);
+      assert.match(bad.stderr, reason);
+    } finally {
+      fs.writeFileSync(file, original);
+    }
+  }
+  shouldReject("assets/console.html", s => s.replace("v" + plugin.version + "</span>", "v0.0.0</span>"), /Console badge version mismatch/);
+  shouldReject("assets/monitor-card.html", s => s.replace(plugin.version, "0.0.0"), /MCP version mismatch/);
+  shouldReject("README.en.md", s => s.replace("v" + plugin.version, "v0.0.0"), /README version mismatch/);
+  shouldReject("CHANGELOG.md", s => s.replace("[" + plugin.version + "]", "[0.0.0]"), /Changelog version mismatch/);
+  shouldReject("CHANGELOG.en.md", s => s.replace(/ - \d{4}-\d{2}-\d{2}/, " - 2000-01-01"), /Changelog release date mismatch/);
+  shouldReject("CHANGELOG.en.md", s => s.replace(runtime.length + " files", "0 files"), /file count mismatch/);
   for (const [name, lang] of [["README.md", "zh"], ["README.en.md", "en"]]) {
     const readme = path.join(dir, name);
     const text = fs.readFileSync(readme, "utf8");
     assert(text.includes("agy plugin install " + plugin.repository));
     assert(text.includes(`sidecar://${plugin.name}/live/`));
     assert(text.includes(`ui://${plugin.name}/console.html`));
+    assert(text.includes(`ui://${plugin.name}/monitor-card.html`));
+    assert(text.includes("codex_app_monitor_action") && text.includes("advanced.inline_monitor_card"));
+    assert(text.includes("MITNC--1.0") && text.includes("https://github.com/biTQ-m/awesome-antigravity-plugins"));
     assert(text.includes(`${plugin.name}-${plugin.version}.zip`));
     for (const base of ["workflow", "console-live"]) {
       const file = base + "-" + lang + ".png";
       assert(text.includes("https://raw.githubusercontent.com/kks2385/antigravity-codex-pair/main/docs/media/" + file));
-      assert(fs.statSync(path.join(root, "docs/media", file)).isFile());
     }
-    fs.appendFileSync(readme, "\n![missing](docs/media/missing.png)\n");
-    const bad = spawnSync(process.execPath, [pack, "--check"], { cwd: dir, env, encoding: "utf8", windowsHide: true });
-    assert.equal(bad.status, 1);
-    assert.match(bad.stderr, /Missing README image/);
-    fs.writeFileSync(readme, text);
+    shouldReject(name, s => s.replace("docs/media/workflow-", "docs/media/missing-"), /Missing README image/);
+    shouldReject(name, s => s + "\n![missing](docs/media/missing.png)\n", /Missing README image/);
   }
 });
 

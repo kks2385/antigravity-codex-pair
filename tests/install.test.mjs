@@ -170,6 +170,9 @@ test("offline installers", async t => {
       fs.writeFileSync(path.join(target, "plugin.json"), JSON.stringify({ name: plugin, version: "1.0.0" }));
       assert.doesNotMatch(await install(), /updating files in place/i);
       assert.equal(readJson(path.join(target, "plugin.json")).version, identity.version);
+      for (const file of ["assets/monitor-card.html", "CHANGELOG.md", "CHANGELOG.en.md"]) {
+        assert.deepEqual(fs.readFileSync(path.join(target, file)), fs.readFileSync(path.join(root, file)), file);
+      }
       assert(!fs.existsSync(path.join(target, "obsolete")));
       check();
       assert.deepEqual(events(), []);

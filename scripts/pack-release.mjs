@@ -71,13 +71,51 @@ function buildZip(entries) {
   return Buffer.concat([...records, index, end]);
 }
 
-function checkReadme(name, body, entries) {
+function checkReadme(name, body, entries, mediaBase) {
   const references = new Map([...body.matchAll(/^\s*\[([^\]]+)\]:\s*<?([^\s>]+)/gm)].map(([, id, url]) => [id, url]));
   const images = /!\[([^\]]*)\](?:\(\s*<?([^\s)>]+)|\[([^\]]*)\])|<img\b[^>]*?\bsrc\s*=\s*["']?([^\s"'>]+)/gi;
   for (const [, alt, inline, ref, src] of body.matchAll(images)) {
     const link = inline ?? src ?? references.get(ref || alt);
     assert(link && (/^https:\/\//i.test(link) || entries.has(path.posix.normalize(link))),
       "Missing README image in " + name + ": " + (link ?? ref));
+    // Repository screenshots are hosted on GitHub, not shipped in the ZIP.
+    // Check the matching source file offline. Badges need no network access.
+    if (mediaBase && link.startsWith(mediaBase)) {
+      const filename = decodeURIComponent(link.slice(mediaBase.length).split(/[?#]/, 1)[0]);
+      assert(/^[^/\\:]+$/.test(filename) &&
+        fs.lstatSync(path.join(root, "docs/media", filename), { throwIfNoEntry: false })?.isFile(),
+        "Missing README image in " + name + ": " + link);
+    }
+  }
+}
+
+function checkVersions(entries, { name, displayName, version }) {
+  const text = file => entries.get(file).toString("utf8");
+  const consoleHtml = text("assets/console.html");
+  assert(consoleHtml.includes(`<title>${displayName} v${version}</title>`), "Console title version mismatch");
+  assert.equal(consoleHtml.match(/class="[^"]*\bversion\b[^"]*">\s*v([^<\s]+)/)?.[1], version, "Console badge version mismatch");
+  for (const file of ["assets/console.html", "assets/monitor-card.html",
+    "scripts/codex-app-mcp.mjs", "scripts/antigravity-mcp.mjs"]) {
+    const info = text(file).match(/(?:appInfo:|serverInfo:|const SERVER_INFO =)\s*\{[^}]*\bversion:\s*"([^"]+)"/);
+    assert.equal(info?.[1], version, "MCP version mismatch: " + file);
+  }
+  const archive = `${name}-${version}.zip`;
+  let releaseDate;
+  for (const suffix of [".md", ".en.md"]) {
+    const readme = "README" + suffix;
+    const body = text(readme);
+    assert.equal(body.match(/^> .*?\bv(\d[\w.+-]*)/m)?.[1], version, "README version mismatch: " + readme);
+    assert(body.includes("-Version v" + version) && body.includes("--version v" + version) &&
+      body.includes(archive), "README release examples mismatch: " + readme);
+    const log = "CHANGELOG" + suffix;
+    const current = text(log).split(/^## /m, 2)[1] ?? "";
+    const heading = current.match(/^\[([^\]]+)\] - (\d{4}-\d{2}-\d{2})\r?$/m);
+    assert.equal(heading?.[1], version, "Changelog version mismatch: " + log);
+    releaseDate ??= heading[2];
+    assert.equal(heading[2], releaseDate, "Changelog release date mismatch: " + log);
+    const asset = current.split("\n").find(line => line.includes(archive));
+    assert(asset && new RegExp("\\b" + entries.size + "\\b").test(asset),
+      "Changelog release asset or file count mismatch: " + log);
   }
 }
 
@@ -145,7 +183,8 @@ function main() {
   }
   const manifest = JSON.parse(entries.get("plugin.json").toString("utf8"));
   const { name, version } = manifest;
-  for (const file of ["README.md", "README.en.md"]) checkReadme(file, entries.get(file).toString("utf8"), entries);
+  const mediaBase = check ? "https://raw.githubusercontent.com" + new URL(manifest.repository).pathname + "/main/docs/media/" : null;
+  for (const file of ["README.md", "README.en.md"]) checkReadme(file, entries.get(file).toString("utf8"), entries, mediaBase);
   for (const part of [name, version]) {
     assert(typeof part === "string" && /^[a-z0-9][a-z0-9._+-]*$/i.test(part), "Invalid plugin name or version");
   }
@@ -163,10 +202,7 @@ function main() {
       fs.readdirSync(path.join(root, dir)).filter(file => file.endsWith(dir === "examples" ? ".md" : ".mjs"))
         .map(file => dir + "/" + file));
     for (const name of expected) assert(entries.has(name), "Missing runtime file from release list: " + name);
-    assert(entries.get("assets/console.html").includes("v" + version), "Console version mismatch");
-    for (const script of ["scripts/codex-app-mcp.mjs", "scripts/antigravity-mcp.mjs"]) {
-      assert(entries.get(script).includes('version: "' + version + '"'), "Bridge version mismatch: " + script);
-    }
+    checkVersions(entries, manifest);
   }
   const zip = buildZip(entries);
   if (dryRun) {
@@ -190,7 +226,7 @@ function main() {
     fs.rmdirSync(temp);
   }
   console.log(`Built dist/${path.basename(output)} (${entries.size} files, ${zip.length} bytes).`);
-  if (check) console.log("Verified ZIP directory, exclusions, decompression, CRC32, source contents, README images, JSON manifests and privacy checks.");
+  if (check) console.log("Verified ZIP directory, exclusions, decompression, CRC32, source contents, release versions, README images, JSON manifests and privacy checks.");
 }
 
 if (process.argv[1] && !path.relative(process.argv[1], fileURLToPath(import.meta.url))) {

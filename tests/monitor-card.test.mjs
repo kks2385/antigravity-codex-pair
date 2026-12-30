@@ -444,6 +444,32 @@ test("archive hydration runs exactly once for every terminal state and never fal
   }
 });
 
+test("the instruction toggle keeps its icon, accessible state and translated label in sync", async () => {
+  const h = pane(), { get } = h;
+  await h.start({ locale: "zh-CN" });
+  h.mount();
+  h.respond("snapshot", running);
+  await tick();
+  function check(open, label) {
+    assert.equal(get("steer").attrs["aria-expanded"], String(open));
+    assert.equal(get("composer").hidden, !open);
+    assert.equal(get("steerLabel").textContent, label);
+    assert.equal(get("steerIcon").attrs.d, open ? "M5 12h14" : "M5 12h14M12 5v14");
+  }
+  check(false, "追加指令");
+  get("steer").click();
+  check(true, "收起");
+  h.dispatch({ method: "ui/notifications/host-context-changed", params: { locale: "en", theme: "dark" } });
+  check(true, "Hide");
+  get("steer").click();
+  check(false, "Add instruction");
+  get("steer").click();
+  h.listeners.keydown({ key: "Escape" });
+  check(false, "Add instruction");
+  assert.equal(h.focus(), get("steer"));
+  assert.equal(h.calls().length, 0);
+});
+
 test("the card never replays a command, checks IME input and makes a second click fetch a single confirmed cancellation", async () => {
   const h = pane(), { get } = h;
   await h.start({ locale: "zh-CN" });

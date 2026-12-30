@@ -4,33 +4,32 @@
 [![Total Downloads](https://img.shields.io/github/downloads/kks2385/antigravity-codex-pair/total?label=Downloads&color=brightgreen)](https://github.com/kks2385/antigravity-codex-pair/releases)
 [![CI](https://img.shields.io/github/actions/workflow/status/kks2385/antigravity-codex-pair/ci.yml?branch=main&label=CI)](https://github.com/kks2385/antigravity-codex-pair/actions/workflows/ci.yml)
 [![License: MITNC-1.0](https://img.shields.io/badge/License-MITNC--1.0-red.svg)](LICENSE)
+[![Mentioned in Awesome Antigravity Plugins](https://img.shields.io/badge/Awesome-Antigravity%20Plugins-6366f1?logo=google&logoColor=white)](https://github.com/biTQ-m/awesome-antigravity-plugins)
 
 [简体中文](README.md) · [Recommended Workflow](examples/pm-codex-workflow.md) · [Install](#install-or-upgrade) · [Everyday Use](#everyday-use) · [Technical Reference](#advanced--technical-reference) · [Releases](https://github.com/kks2385/antigravity-codex-pair/releases) · [Changelog](CHANGELOG.en.md)
 
-> **Codex Pair** (`codex-pair` · v2.5.0) lets Antigravity and Codex work together directly. Hand off tasks from Antigravity to Codex, pick models and reasoning effort per task, follow live progress without switching apps, and steer or answer questions mid-run—or start and continue Antigravity Desktop conversations from Codex.
+> **Codex Pair** (`codex-pair` · v2.6.0) lets you assign tasks to Codex, follow progress, add instructions, and receive results in an Antigravity chat. You can also start or continue Antigravity Desktop conversations from Codex.
 
-![Antigravity × Codex Pair end-to-end workflow: casual request, Antigravity scoping and dispatch, Codex Live side pane, and verified offline dashboard output](https://raw.githubusercontent.com/kks2385/antigravity-codex-pair/main/docs/media/workflow-en.png)
+![Example of Antigravity assigning a task and Codex reporting progress in Codex Live](https://raw.githubusercontent.com/kks2385/antigravity-codex-pair/main/docs/media/workflow-en.png)
 
 ## Core capabilities
 
-1. **Bidirectional collaboration (Antigravity ↔ Codex)**: Dispatch and continue Codex threads from Antigravity, or start and continue Antigravity Desktop chats from Codex, with native history on both sides and recursion safeguards.
-2. **Live progress inside Antigravity without switching apps**: Watch prompts, plans, reasoning summaries, commands, and replies read-only in the native **Codex Live** side pane. Send mid-turn **Steer** instructions on ordinary running turns, and receive a `codex://threads/…` Desktop link in persistent completion reports.
-3. **Per-task model, speed, and effort control**: Pick the Codex model, speed tier (`default`, `priority`, `ultrafast`), and reasoning effort (`effort`) per task, attach up to 8 local images, switch across three workflow presets with descriptions, and review structured token and quota receipts. Reverse calls also accept natural-language model and thinking-level names in English or Chinese.
-4. **Project matching and shared workspaces**: Automatically match registered Codex Desktop projects, create a new project in Codex Desktop in one step, search by short name, or choose among multiple folders so threads stay grouped cleanly on both sides—or run in an exact subdirectory or standalone read-only mode.
-5. **Optional mid-turn question handoff**: Let Codex ask clarifying questions mid-run under four configurable policies (always ask you, let Gemini answer established facts first, let Gemini decide within scope, or disable). Unanswered groups automatically continue after 5 minutes so long runs do not stall waiting for input.
-6. **Isolated Git drafts, bilingual console, and lock safeguards**: Includes a bilingual MCP App console with no extra npm dependencies, optional **isolated Git drafts** (edit in a private copy and review diffs before applying), and writer-lock protection—retry or fork on conflicts, or optionally enable post-turn session hold to view results read-only in Desktop without losing Antigravity follow-ups.
+1. **Two-way collaboration** keeps each app’s native conversation history intact. The plugin prevents recursive calls between the two apps.
+2. **In-chat monitor cards** show the current phase, elapsed time, and estimated time remaining for persistent tasks by default. Open **Codex Live** for progress reports, commands, changes, and images Codex viewed during this turn.
+3. For each task, **choose a model, speed tier, and reasoning effort** (`effort`) and attach up to 8 local images. Review usage and remaining quota when the task ends. Reverse calls also accept model names and thinking levels in English or Chinese.
+4. The plugin **matches the working directory to a registered Codex project**. Search by short name, pick a folder, create a project, specify a subdirectory, or run a read-only task outside a project.
+5. For **questions during a task**, answer them yourself, let Gemini answer established facts first, let it decide within your authorization, or turn questions off. The task resumes after 5 minutes if a group of questions goes unanswered.
+6. Let Codex work in an **isolated Git draft** and review the diff before applying it. Retry or fork a busy session, or keep the session open for a follow-up after a turn ends.
 
 ![Codex Pair bilingual console, syntax-colored isolated Git draft diff, and dark Codex Live side pane](https://raw.githubusercontent.com/kks2385/antigravity-codex-pair/main/docs/media/console-live-en.png)
 
-## A practical way to pair them
+## Example workflow
 
-The plugin does not enforce a single workflow—you can use it strictly for code reviews, isolated draft edits, or reverse Q&A. Still, one pattern that works especially well combines what **Antigravity** and **Codex** each do best:
+Suppose you want to refactor an export feature while preserving column names and order. Ask Antigravity to list those constraints, then have Codex inspect the code and tests in read-only mode and identify affected callers. Once you agree on the approach, ask Codex to work in an isolated draft and run the regression tests.
 
-- **Antigravity for human dialogue, framing, and synthesis**: Start by discussing a rough goal with Antigravity—what problem you want to solve, what behavior must stay intact, and what counts as done—so it turns fuzzy intent into a structured prompt, then summarizes outcomes clearly against your original goal.
-- **Iterative debate between both agents before coding**: Instead of manually copy-pasting between two windows, Antigravity can send an initial plan to Codex so the two challenge assumptions, surface missed constraints, and weigh alternatives before you choose a direction.
-- **Codex for disciplined execution and defensive checks**: Once the direction is agreed, Codex works deep in the codebase to implement multi-file changes, refactoring, scripts, or modeling calculations, checking edge cases and running targeted regression tests to verify impact.
+While the task runs, use the monitor card to add an instruction such as “Also test empty tables and duplicate column names.” When the task ends, review the diff in the console alongside the test results before deciding whether to apply the draft.
 
-This pairing turns scoping, two-sided design critique, and rigorous implementation into one continuous loop without manual prompt handoffs. See [Recommended Workflow for Antigravity × Codex Pair](examples/pm-codex-workflow.md) for a walkthrough and an optional rules snippet.
+See [Recommended Workflow for Antigravity × Codex Pair](examples/pm-codex-workflow.md) for more examples and an optional rules snippet.
 
 <details>
 <summary>More capabilities: native code review, history-only revert, structured receipts & cross-platform support</summary>
@@ -46,17 +45,27 @@ This pairing turns scoping, two-sided design critique, and rigorous implementati
 
 ## Install or upgrade
 
-**Prerequisites**: Antigravity Desktop with plugin support, Node.js 18 or later (**22.13+ or 24+ recommended** to read newer Codex SQLite project registries directly), and a signed-in local Codex CLI (`@openai/codex`). Git is required for isolated drafts. Let active jobs finish before upgrading; **if you are upgrading from v2.2.x or earlier, read the migration steps below before running an installer.**
+Install Antigravity Desktop with plugin support and Node.js 18 or later, and sign in to the local Codex CLI (`@openai/codex`). Node.js 22.13+ or 24+ is recommended for direct access to newer Codex SQLite project registries. Isolated drafts require Git.
 
-### Option 1: Antigravity CLI
+Before upgrading, let active tasks finish and save any local edits to plugin files. **If you use v2.2.x or earlier, read the migration steps below first.**
+
+### Option 1. Install from an Antigravity chat
+
+Send this request to Antigravity.
+
+> Please review the installer for my system on the main branch of https://github.com/kks2385/antigravity-codex-pair (`scripts/install.ps1` on Windows or `scripts/install.sh` on macOS or Linux), run it to install or upgrade Codex Pair to the latest stable release, and report the results of `node scripts/codex-app-mcp.mjs --version` and `node scripts/codex-app-mcp.mjs --doctor` in the plugin directory.
+
+If Antigravity asks for permission to run commands, check the script source and installation directory before approving. After installation, enable **Codex Pair** in the plugin manager and reload Antigravity.
+
+### Option 2. Install with the Antigravity CLI
 
 ```sh
 agy plugin install https://github.com/kks2385/antigravity-codex-pair
 ```
 
-### Option 2: One-line install or upgrade script
+### Option 3. Run the installer yourself
 
-These commands run the installer script from `main`, download the latest official GitHub Release ZIP, validate its manifest, and create a **temporary backup** during the update (restoring it on failure and cleaning it up on success). **Save any local edits you made to plugin files before upgrading.** External `PLUGIN_DATA`, drafts, and other legacy plugin directories remain intact. Afterward, enable **Codex Pair** in Antigravity's plugin manager and reload Antigravity.
+These commands use the same scripts as option 1. The installer downloads the latest stable ZIP from GitHub Releases, checks its manifest, and temporarily backs up the existing installation. It attempts to restore the backup on failure and removes it on success. External `PLUGIN_DATA`, drafts, and other legacy plugin directories stay in place. Enable the plugin and reload Antigravity after installation.
 
 **Windows (PowerShell 5.1 or 7+)** · [Review install.ps1](https://github.com/kks2385/antigravity-codex-pair/blob/main/scripts/install.ps1)
 
@@ -74,7 +83,7 @@ script=$(curl -fsSL https://raw.githubusercontent.com/kks2385/antigravity-codex-
 
 ### Verify the installation
 
-With Node.js available, the one-line installer runs the first two checks automatically; if a check fails, the installation stays in place with diagnostic output. You can rerun them anytime from the plugin directory (the third command outputs JSON):
+With Node.js available, the installer runs the first two commands automatically. If a check fails, the installation stays in place and the script prints diagnostics. You can also run these checks from the plugin directory. The third command prints JSON.
 
 ```sh
 node scripts/codex-app-mcp.mjs --version
@@ -91,12 +100,12 @@ To choose a version or install offline, save the script locally and pass options
 
 | Option | PowerShell (`.\install.ps1`) | macOS / Linux (`sh install.sh`) |
 |---|---|---|
-| Release tag | `-Version v2.5.0` | `--version v2.5.0` |
+| Release tag | `-Version v2.6.0` | `--version v2.6.0` |
 | Plugin directory | `-InstallDir PATH` | `--dir PATH` |
 | Local ZIP | `-ZipPath FILE` | `--zip FILE` |
 | Skip version and health checks | `-SkipDoctor` | `--skip-doctor` |
 
-**Manual install**: Back up any existing installation, download `codex-pair-2.5.0.zip` from [GitHub Releases](https://github.com/kks2385/antigravity-codex-pair/releases), and extract it into `~/.gemini/config/plugins/codex-pair` (`%USERPROFILE%\.gemini\config\plugins\codex-pair` on Windows) so `plugin.json` sits directly inside that folder. Enable the plugin and reload Antigravity.
+**Manual install**: Back up any existing installation, download `codex-pair-2.6.0.zip` from [GitHub Releases](https://github.com/kks2385/antigravity-codex-pair/releases), and extract it into `~/.gemini/config/plugins/codex-pair` (`%USERPROFILE%\.gemini\config\plugins\codex-pair` on Windows) so `plugin.json` sits directly inside that folder. Enable the plugin and reload Antigravity.
 
 </details>
 
@@ -107,7 +116,7 @@ To choose a version or install offline, save the script locally and pass options
 
 1. Apply or save pending Git drafts in the old plugin, and keep both the old installation and old data directories until the upgrade is verified.
 2. If reverse access was enabled, run `node scripts/codex-app-mcp.mjs --disable-reverse` in the old `antigravity-codex-pair` directory (the new plugin detects an existing legacy registration and leaves it intact).
-3. Disable the old plugin, install v2.5.0 using either method above, enable `codex-pair`, reload Antigravity, and check your preferences in the new console.
+3. Disable the old plugin, install v2.6.0 using any method above, enable `codex-pair`, reload Antigravity, and check your preferences in the new console.
 4. To restore reverse access, run `node scripts/codex-app-mcp.mjs --enable-reverse` in the new `codex-pair` directory, confirm **Codex Reverse Bridge** is active in Antigravity, and reload Codex.
 
 **Upgrading from `antigravity-codex-bridge` v2.1.x, `codex-app-bridge` v2.0.0, or v1.0.0**: Apply or save pending drafts and run `--disable-reverse` in the old directory if enabled, disable the old plugin, then install and enable `codex-pair` and re-enable reverse access if needed. From v1.0.0, existing workflow choices are preserved with v2 defaults, but note three protocol changes: only `codex_app_wait` runs in the background, cancellation moved to `codex_app_control(action="cancel")`, and writer-lock conflicts prompt before forking by default (current Desktop link timing follows the [technical reference](#advanced--technical-reference) below; see [CHANGELOG.en.md](CHANGELOG.en.md) for historical notes).
@@ -131,12 +140,25 @@ You can also open **Codex Pair** from the sidebar or side pane **+** menu to ins
 - **Workflow & per-task tier selection**: Three workflow presets with descriptions—**Choose per task** (prompt for model, speed tier, and reasoning effort `effort` on each new task with a usage receipt), **Standard defaults** (inherit Codex defaults with receipt), and **Minimal defaults** (inherit Codex defaults without receipt). All three default to **Confirm before writes** and preserve advanced settings when switching presets.
 - **Running & recent tasks**: Shows live status with **Open in Codex App**, **Copy link**, mid-turn **Steer** on ordinary running turns (answer pending questions first; native reviews cannot be steered), and two-click **Cancel**. Closing the pane leaves jobs running.
 - **Draft workspaces**: Lists active isolated drafts and changed file counts; after a task finishes, preview color-coded diffs (with the full patch path shown when truncated), and apply or discard in two clicks.
-- **Advanced settings (collapsed by default)**: Shared UI language and Codex Live order, reasoning summary / verbosity / web search, question handling, busy-session and post-turn session-hold settings, auto-isolated drafts, timeouts and concurrency (default 10, up to 20), and reverse bridge registration and default model.
+- **Advanced settings** are collapsed by default. Set the UI language, in-chat monitor card, and Codex Live order. Other options cover reasoning summaries, reply length, web search, questions, busy sessions, session holds, automatic drafts, timeouts, concurrency (default 10, up to 20), and reverse bridge registration and model selection.
 
-### Watch live progress inside Antigravity (Codex Live)
+### In-chat monitor card
 
-When a persistent task is confirmed and the local Live sidecar is running, click the [Codex Live](sidecar://codex-pair/live/) link returned in Antigravity chat to follow Codex read-only without switching apps:
+On hosts that support MCP Apps, persistent tasks display a card in the current chat by default. It shows the phase, elapsed time, estimated time remaining, latest report, and command and change counts. It refreshes about every 2 seconds while visible and the task is starting or running.
 
+- **Add instruction** is available for ordinary tasks running in the original process. Answer pending questions first. Native reviews do not accept additional instructions. To cancel, select **Cancel task** and confirm within 10 seconds.
+- The card shows up to three recent **process images**. Select a thumbnail to enlarge it. For files over 512 KiB, the card displays “View large images in Codex Live”.
+- **When the task ends**, the card collapses and stops refreshing. Choose **Expand summary** to review the result. **Open in Codex** appears when the persistent thread is available and no other task is running on it. Reopening a conversation restores the saved Live record or shows a single line if it has expired.
+
+Turn off **Advanced settings → Interface → In-chat monitor card** in the console to hide cards on new tasks. Text replies and available Codex Live links remain, with no empty frame. Existing cards remain accessible. Switching workflow presets preserves this setting.
+
+### Follow a task in the Codex Live side pane
+
+Once a persistent task is confirmed and the local Live sidecar is online, select the [Codex Live](sidecar://codex-pair/live/) link in Antigravity chat to open the read-only pane.
+
+- **Briefing**, the default view, groups activity by progress report. Select the command, failure, or file change counts under a report to inspect that part of the task.
+- Switch to **Technical details** to see commands and output, file changes, reasoning summaries, questions, and additional instructions.
+- **Process images** appear under the associated reports. Select a thumbnail to enlarge it or open **Process images** at the top to browse the turn’s gallery. Use the left and right arrow keys to navigate and Esc to close.
 - **Follows the current conversation**: Tracks the latest dispatched task in this chat, appending `-1`, `-2`, `-3` when a Codex thread has multiple turns (no suffix for single-turn threads). When a chat has no tasks yet, select **View tasks from other conversations** to browse manually.
 - **Protects your reading position**: If you are reading an earlier task while selecting text or using controls, the pane stays put. When a newer task completes, a notice lets you click **Back to latest**.
 - **Long replies & draft previews**: Displays up to 200,000 characters per reply or review (open the Desktop link for anything longer). After saving a preview via **View diff** in the console, expand **Draft diff** in Codex Live to inspect a redacted preview (first 64 KiB).
@@ -225,7 +247,7 @@ Reading the reverse model list in the console and resolving models for new turns
 
 ### Tools and permissions
 
-Non-UI clients receive nine forward tools; clients advertising MCP Apps or Antigravity UI support also receive `codex_app_console` (`{}` opens `ui://codex-pair/console.html`):
+Clients without UI support receive the first nine forward tools in the table. Hosts advertising MCP Apps or Antigravity UI support also offer a console and monitor cards. Only the app can call the card’s action tool.
 
 | Tool | Purpose |
 |---|---|
@@ -238,6 +260,9 @@ Non-UI clients receive nine forward tools; clients advertising MCP Apps or Antig
 | `codex_app_draft` | Manage isolated drafts (`list`, `diff`, `apply`, `discard`). |
 | `codex_app_inspect` | Foreground queries for `projects`, `jobs`, `doctor`, `reverse_status`, `reverse_models`, `models`, `rate_limits`, `threads`, and `thread_read`. |
 | `codex_app_preferences` | Read, update, or reset preferences, or enable/disable reverse registration. |
+| `codex_app_console` | On UI hosts, pass `{}` to open `ui://codex-pair/console.html`. |
+| `codex_app_monitor_card` | Visible to the model only on UI hosts with `advanced.inline_monitor_card=true` (the default). Pass a persistent task’s `job_id` to open `ui://codex-pair/monitor-card.html`. |
+| `codex_app_monitor_action` | App-only (`visibility: ["app"]`), hidden from the model. The server checks `job_id` against the `view_id` from the card receipt’s `_meta`. Supports only `snapshot`, `image`, `steer`, `prepare_cancel`, `cancel`, and `open_in_codex`. |
 
 Launch defaults are `sandbox="read-only"` and `approval_policy="never"`. Interactive approval prompts are declined in headless mode; write access requires explicit `sandbox="workspace-write"` (disabling workflow confirmation does not relax sandbox enforcement). `images` accepts up to 8 local absolute file paths (PNG, JPEG, WebP, GIF, or BMP; ≤ 20 MiB each, ≤ 40 MiB total).
 
@@ -245,9 +270,25 @@ Launch defaults are `sandbox="read-only"` and `approval_policy="never"`. Interac
 
 #### Handshake, background wait, timeouts, and console
 
-- Omit `wait_seconds` on `start`, `continue`, and `review` for a handshake within 15 seconds; if unconfirmed, call `codex_app_inspect(action="jobs", job_id=…)` once. Confirmed active persistent tasks (including forks) probe the local Live sidecar on demand; the agent calls `codex_app_wait(job_id=…)` once unbounded, surfaces [Codex Live](sidecar://codex-pair/live/) in its final waiting reply when `live_link` is non-empty, and holds `deep_link` until completion or timeout unless requested earlier (ephemeral runs omit both links).
+- Omit `wait_seconds` on `codex_app_start`, `codex_app_continue`, and `codex_app_review` for a foreground handshake of up to 15 seconds. If the thread is unconfirmed, call `codex_app_inspect(action="jobs", job_id=…)` once to check the original task.
+- Only when dispatch returns `inline_card_recommended=true`, call `codex_app_monitor_card(job_id=…)` once before a single unbounded `codex_app_wait(job_id=…)`. If the card is unavailable, proceed directly to the wait. Retries and subsequent waits for the same task should not add another card. Disabling `advanced.inline_monitor_card` makes dispatch return `inline_card_recommended=false`.
+- Confirmed, running persistent tasks (including forks) return `live_link` when the Live sidecar is online. The agent shows the [Codex Live](sidecar://codex-pair/live/) link in chat after starting the background wait. To avoid taking a writer lock early, the agent normally shares the Desktop `deep_link` on completion or timeout. Ephemeral tasks omit the card and both links.
 - Keep one unbounded waiter per job (owns cancellation by default; observers use `inspect` or `cancel_on_abort=false`). Same-process transport retries recover the original job via identical `client_request_key` and execution arguments; changing arguments requires a new key.
 - Deadlines default to 43,200s total (10–43,200s) and 1,200s idle (60–7,200s); steering does not extend total time. Per-process concurrency (`advanced.max_concurrent_tasks`) defaults to 10 (1–20); lowering it leaves active jobs running. Console UI defaults to host/system language and chronological Live order, polling ~2s while visible and active, slowing when idle, and pausing when hidden; adjusting checkboxes highlights matching presets or **Custom**, choosing **Inherit Codex default** clears an override, and task controls belong to the originating chat/process.
+
+#### How progress is estimated
+
+The estimator gives the most weight to previous tasks in the same project at the same reasoning effort (`effort`). With fewer examples, it relies more on other projects at that effort and on built-in duration estimates. Task type (`mode`) and speed tier (`service_tier`) also affect the weights. After 5 minutes, for example, only historical tasks that lasted longer than 5 minutes contribute to the remaining time estimate.
+
+When a plan is available, the estimator uses completed steps. Otherwise it infers the phase from reports, commands, file edits, and verification results. Further edits after a failed check can extend the time estimate without moving the percentage backward. After 45 seconds without new output from a running command, the UI replaces the estimate with **Waiting for command** and the time spent waiting. This alone does not indicate a timeout.
+
+The `progress` object in a task snapshot includes `phase_code`, `percent`, `estimated_total_seconds`, `confidence`, and `sample_count`. The remaining time range, `eta_range_seconds`, is `null` while waiting for a command or an answer and during finalization. `waiting_command_seconds` measures seconds without new command output.
+
+#### Which images can appear
+
+Only local images that Codex actually viewed through `imageView` or `ImageView` in the current turn are eligible. The plugin does not scan the project for other images. Codex Live checks the path, file type, and signature of each regular file. It accepts PNG, JPEG, WebP, GIF, and BMP files up to 16 MiB each. These limits are independent of the `images` attachments supplied at dispatch.
+
+Live’s internal `POST /api/image` requires the host token. The server checks the task, image ID, view event, file identity, and any conversation binding supplied by the host. Callers cannot supply a file path. The card uses its app-only callback for the last 3 images in the same task. For raw files over 512 KiB, it receives `too_large_for_inline=true` without the image bytes.
 
 #### Project alignment, creation, and continuation project checks
 
@@ -334,23 +375,27 @@ To skip a group, omit `answers` and pass `skip=true`. Example single-question pa
 
 - **Keep `PLUGIN_DATA` private**: Stores preferences, ownership records, `reverse-catalog.json`, `reverse-models.json`, drafts and recovery copies, reverse conversation metadata, and the local daemon connection token (when running MCP scripts directly without `PLUGIN_DATA`, some preference/state files fall back to `scripts/.bridge-preferences.json` and `scripts/.bridge-state.json`). Cross-process `jobs-snapshot.json` shares bounded metadata (title, activity, job ID, owner PID) without prompts, replies, or request keys. Cross-window session-hold discovery requires both a shared `PLUGIN_DATA/held-sessions.json` and the same `CODEX_HOME`, recording title, IDs, link, owning process, Codex config directory, and expiration time.
 - **Codex Live history**: Finished tasks are kept for 3 days (72 hours after ending), up to the 20 most recently finished tasks across all conversations (starting and running tasks do not count). Each task has a shared limit of 500 events and 4 MiB of event text/output (draft previews read and redact up to 64 KiB on demand). Older files in `PLUGIN_DATA/live/` are removed during writes and cleanup. Traces can contain redacted prompts, replies, and command output tails—keep sensitive data out of tasks and commands.
+- **Duration history** in `PLUGIN_DATA/progress-stats.json` covers the 200 most recent successfully completed persistent tasks. Each record contains reasoning effort, speed tier, task type, a hash of the project directory (`project_hash`), total duration, time to first edit, report and command counts, whether the task had a plan, and completion time. It contains no prompts, reply text, or plain-text paths.
+- **Image paths** in `PLUGIN_DATA/live-images/` map task and image IDs to local files. The plugin deletes these mappings with their Live records and does not copy the images. Public image events expose only the ID, redacted filename, viewing time, and availability. Keep this directory private. A moved, modified, or deleted image may no longer open from the old record.
 - **Retention and restarts**: Ordinary finished results stay in the originating process for 30 minutes (up to 100 ordinary finished jobs per process). When a question timed out and an unclaimed `completed` or `failed` result was produced (cancellations excluded), the process retains it for 12 hours, restoring normal retention after the first terminal `codex_app_wait`. After a restart, recover persistent history via `codex_app_inspect(action="thread_read")`; steering and cancellation require the originating process.
-- **Troubleshooting**: If the console is missing, check plugin activation and host MCP Apps support. If native links fail, copy the link and verify the Codex Desktop URL handler. For reverse errors, verify **Codex Reverse Bridge** status under the plugin's Automations page and project registration.
+- **If a card is missing**, check that the host supports MCP Apps, the task is persistent, and the card is enabled. For large previews, open Codex Live. If an image is missing there too, check the original location, whether the file has changed, and the file type and size limits.
+- **If the console is missing**, check plugin activation and host UI support. If a Desktop link fails, copy it and verify the Codex Desktop URL handler. For reverse connection errors, check **Codex Reverse Bridge** in the plugin settings and verify the registered project directory.
 
 ---
 
 ## Development, verification and model catalog checks
 
-Run the offline test suite and release verifier from a source checkout with Node.js and Git (tests use disposable repos, mock Codex/Desktop services, and an opener stub):
+Run these commands from the source checkout. Offline tests use temporary repositories, mock services, and a stub for opening links. The first two commands require Node.js and Git. The last requires the Antigravity CLI (`agy`).
 
 ```sh
 node --test
 node scripts/pack-release.mjs --check
+agy plugin validate --strict
 ```
 
 - Add `--dry-run` to verify the ZIP in memory without writing an archive. For offline installer tests, set `CODEX_PAIR_RELEASES_API` to a local releases endpoint (the installer appends `/latest` or `/tags/<version>`).
-- **Release check**: Re-reads `dist/codex-pair-2.5.0.zip` to verify every runtime file in the release manifest, decompression, CRC32, JSON manifests, README image links, and privacy constraints (excluding tests, install/build/patrol scripts, CI, and local state).
+- **Release verification** checks versions in both servers, the UI, and both languages of the README and changelog. It checks the repository images linked from each README and re-reads `dist/codex-pair-2.6.0.zip` to verify the file list, decompressed contents, CRC32, JSON syntax, and privacy rules. Tests, installer and maintenance scripts, CI configuration, and local state are excluded.
 - **Scheduled model catalog checks**: A GitHub Actions workflow checks four public Antigravity sources every Monday and Thursday at 02:17 UTC (plus manual runs) and maintains a single marked review issue. Maintainers review changes, update `catalog/reverse-models.json`, and increment `revision`. Run `node scripts/check-reverse-models.mjs` locally for a read-only report.
-- **Release & changelog convention**: Follow [docs/RELEASING.md](docs/RELEASING.md) for releases and changelog updates—GitHub Releases use symmetric bilingual notes (Simplified Chinese first, English second) submitted via `--notes-file`, and repository history is maintained in parallel across [CHANGELOG.md](CHANGELOG.md) (Simplified Chinese) and [CHANGELOG.en.md](CHANGELOG.en.md) (English).
+- **Release & changelog convention**: Follow [docs/RELEASING.md](https://github.com/kks2385/antigravity-codex-pair/blob/main/docs/RELEASING.md) for releases and changelog updates—GitHub Releases use symmetric bilingual notes (Simplified Chinese first, English second) submitted via `--notes-file`, and repository history is maintained in parallel across [CHANGELOG.md](CHANGELOG.md) (Simplified Chinese) and [CHANGELOG.en.md](CHANGELOG.en.md) (English).
 
-See also: [Recommended workflow](examples/pm-codex-workflow.md) · [简体中文 README](README.md) · [Release & changelog guide](docs/RELEASING.md) · [Agent usage rules](rules/AGENTS.md)
+See also: [Recommended workflow](examples/pm-codex-workflow.md) · [简体中文 README](README.md) · [Release & changelog guide](https://github.com/kks2385/antigravity-codex-pair/blob/main/docs/RELEASING.md) · [Agent usage rules](rules/AGENTS.md)
