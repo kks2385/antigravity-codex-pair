@@ -2,6 +2,17 @@
 
 All notable changes to **Codex Pair** (`codex-pair`) are documented in this file.
 
+## [2.5.0] - 2026-12-30
+
+### Added
+
+- **Optional post-turn session hold and Desktop handoff (`advanced.keep_session_after_turn`)**: Keep the latest eligible finished Codex session open for `5m`, `10m`, `15m`, or `30m` (default `off`) so you can inspect results read-only in Codex Desktop without taking the writer lock away from Antigravity. Includes idle/safety qualification checks before retaining, automatic handoff when resuming a held thread for a follow-up or review, confirming a revert, or applying or discarding a related draft, cross-window lock and auto-fork/archive protection (`held_by_other_window`), **Release to Codex App** and **Release & open in Codex** console actions, and `codex_app_control(action="release_session", thread_id=..., hold_id=...)`.
+- **Optional continuation project verification (`expected_project_id`)**: Direct MCP callers can pass a thread's server `project_id` from a previous successful structured result to `codex_app_continue` to verify project assignment before handing off a held session, resuming, or forking, and again before sending the prompt (contributed by `@sslkl` in [#2](https://github.com/kks2385/antigravity-codex-pair/pull/2), refined with preflight `thread/read` verification, whitespace normalization, failure text alignment, and unsubmitted Live trace cleanup).
+
+### Changed
+
+- **Documentation overhaul & Simplified Chinese default homepage**: Made Simplified Chinese the default repository homepage (`README.md`) and moved English to `README.en.md` (replacing `README.zh-CN.md`). Reordered core capabilities around bidirectional collaboration, in-Antigravity live progress, per-task tier selection, project matching, and optional mid-turn question handoff; highlighted the Antigravity + Codex iterative debate and defensive execution workflow; folded legacy migration instructions; and separated everyday usage from the advanced MCP technical reference. Updated `examples/pm-codex-workflow.zh-CN.md` and `examples/pm-codex-workflow.md` accordingly.
+
 ## [2.4.0] - 2026-12-26
 
 ### Added

@@ -18,7 +18,7 @@ const scripts = path.join(root, "scripts");
 // Build from the real release list without writing to the checkout's release ZIP.
 function releases(t) {
   const { dir, env } = fixture(t);
-  for (const name of ["plugin.json", "mcp_config.json", "README.md", "README.zh-CN.md", "CHANGELOG.md",
+  for (const name of ["plugin.json", "mcp_config.json", "README.md", "README.en.md", "CHANGELOG.md",
     "LICENSE", "assets", "catalog", "rules", "scripts", "sidecars", "examples"]) {
     fs.cpSync(path.join(root, name), path.join(dir, name), {
       recursive: true, filter: file => !path.basename(file).startsWith("."),

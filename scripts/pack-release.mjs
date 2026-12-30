@@ -8,7 +8,7 @@ import { deflateRawSync, inflateRawSync } from "node:zlib";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
 export const files = [
-  "plugin.json", "mcp_config.json", "README.md", "README.zh-CN.md", "CHANGELOG.md", "LICENSE",
+  "plugin.json", "mcp_config.json", "README.md", "README.en.md", "CHANGELOG.md", "LICENSE",
   "assets/logo.svg", "assets/console.html", "catalog/reverse-models.json", "rules/AGENTS.md", "scripts/codex-app-mcp.mjs",
   "scripts/antigravity-mcp.mjs", "scripts/lib/common.mjs", "scripts/lib/console.mjs", "scripts/lib/job-snapshots.mjs",
   "scripts/lib/session-hold.mjs",
@@ -145,7 +145,7 @@ function main() {
   }
   const manifest = JSON.parse(entries.get("plugin.json").toString("utf8"));
   const { name, version } = manifest;
-  for (const file of ["README.md", "README.zh-CN.md"]) checkReadme(file, entries.get(file).toString("utf8"), entries);
+  for (const file of ["README.md", "README.en.md"]) checkReadme(file, entries.get(file).toString("utf8"), entries);
   for (const part of [name, version]) {
     assert(typeof part === "string" && /^[a-z0-9][a-z0-9._+-]*$/i.test(part), "Invalid plugin name or version");
   }

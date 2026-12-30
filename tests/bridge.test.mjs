@@ -572,7 +572,7 @@ test("release check verifies an isolated archive with only the plugin runtime an
   }
   assert.equal(zip.readUInt32LE(offset), 0x02014b50);
   assert.deepEqual(names.sort(), runtime.sort());
-  for (const [name, lang] of [["README.md", "en"], ["README.zh-CN.md", "zh"]]) {
+  for (const [name, lang] of [["README.md", "zh"], ["README.en.md", "en"]]) {
     const readme = path.join(dir, name);
     const text = fs.readFileSync(readme, "utf8");
     assert(text.includes("agy plugin install " + plugin.repository));

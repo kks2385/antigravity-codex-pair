@@ -1,88 +1,80 @@
-# Antigravity × Codex Pair
+# Antigravity × Codex 搭档
 
-[![Latest Release](https://img.shields.io/github/v/release/kks2385/antigravity-codex-pair?label=Release)](https://github.com/kks2385/antigravity-codex-pair/releases/latest)
-[![Total Downloads](https://img.shields.io/github/downloads/kks2385/antigravity-codex-pair/total?label=Downloads&color=brightgreen)](https://github.com/kks2385/antigravity-codex-pair/releases)
-[![CI](https://img.shields.io/github/actions/workflow/status/kks2385/antigravity-codex-pair/ci.yml?branch=main&label=CI)](https://github.com/kks2385/antigravity-codex-pair/actions/workflows/ci.yml)
-[![License: MITNC-1.0](https://img.shields.io/badge/License-MITNC--1.0-red.svg)](LICENSE)
+[![最新版本](https://img.shields.io/github/v/release/kks2385/antigravity-codex-pair?label=%E6%9C%80%E6%96%B0%E7%89%88%E6%9C%AC)](https://github.com/kks2385/antigravity-codex-pair/releases/latest)
+[![累计下载](https://img.shields.io/github/downloads/kks2385/antigravity-codex-pair/total?label=%E7%B4%AF%E8%AE%A1%E4%B8%8B%E8%BD%BD&color=brightgreen)](https://github.com/kks2385/antigravity-codex-pair/releases)
+[![CI 状态](https://img.shields.io/github/actions/workflow/status/kks2385/antigravity-codex-pair/ci.yml?branch=main&label=CI)](https://github.com/kks2385/antigravity-codex-pair/actions/workflows/ci.yml)
+[![协议: MITNC-1.0](https://img.shields.io/badge/%E5%8D%8F%E8%AE%AE-MITNC--1.0-red.svg)](LICENSE)
 
-[简体中文](README.zh-CN.md) · [Recommended Workflow](examples/pm-codex-workflow.md) · [Install](#install-or-upgrade) · [Releases](https://github.com/kks2385/antigravity-codex-pair/releases) · [Changelog](CHANGELOG.md) · [MITNC-1.0](LICENSE)
+[English](README.en.md) · [推荐协作方式](examples/pm-codex-workflow.zh-CN.md) · [安装与升级](#安装与升级) · [日常使用](#日常使用) · [进阶与技术参考](#进阶与技术参考) · [版本下载](https://github.com/kks2385/antigravity-codex-pair/releases) · [更新记录](CHANGELOG.md)
 
-> **Codex Pair** (`codex-pair` · v2.4.0) — A bidirectional bridge between Antigravity and Codex: delegate tasks from Antigravity with a read-only **Codex Live** side pane, mid-turn steering, Desktop thread links in final reports, and isolated Git draft diffs, or start and continue Antigravity Desktop conversations from Codex.
+> **Codex Pair**（`codex-pair` · v2.5.0）让 Antigravity 与 Codex 直接协作。在 Antigravity 中，你可以把任务交给 Codex，自主选择模型、速度与推理强度，实时查看执行进展，并在需要时补充要求或回答问题；也可以从 Codex 反向发起并继续 Antigravity 桌面对话。
 
-![Antigravity × Codex Pair end-to-end workflow: casual request, Antigravity scoping and dispatch, Codex Live side pane, and verified offline dashboard output](https://raw.githubusercontent.com/kks2385/antigravity-codex-pair/main/docs/media/workflow-en.png)
+![Antigravity × Codex 搭档完整协作流程：口语化提需求、Antigravity 拆解派单、Codex Live 实时追踪与离线看板交付](https://raw.githubusercontent.com/kks2385/antigravity-codex-pair/main/docs/media/workflow-zh.png)
 
-## Core capabilities
+## 核心能力
 
-1. **Native progress side pane & Desktop thread links**. When Codex Live is online, the agent shares its read-only side pane for active persistent tasks. Follow prompts, plans, reasoning summaries, commands and replies without taking a Desktop writer lock. Use **Steer** during a turn. The agent shares the `codex://threads/…` link in the final report or earlier on request.
-2. **Isolated Git drafts**: Optionally edit in a private Git copy that preserves visible uncommitted work and non-ignored files, review the syntax-colored full diff, verify conflicts, and apply exact reviewed bytes without touching your staging area or creating extra commits.
-3. **Two-way Desktop collaboration**: Delegate from Antigravity to Codex, or start and continue Antigravity Desktop conversations from Codex with built-in recursion safeguards and native history on both sides.
-4. **Built-in bilingual MCP App console**: Monitor Codex health, Codex quota remaining, running tasks, and pending drafts in one pane with three self-describing workflow cards and advanced controls (shared language, live order, and up to 20 concurrent tasks) with zero external dependencies.
+1. **Antigravity 与 Codex 双向调用**：既可在 Antigravity 中向 Codex 派单并继续原有对话，也可在 Codex 中反向发起并继续 Antigravity 桌面对话；两端各自保留原生会话历史，并带有防递归保护。
+2. **在 Antigravity 内实时看进度，无需切换应用**：派单后可在原生 **Codex Live** 侧栏只读查看指令、计划、推理摘要、命令输出与回复；普通任务运行期间可追加要求（Steer），持久任务汇报时附带 `codex://threads/…` 桌面端直达链接。
+3. **按任务自主选择模型、速度与推理强度**：每次新任务都能自由指定 Codex 模型、速度档位（标准 / 快速 / 极速）和推理强度（`effort`），支持最多 8 张本地图片附件；控制台提供三张常显预设卡片，完成后附带清晰用量与剩余额度回执。反向调用同样支持中英文自然语言选模型与思考等级。
+4. **项目匹配与共享工作区**：自动识别本机已登记的 Codex 项目，支持一键在 Codex 桌面端新建项目、按简称搜索或在多目录中指定目标，让两边会话归属一致；也可按需固定在子目录运行，或选择无项目的独立只读模式。
+5. **中途提问接力（可选策略）**：Codex 执行中遇到需要拍板的细节时可以中途提问，提供 4 档策略按需选择（总是问你 / Gemini 先回答已知事实再把取舍留给你 / Gemini 在授权范围内自主决定 / 关闭）；每组问题 5 分钟无人作答会自动继续，避免长任务因等待回答而一直停滞。
+6. **隔离草稿、双语控制台与防锁保护**：自带中英双语 MCP App 控制台，无需额外安装 npm 依赖；支持按需开启**隔离 Git 草稿**（在独立副本中修改，查看差异后再写回）；内置写入锁保护——遇到会话占用可选择重试或分叉（fork）继续，也可按需开启“完成后保留会话”在桌面端只读查看结果而不抢锁。
 
-![Codex Pair bilingual console, syntax-colored isolated Git draft diff, and dark Codex Live side pane](https://raw.githubusercontent.com/kks2385/antigravity-codex-pair/main/docs/media/console-live-en.png)
+![Codex Pair 中英双语控制台、隔离 Git 草稿语法高亮 Diff 与深色 Codex Live 侧栏](https://raw.githubusercontent.com/kks2385/antigravity-codex-pair/main/docs/media/console-live-zh.png)
 
-## A recommended workflow
+## 一种很实用的协作方式
 
-The plugin does not enforce a single style of work. One pattern the author uses regularly is letting **Antigravity** clarify rough requirements, scope changes, and present readable summaries, while **Codex** handles deep codebase analysis, multi-file edits, and edge-case testing—paired with Codex Live progress, isolated draft diffs, and Desktop thread links for review.
+插件不限定使用方式——只拿它做代码审查、隔离草稿改代码或跨端问答同样顺手。但现阶段最能发挥它价值的一种用法，是把 **Antigravity** 和 **Codex** 各自最擅长的能力串在一起：
 
-See [Recommended Workflow for Antigravity × Codex Pair](examples/pm-codex-workflow.md) for a walkthrough and an optional rules snippet.
+- **由 Antigravity 承接人的意图与构思**：当需求还只是一个模糊想法时，先和 Antigravity 反复对话，厘清要解决什么问题、哪些行为必须保留、怎样才算完成，由它把复杂约束整理成清晰的提示词；任务结束后，再结合你的原始目标把技术改动提炼成易读的结论与取舍。
+- **两方反复交流、争辩出扎实方案**：不必自己在两个窗口间来回复制粘贴。可以直接让 Antigravity 带着初步方案与 Codex 持续沟通、互相质疑和推敲，把彼此遗漏的条件、隐含风险和替代方案提前谈透，最后由你决定方向。
+- **由 Codex 承担严谨实现与防御性兜底**：方案敲定后，借由 Codex 的严谨性与防御性，深入代码库完成多文件编程、重构、工程脚本或建模计算，排查异常输入与边界条件，并通过回归测试检查改动影响。
+
+这套“清晰梳理 + 双边争辩 + 严谨兜底”的搭档方式，能让两边优势互补，减少手工写长提示词和频繁切换上下文的消耗。完整实践示例与可选规则片段见 [Antigravity × Codex 推荐协作方式](examples/pm-codex-workflow.zh-CN.md)。
 
 <details>
-<summary>More capabilities: per-task model tiers, image attachments, native code review, history-only revert, receipts & self-updating catalog</summary>
+<summary>更多特性：原生代码审查、仅撤回历史、结构化用量回执与跨平台支持</summary>
 
-- **Per-task tiers & image attachments**: Choose model, speed tier (`default`, `priority`, `ultrafast`), reasoning effort, and up to 8 local images per task; supports up to 12-hour background waits and ephemeral vs. persistent thread routing.
-- **Native code review & history-only revert**: Run fresh-context inline reviews (`uncommitted`, `base_branch`, `commit`, `custom`) and preview/confirm reverting the latest turn (**conversation history only—files on disk stay untouched**).
-- **Structured usage receipts**: Separates turn, last-call, and thread-cumulative tokens, cache-hit rate, remaining quota, and reset times.
-- **Self-updating reverse model catalog**: Request Antigravity Desktop models in English or Chinese (`Neon Extra`, `Claude Opus 5.5 High`), auto-match single/multi-root projects, and refresh the catalog on demand.
-- **Zero-dependency & cross-platform**: Built strictly on Node.js built-ins across Windows, macOS, and Linux version managers with `--doctor` diagnostics.
+- **原生代码审查与仅撤回历史**：支持在独立上下文中审查未提交改动、基准分支、指定 Commit 或自定义目标；支持两步预览确认撤回最近一轮对话（**只改对话历史，磁盘文件保持原样**）。
+- **结构化用量回执**：分别汇报本轮、末次调用与线程累计令牌、缓存命中率、剩余额度与重置时间。
+- **后台长任务与线程分流**：支持最长 12 小时后台等待，一次性只读检查与持久任务自动分流，不污染桌面端侧栏历史。
+- **跨平台无 npm 依赖与体检**：MCP 服务仅使用 Node.js 内置模块，侧栏基于 Antigravity 提供的运行环境，自动识别 Windows / macOS / Linux 常见版本管理器中的 Codex CLI，内置 `--doctor` 诊断命令。
 
 </details>
 
 ---
 
-## Install or upgrade
+## 安装与升级
 
-Let active jobs finish before upgrading. If you use v2.2.x, follow the [migration steps](#upgrading-from-v22x) below before installing v2.4.0.
+**使用前提**：支持插件的 Antigravity 桌面端、Node.js 18 或更高版本（**建议 22.13+ 或 24+**，以直接读取新版 Codex 的 SQLite 项目库），以及已在本机登录的 Codex CLI（`@openai/codex`）。隔离草稿需要本机已安装 Git。升级前请先等待运行中的任务结束；**如果你正在使用 v2.2.x 或更早版本，请先展开下方的旧版迁移步骤再安装。**
 
-**Antigravity CLI** users can install directly from the GitHub repository.
+### 方式一：Antigravity CLI 直接安装
 
 ```sh
 agy plugin install https://github.com/kks2385/antigravity-codex-pair
 ```
 
-**One-line install or upgrade** scripts run from `main` and download the ZIP attached to the latest GitHub Release. Choose the command for your platform.
+### 方式二：一键安装或升级脚本
 
-**Windows · PowerShell 5.1 or 7+** · [Review install.ps1](https://github.com/kks2385/antigravity-codex-pair/blob/main/scripts/install.ps1)
+命令会执行仓库 `main` 分支上的安装脚本，下载最新正式 GitHub Release 的 ZIP 包，校验清单并在更新期间**临时备份**当前安装（更新失败时尝试还原，成功后清理临时备份）。**升级前请先另存你对插件文件所作的本地修改**；外置的 `PLUGIN_DATA`、草稿和其他旧版插件目录会保留。安装完成后，在 Antigravity 插件管理中启用 **Codex Pair** 并重新加载即可。
+
+**Windows（PowerShell 5.1 或 7+）** · [查看 install.ps1](https://github.com/kks2385/antigravity-codex-pair/blob/main/scripts/install.ps1)
 
 ```powershell
 & ([scriptblock]::Create((Invoke-RestMethod -UseBasicParsing -ErrorAction Stop -Uri 'https://raw.githubusercontent.com/kks2385/antigravity-codex-pair/main/scripts/install.ps1')))
 ```
 
-If Windows blocks a rename because the plugin directory is in use, the script backs up the directory and updates files in place. If a file is locked, disable Codex Pair in Antigravity or close Antigravity, then retry.
+> Windows 上若插件目录因被占用无法重命名，脚本会临时备份并原地更新文件；如个别文件仍被锁定，请先在 Antigravity 中停用插件或关闭 Antigravity 后重试。
 
-**macOS / Linux · sh or bash, curl and Python 3** · [Review install.sh](https://github.com/kks2385/antigravity-codex-pair/blob/main/scripts/install.sh)
+**macOS / Linux（需要 sh/bash、curl 和 Python 3）** · [查看 install.sh](https://github.com/kks2385/antigravity-codex-pair/blob/main/scripts/install.sh)
 
 ```sh
 script=$(curl -fsSL https://raw.githubusercontent.com/kks2385/antigravity-codex-pair/main/scripts/install.sh) && sh -c "$script"
 ```
 
-The installer checks the ZIP and root `plugin.json` in a temporary directory, backs up the current installation and attempts to restore it if the update fails. It only replaces a nonempty directory if its manifest identifies Codex Pair. Save any local edits to plugin files before upgrading. The installer leaves `PLUGIN_DATA`, drafts and older plugins in place. Enable **Codex Pair** in **Customizations / Plugins** and reload Antigravity.
+### 安装后检查
 
-To choose a version or install offline, save the script locally and pass these options to `.\install.ps1` or `sh install.sh`. A local ZIP takes precedence over the version. Use only trusted ZIPs.
-
-| Option | PowerShell | macOS / Linux |
-|---|---|---|
-| Release tag | `-Version v2.4.0` | `--version v2.4.0` |
-| Plugin directory | `-InstallDir PATH` | `--dir PATH` |
-| Local ZIP | `-ZipPath FILE` | `--zip FILE` |
-| Skip version and health checks | `-SkipDoctor` | `--skip-doctor` |
-
-For offline tests, set `CODEX_PAIR_RELEASES_API` to the local server's releases endpoint, such as `http://127.0.0.1:8080/releases`. The installer appends `/latest` or `/tags/<version>`.
-
-To **install manually**, back up any existing installation and download `codex-pair-2.4.0.zip` from [GitHub Releases](https://github.com/kks2385/antigravity-codex-pair/releases). Extract it into the default plugin directory, `~/.gemini/config/plugins/codex-pair` (`%USERPROFILE%\.gemini\config\plugins\codex-pair` on Windows). Make sure `plugin.json` is directly inside that directory. Enable the plugin and reload Antigravity.
-
-**Running Codex Pair** requires Antigravity Desktop with plugin support, Node.js 18 or later (20+ recommended), and a signed-in local Codex CLI (`@openai/codex`). Git is required for isolated drafts. The console requires MCP Apps support and native deep links require a registered Codex Desktop URL handler.
-
-With Node.js available the installer runs the first two commands below. If a check fails, the installation stays in place. Review the output, check your Codex CLI sign-in and rerun the checks from the plugin directory. The third command returns JSON.
+本机有 Node.js 时，一键脚本会自动执行体检；若体检未通过，已安装的插件会保留并输出提示项。你也可以在插件目录中随时手动运行（第三条输出 JSON）：
 
 ```sh
 node scripts/codex-app-mcp.mjs --version
@@ -90,265 +82,274 @@ node scripts/codex-app-mcp.mjs --doctor
 node scripts/codex-app-mcp.mjs --doctor --json
 ```
 
-If a GUI launch cannot locate Codex, set `CODEX_JS_PATH` to the CLI JavaScript entry point or `CODEX_BIN_PATH` to its executable in the host environment.
+> 如果从图形界面启动时找不到 Codex，可在宿主环境变量中将 `CODEX_JS_PATH` 指向 CLI 的 JavaScript 入口，或将 `CODEX_BIN_PATH` 指向可执行文件。
 
-### Upgrading from v2.2.x
+<details>
+<summary>离线安装、指定版本与手动解压</summary>
 
-The plugin ID changed from `antigravity-codex-pair` to `codex-pair` in v2.3.0. Antigravity treats them as separate plugins even though both display **Codex Pair**.
+如需指定版本或离线安装，可将脚本保存到本地并传入参数（指定本地 ZIP 时优先使用该文件，请只使用可信来源的安装包）：
 
-1. Use the old plugin to apply or save pending Git drafts. Keep its installation and data directories until you have verified the upgrade. The new plugin uses `~/.gemini/antigravity/plugin_data/codex-pair` by default and does not import old drafts or preferences.
-2. If you enabled reverse access, run `node scripts/codex-app-mcp.mjs --disable-reverse` in the old `antigravity-codex-pair` directory. The new plugin detects the old registration and leaves it intact.
-3. Disable the old plugin, install v2.4.0 using one of the methods above, enable `codex-pair` under **Customizations / Plugins** and reload Antigravity. Check your preferences in the new console.
-4. To restore reverse access, run `node scripts/codex-app-mcp.mjs --enable-reverse` in the new `codex-pair` directory, enable **Codex Reverse Bridge** under **Automations / Sidecars** and reload Codex.
+| 用途 | PowerShell（`.\install.ps1`） | macOS / Linux（`sh install.sh`） |
+|---|---|---|
+| 指定版本 | `-Version v2.5.0` | `--version v2.5.0` |
+| 指定安装目录 | `-InstallDir 路径` | `--dir 路径` |
+| 使用本地 ZIP | `-ZipPath 文件路径` | `--zip 文件路径` |
+| 跳过版本与体检 | `-SkipDoctor` | `--skip-doctor` |
 
-### Earlier versions
+**手动安装**：从 [GitHub Releases](https://github.com/kks2385/antigravity-codex-pair/releases) 下载 `codex-pair-2.5.0.zip`，备份旧版后解压到 `~/.gemini/config/plugins/codex-pair`（Windows 为 `%USERPROFILE%\.gemini\config\plugins\codex-pair`），确保 `plugin.json` 直接位于该目录下，随后启用插件并重载 Antigravity。
 
-**Upgrading from `antigravity-codex-bridge` v2.1.x or `codex-app-bridge` v2.0.0** — Apply or save pending draft changes with the old plugin first. If you use the reverse bridge, run `node scripts/codex-app-mcp.mjs --disable-reverse` in the old plugin directory. Install `codex-pair`, disable the old plugin and enable the new one, then reload Antigravity. To restore reverse access, run `node scripts/codex-app-mcp.mjs --enable-reverse` in the new directory and reload Codex.
+</details>
 
-**Upgrading from v1.0.0**: Existing workflow choices are preserved and upgraded with v2 advanced defaults on the next save. Three breaking protocol changes apply: only `codex_app_wait` runs in the background; `codex_app_cancel` is replaced by `codex_app_control(action="cancel")`; and writer-lock conflicts prompt before forking by default. See [CHANGELOG.md](CHANGELOG.md) for migration notes.
+<details>
+<summary>从旧版本（v2.2.x 及更早）升级</summary>
 
----
+**从 v2.2.x（`antigravity-codex-pair`）升级**：v2.3.0 起插件标识改为 `codex-pair`，新旧版本显示名称均为 **Codex Pair**，Antigravity 会按插件标识将它们视为两个独立插件。新版默认数据目录为 `~/.gemini/antigravity/plugin_data/codex-pair`，不会自动导入旧版草稿和偏好设置。
 
-## Quick start and console
+1. 先用旧版插件应用或另存未合并的 Git 草稿；确认升级完成前同时保留旧版安装目录和数据目录。
+2. 如曾启用反向调用，先在旧版 `antigravity-codex-pair` 目录运行 `node scripts/codex-app-mcp.mjs --disable-reverse`（新版会识别旧版注册并保留原文，需由旧版解除）。
+3. 停用旧版插件，按上方任一方式安装 v2.5.0，启用 `codex-pair` 并重载 Antigravity，随后在新控制台中确认偏好设置。
+4. 如需恢复反向调用，在新版 `codex-pair` 目录运行 `node scripts/codex-app-mcp.mjs --enable-reverse`，确认 Antigravity 中的 **Codex Reverse Bridge** 边车已启用并重载 Codex。
 
-Once installed, prompt Antigravity directly in plain language:
+**从更早版本（`antigravity-codex-bridge` v2.1.x / `codex-app-bridge` v2.0.0 / v1.0.0）升级**：先处理完旧版草稿并按需执行 `--disable-reverse`，停用旧插件后再安装启用 `codex-pair` 并按需恢复反向桥接。从 v1.0.0 升级时原有偏好会自动保留并补齐 v2 默认项，但注意协议变化：仅 `codex_app_wait` 在后台运行、取消合并为 `codex_app_control(action="cancel")`、写锁冲突默认先询问再分叉；当前桌面端链接展示规则以本页[进阶与技术参考](#进阶与技术参考)为准，完整历史变更见 [CHANGELOG.md](CHANGELOG.md)。
 
-- “Have Codex review my uncommitted changes and show Codex Live while it runs.”
-- “Ask Codex to refactor this module in an isolated Git draft and show me the full diff before applying.”
-- “Open the Codex Pair console.”
-
-You can also open **Codex Pair** from the sidebar or side pane **+** menu. The console renders local state immediately, then loads live diagnostics, default model, quota windows, reset times and credits asynchronously (`—` indicates an unreported value; click **Refresh** to reload):
-
-- **Workflow**: Three cards display each preset’s behavior upfront — **Choose per task** (ask for model, speed and effort per new task with usage receipt), **Standard defaults** (inherit Codex defaults with receipt), and **Minimal defaults** (inherit Codex defaults without receipt). All three default to **Confirm before writes**. Adjusting checkboxes highlights the matching preset or shows **Custom**; switching presets preserves advanced settings.
-- **Running & recent tasks**: Polls every ~2 seconds while visible and active, slows when idle, and pauses when hidden. Supports **Open in Codex App**, **Copy link** (with selectable text fallback), **Steer** on ordinary running turns, and two-click **Cancel**. Closing the pane leaves jobs running; a separate sidebar process still shows job summaries, while control actions belong to the originating chat.
-- **Draft workspaces**: Lists active drafts and changed file counts, with diff preview and two-click apply or discard.
-- **Advanced settings** is collapsed by default. **Interface** sets the shared display language for both the console and Codex Live (auto by default, or fixed to `zh-CN` / `en`) and the Codex Live activity order (chronological by default, with newest-first optional). **Output & search** controls reasoning summaries, response verbosity and web search. Choose **Inherit Codex default** to clear an override. **Collaboration & timeouts** covers Codex questions, busy sessions, keeping a session after a turn, draft workspaces, timeouts and concurrency. **Reverse bridge** manages registration and the default reverse model.
-
-Under **Collaboration & timeouts**, use **Save timeouts** to save both timeouts and **Max concurrent tasks** together. Each bridge process accepts up to 10 concurrent tasks by default. Set `advanced.max_concurrent_tasks` to an integer from 1 to 20. Lowering the limit leaves existing tasks running.
-
-Open [Codex Live](sidecar://codex-pair/live/) to follow the most recently dispatched task in this conversation. The list shows local start times, adds the date for earlier days, and appends `-1`, `-2`, `-3`, etc. when a Codex thread has multiple turns. If an older task is still running when the latest one finishes, the pane keeps the latest result in view. If this conversation has no tasks, choose **View tasks from other conversations** to browse manually.
-
-While you read an earlier task, a newly started task in this conversation takes focus once, unless you are selecting text or using a control. You can switch back to the earlier task. If the new task has already finished when the pane refreshes, a notice appears without interrupting your reading. Choose **Back to latest**, the latest task, or **Automatically follow this conversation** to resume following.
-
-Each reply or native review can show up to 200,000 characters. A task has a shared limit of 500 events and 4 MiB of event text and output. Redaction and these limits can shorten what you see. For the full reply, open the thread in Codex Desktop. To see a draft, use **View diff** in the console to save a preview, then expand **Draft diff** in the pane. Codex Live reads and redacts up to 64 KiB on demand and leaves the saved patch unchanged.
-
-### View results in Desktop and keep chatting in Antigravity
-
-Opening a conversation in Codex Desktop can prevent Antigravity from continuing it, even if you only read the result. Under **Advanced settings → Collaboration & timeouts → Keep session after turn**, choose 5, 10, 15 or 30 minutes. This is off by default. Each bridge process keeps only its latest eligible session open. It does not count toward the concurrent task limit.
-
-Completion and timeout reports still include a Desktop link when available. While the session is held, follow the link or choose **Open in Codex App** to view it. Desktop may say “Already open in another app.” You can keep chatting in the original Antigravity window. Desktop stays read-only, so sending messages, archiving and deleting the conversation there must wait.
-
-To switch back to Desktop, use any of these options.
-
-1. Select **Release to Codex App** above **Running & recent tasks**.
-2. Select **Release & open in Codex** to open the conversation as well.
-3. Ask in the original chat, “Release this session to Codex Desktop.”
-
-If Desktop still shows a read-only view, click **Retry**. If another Antigravity window is keeping the session open, release it in that window. The session is also released when time runs out, you turn the setting off, another eligible session finishes or the bridge exits. Closing the console pane leaves the session open.
-
-Only successful starts and follow-ups qualify, including follow-ups to Desktop conversations. The bridge skips temporary tasks, native reviews, drafts, cancellations, failures and timeouts. It also skips sessions with queued messages, an active goal, running background terminals or other loaded conversations, and cases where archiving involves this conversation or requires resuming another. If your Codex CLI cannot run these checks, the task finishes normally and the process exits.
-
-Codex and tools started during the turn may keep running. Release the session before moving, renaming or deleting the working folder, especially on Windows. Queuing a message from another tool can start another turn automatically. The bridge stops keeping the session open when it detects this and tries to interrupt unexpected turns. Check the conversation and files before resending anything.
+</details>
 
 ---
 
-## Share a project workspace
+## 日常使用
 
-Open **the same project root** in Antigravity and Codex Desktop. Supply an absolute working directory (`cwd`) for new persistent tasks and new review threads. Use `codex_app_inspect(action="projects", cwd=..., limit=20)` to see local projects and their roots, with matches first.
+### 在对话中使用 Codex 和控制台
 
-- The default `project_policy="auto"` moves execution from a subdirectory to its registered project root. The bridge appends the original subdirectory to the new thread's developer instructions and reports `project_resolution="snapped_to_project_root"` and `requested_relative_dir`. It also passes a verified project ID when the server supports it.
-- Relative commands and workspace writes then use the project root. To run inside an exact package directory, use `project_policy="use_cwd"` with an optional `project_id`. Desktop versions that group by directory may display the package thread separately.
-- A missing working directory, an unmatched or ambiguous project, a nested Git boundary or an unreadable registry returns `project_confirmation_needed` before launch. CLI-only installations with a verified empty registry can use ordinary directories directly. Temporary folders and internal plugin or Codex paths are rejected.
-- For explicitly standalone read-only work, choose `project_policy="none"`. The bridge uses an empty `PLUGIN_DATA/standalone` folder and omits the project ID. Writes, drafts and reviews require a real workspace. New draft threads run in a private copy, with directory and permission checks before the turn.
+安装启用后，在 Antigravity 对话里用日常语言提需求即可：
 
-### Choosing a project
+- “先和 Codex 讨论一下这个重构方案，我们确认后再让它用隔离草稿改代码。”
+- “让 Codex 审查当前未提交的代码改动，运行期间用 Codex Live 看进度，完成后把结果和桌面端链接发给我。”
+- “打开 Codex Pair 控制台。”
 
-| Situation | Choices on the confirmation card |
+也可以从侧栏或侧面板的 **+** 菜单打开 **Codex Pair** 控制台，集中查看连接诊断、默认模型、Codex 剩余额度、重置时间与点数余额（未上报项显示 `—`，点**刷新**可手动更新）：
+
+- **工作方式与自主选档**：三张常显卡片直接对比——**任务选档**（每次新任务弹出卡片，自由选择 Codex 模型、速度档位与推理强度 `effort`，完成后显示用量回执）、**默认标准**（沿用 Codex 默认档位，显示用量回执）、**默认精简**（沿用默认档位，隐藏用量回执）。三项默认均开启**写入前确认**，切换预设时保留高级设置。
+- **运行中与最近任务**：实时展示任务状态，支持**在 Codex 中打开**、**复制链接**、普通任务运行期间**追加指令（Steer）**（等待回答问题时请先完成本组回答；原生审查不支持追加指令），以及两步确认**取消任务**。关闭面板不会中断任务。
+- **草稿工作区**：汇总当前隔离草稿与变更文件数，任务结束后可查看差异预览（超长时会给出完整补丁路径），两步确认应用变更或丢弃草稿。
+- **高级设置（默认折叠）**：统一配置界面语言与 Codex Live 顺序、推理摘要 / 回复详略 / 联网搜索、提问处理策略、会话占用与完成后保留会话时长、自动隔离草稿、超时与并发任务上限（默认 10，最高 20），以及反向调用开关和默认模型。
+
+### 在 Antigravity 内实时看进度（Codex Live）
+
+持久任务派发且本地 Live 边车在线时，点击 Antigravity 对话中返回的 [Codex Live](sidecar://codex-pair/live/) 链接，即可在侧栏只读查看执行过程，无需切换到 Codex 桌面端：
+
+- **自动跟随当前对话**：默认展示当前对话最新派发的任务；同一 Codex 线程有多轮时自动追加 `-1`、`-2`、`-3` 序号区分（单轮不加）。当前对话暂无任务时，可点击**查看其他对话的任务**手动浏览。
+- **不打断阅读**：回看较早任务时，若正在选中文字或操作控件，侧栏不会突然跳走；新任务完成后会弹出提示，点**回到最新**即可切回。
+- **长回复与草稿预览**：单条回复和原生审查结果最多展示 20 万字符（超长内容可点桌面端链接看全文）。在控制台点**查看差异**后，也可在 Codex Live 中展开查看脱敏后的草稿预览（前 64 KiB）。
+
+### 选择与匹配项目工作区
+
+建议让 Antigravity 与 Codex 桌面端打开**同一个项目根目录**。发起新的持久任务或代码审查时，插件会自动匹配本机已登记的 Codex 项目，并在需要确认时弹出选择卡片：
+
+| 常见场景 | 插件的处理方式 |
 |---|---|
-| A working folder is specified | When `can_create_project=true`, “Create «folder» in Codex (recommended)” comes first. You can also choose an existing project and switch to its root and `project_id`, or run in the current directory without creating a project (`use_cwd`). |
-| No working folder | Select an existing project. Standalone read-only conversations also offer “No project this time” (`none`). |
-| Multiple attached folders | A clear target is used directly. Otherwise choose the primary folder from the attached folders, then decide whether to create or select a project. |
-| A name or full path in **Other** | For a short name, the agent calls `codex_app_inspect(action="projects", search="beam")`. It matches case-insensitive substrings in all project names and root paths before applying the limit. Pick among multiple matches. If the name is new, supply the full path when asked. An absolute path creates or reuses a project directly. |
+| 打开了工作目录 | 若目录尚未登记且符合条件，首选推荐“在 Codex 新建同名项目”；也可归入已有项目，或选择不建项目、仅在当前目录运行。子目录默认对齐到所属项目根目录，同时告知 Codex 你关注的子目录。 |
+| 未打开任何目录 | 列出已有项目供选择；如果是独立只读任务，也可选择“本次不设项目”，在内置空目录中安全只读运行。 |
+| 同时打开了多个文件夹 | 目标明确时直接使用；否则先请你选定主目录，再决定新建还是归入已有项目。 |
+| 在卡片“其他”中输入简称或路径 | 输入简称（如“磁浮梁”）会自动按名称和根路径模糊搜索已有项目；输入完整绝对路径可直接复用已有项目，或在父目录存在时自动新建最后一级文件夹。 |
 
-Once you confirm creation, the agent supplies `project_policy="create_project"` and an absolute `cwd` for a new persistent thread, omitting `project_id`. The bridge can create the final folder if its parent exists. It rejects filesystem roots, your home directory, the top-level Desktop, Downloads and Documents folders, and folders containing registered projects. An existing root is reused. Ordinary subfolders stay with their parent project. A nested Git repository can have its own project.
+> 注意：如果当前目录属于已登记项目，Codex 默认在**项目根目录**运行命令，允许写入的工作区也会相应对齐到根目录；需要将操作限定在当前子目录时，请选择“仅在当前目录运行”。
 
-The first creation opens Codex Desktop once via the official `codex://threads/new?path=...` link. Desktop registers the folder and automatically groups previously unassigned conversations from that directory. The bridge waits up to ten seconds for registration, reports `project_resolution="created_project"` on confirmation and checks the project ID with the server. If Desktop cannot open or registration remains unconfirmed, the task proceeds in the specified folder with `create_project_pending` and a notice. Confirm any folder trust prompt in Desktop.
+确认在 Codex 新建项目后，首次建项会唤起一次 Codex 桌面端完成登记；桌面端确认登记后，会自动归入该目录下此前未分组的历史会话（若桌面端弹出文件夹信任提示，在桌面端确认即可）。
 
-## Answer Codex questions
+### 处理 Codex 的中途提问（可选）
 
-Choose **Advanced settings → Collaboration & timeouts → Codex questions**. Switching workflow presets preserves this setting. Each job keeps the policy it started with.
+Codex 在排查或实现过程中遇到需要拍板的问题时，可以中途向你提问。在控制台的**高级设置 → 协作与超时 → 提问处理**中按需选择策略（切换工作方式预设不会重置它；已启动的任务沿用启动时的策略）：
 
-| Policy | Who answers |
+| 策略 | 处理方式 |
 |---|---|
-| Always ask me (`ask_user`, default) | Antigravity shows the original questions and choices in the originating chat. |
-| Let Gemini answer known facts (`agent_triage`) | Gemini uses established context and repository facts, then asks you about undecided preferences and trade-offs. |
-| Let Gemini decide (`agent_auto`) | Gemini answers within the authorized scope without opening a card. |
-| Disable Codex questions (`off`) | The question tool stays disabled. Native reviews always use this setting. |
+| **总是问我**（默认） | Antigravity 在原对话中直接展示问题和选项，由你拍板回答。 |
+| **Gemini 先分流** | Gemini 先根据已有上下文和仓库事实回答明确的问题，只把尚未确定的偏好和取舍留给你。 |
+| **全由 Gemini 决断** | Gemini 在已授权范围内自行回答，不弹出提问卡片。 |
+| **禁止 GPT 提问** | 关闭中途提问工具（原生代码审查始终关闭提问）。 |
 
-**Each group waits up to five minutes.** The bridge then submits an empty response so Codex can continue. Waiting pauses the idle timeout while the total deadline stays in effect. You can cancel a waiting job and resume steering after the question is resolved. Codex Live shows redacted questions, answer sources and up to 240 characters per answer in read-only cards. A single secret flag skips the entire group with a fixed notice. Keep credentials out of ordinary answers.
+**每组问题最多等待 5 分钟**；超时未答会自动提交空响应让 Codex 继续执行，避免长任务因等待回答而一直停滞。等待回答期间可以取消任务，但暂时不能追加指令。Codex Live 会只读展示脱敏后的问题、回答和来源；标为敏感信息的提问会自动整组跳过，日常回答中也请避免输入密码或密钥。
 
-For direct MCP use, read `pending_input` when `needs_input=true`. Follow `question_policy` even when `is_blocking=false`. This example answers a single-question group via `codex_app_control`.
+### 隔离 Git 草稿（可选）
+
+适合改动面较大、想先审完再决定要不要落盘的任务。默认关闭，可在派单时口头要求开启，或在控制台设为“写入 Git 项目时自动开启”。
+
+1. **建立独立副本**：基于当前 Git 仓库生成独立草稿副本，带入本地已暂存/未暂存的修改与未忽略的新文件，原工作目录保持不动。
+2. **审阅差异与完整补丁**：同一会话内的后续修改继续落在当前草稿中；任务结束后可在控制台查看按增删行着色的差异预览（包含草稿内提交的改动）。若改动超过预览上限，控制台会提示已截断并提供完整补丁的本地路径，请确认完整补丁后再应用。
+3. **确认写回原目录**：确认无误后在控制台点应用，插件会核对原仓库 `HEAD` 与补丁涉及文件是否被外部改动、自动保存恢复副本，再按审阅时的内容逐字节写回，不动暂存区，也不擅自新增提交。
+4. **冲突保护与清理**：如果期间相关文件或 `HEAD` 已被外部改动，草稿与补丁会完整保留供你核对，不会强行覆盖；确认**丢弃**会删除草稿目录及其恢复副本，如有需要请先留存。
+
+> 使用前提：源目录需为已有提交、索引正常且没有未解决冲突或进行中合并/变基等操作的 Git 仓库（允许工作区已有本地修改；暂不支持子模块、稀疏检出、符号链接、特殊文件及超过 50 MiB 的可见快照）。条件不满足时会明确停止，不会静默改为直接写原目录。
+
+### 会话占用与桌面端交还（可选进阶保障）
+
+如果同一条会话正在 Codex 桌面端打开，回到 Antigravity 续聊时可能会提示会话被占用——此时默认会询问你是**重试原对话**，还是**分叉（fork）出新分支继续**（也可在高级设置中调整冲突处理策略）。
+
+如果你习惯先点开 Codex 桌面端看完整结果、再回 Antigravity 接着聊，可以在控制台的**高级设置 → 协作与超时 → 完成后保留会话**里开启 **5、10、15 或 30 分钟**保留（默认关闭，仅适用于未使用草稿的正常完成持久任务）：
+
+- 保留期间打开桌面端链接可正常查看结果，桌面端处于只读状态（可能提示“已在另一个应用中打开”），不抢占写入锁，回原 Antigravity 窗口即可直接续聊。
+- 想切回 Codex 桌面端发消息、归档或删除时，点控制台的**交还给 Codex 桌面端** / **交还并在 Codex 中打开**，或在原对话里直接说“把这个会话交还给 Codex 桌面端”即可；到期、关闭设置、同窗口有下一条符合条件的会话完成或桥接退出时也会自动交还，关闭控制台面板不会提前交还（若桌面端仍显示只读，在桌面端点一下**重试**）。
+- 保留期间，本轮使用的 Codex 进程与已启动的工具可能仍在运行；尤其在 Windows 上，重命名、移动或删除工作目录前请先交还会话。详细跳过条件与跨窗口规则见下方[进阶与技术参考](#进阶与技术参考)。
+
+---
+
+## 反向调用 Antigravity 桌面端（可选）
+
+如果只从 Antigravity 派单给 Codex，可以跳过这一节。
+
+### 启用步骤
+
+1. 在 Antigravity 桌面端启用 **Codex Pair**，并在插件详情的 **Automations** 页面确认 **Codex Reverse Bridge** 正在运行（部分旧版界面可从 **Customizations** 或 **Automations / Sidecars** 进入）。
+2. 在控制台 **高级设置 → 反向调用** 确认 **在 Codex config.toml 中启用**（自动写入 `CODEX_HOME/config.toml` 的受管 `[mcp_servers.antigravity_bridge]` 配置块，保留其余内容，冲突时先报错）。
+3. 重新加载 Codex 后，即可在 Codex 中直接发起并继续 Antigravity 桌面对话。
+
+### 用自然语言选择模型
+
+在控制台 **高级设置 → 反向调用** 可设定新对话的默认模型（选择“自动分配”时保存 `null` 并向 Desktop 发送 `pro` 路由，不跟随桌面端界面当前选中的模型；常用列表涵盖 **Gemini Neon、Gemini Carbon、Gemini Hydrogen、Gemini Helium、Claude Opus 5.5、Claude Sonnet 5.5**，企业版与其他参考模型默认折叠，可按需勾选展开）。
+
+在 Codex 中发起反向任务时，可直接用中英文指定模型和思考等级（仅解析 `model` 与 `effort` 参数，不会从任务正文猜选）：
+
+| `antigravity_start` 参数示例 | 实际发给 Desktop 的模型 |
+|---|---|
+| `"model": "氦"` 或 `"model": "Helium"` | `gemini-helium-high`（默认高档） |
+| `"model": "Neon 超高"` 或 `"model": "Neon", "effort": "extra"` | `gemini-4-neon-xhigh` |
+| `"model": "Carbon 高"` | `gemini-4-carbon-high`（Carbon 支持低、中、高三档） |
+| `"model": "Claude Opus 5.5"` | `claude-opus-5-5-medium`（未指定等级时用目录默认档并写入 `notices`） |
+| `"model": "Sonnet", "effort": "高"` | `claude-sonnet-5-5-high` |
+| 仅传 `"effort": "低"` | 在控制台已选模型系列内切换为低档（自动分配时需同时指定系列） |
+
+控制台读取反向模型清单以及为新任务选模型时，默认使用本地缓存，不会自动下载在线目录或扫描桌面端历史；需要同步最新模型清单时，在控制台点**刷新模型清单**即可，无需升级插件。
+
+---
+
+## 进阶与技术参考
+
+### 工具清单与权限边界
+
+不支持 UI 扩展的客户端可见 9 个正向工具；支持 MCP Apps 或 Antigravity UI 扩展的客户端额外获得 `codex_app_console`（传入 `{}` 打开 `ui://codex-pair/console.html`）：
+
+| 工具 | 用途 |
+|---|---|
+| `codex_app_start` | 发起新 Codex 任务（支持 `prompt`、`cwd`、`title`、`ephemeral`、`images`、`project_policy`、`project_id` 等）。 |
+| `codex_app_continue` | 续聊指定 `thread_id`，自动继承其草稿绑定；支持可选的 `expected_project_id`、`fork_policy` 与 `last_turn_id`。 |
+| `codex_app_wait` | 后台等待任务提问或结束，返回任务最终状态与结果（正文及审查结果上限 200,000 字符）。 |
+| `codex_app_control` | 用 `answer` 回答或跳过问题，用 `steer` 向运行中的普通任务追加指令，用 `cancel` 取消任务，或用 `release_session`（必填 `thread_id`，可选推荐传当前 `hold_id`，拒绝 `job_id`）交还会话。追加指令返回 `uncertain` 时请先核实进展；交还须确认 `released=true`。 |
+| `codex_app_review` | 在独立上下文中发起原生代码审查（`uncommitted`、`base_branch`、`commit`、`custom`）。 |
+| `codex_app_revert` | 两步预览（`preview`，有效期 10 分钟）并确认（`confirm` + `target_turn_id`）撤回最近一轮对话。**只改对话历史，磁盘文件不变。** |
+| `codex_app_draft` | 管理隔离草稿（`list`、`diff`、`apply`、`discard`）。 |
+| `codex_app_inspect` | 前台查询 `projects`、`jobs`、`doctor`、`reverse_status`、`reverse_models`、`models`、`rate_limits`、`threads`、`thread_read`。 |
+| `codex_app_preferences` | 读写或重置本地偏好，启用或停用反向桥接注册。 |
+
+启动时默认使用 `sandbox="read-only"` 与 `approval_policy="never"`，无头桥接会拒绝交互式审批请求；允许修改文件必须显式传入 `sandbox="workspace-write"`（关闭界面上的“写入前确认”不会放宽沙箱权限）。图片附件 `images` 接受最多 8 个本地绝对路径（支持 PNG / JPEG / WebP / GIF / BMP，单张 ≤ 20 MiB，合计 ≤ 40 MiB）。
+
+### 运行机制与协议细节
+
+#### 前台握手、后台等待、超时与控制台
+
+- 调用 `start`、`continue`、`review` 时省略 `wait_seconds`，前台最多等待 15 秒；线程未确认时调一次 `codex_app_inspect(action="jobs", job_id=…)`。已确认且运行中的持久任务（含分叉任务）在本地 Live 边车在线时返回 `live_link`，代理调用一次不限时的 `codex_app_wait(job_id=…)`，转入后台等待后在最终可见回复中展示 [Codex Live](sidecar://codex-pair/live/)；桌面端 `deep_link` 默认留到完成或超时汇报时给出以避免提前占锁，临时任务省略两个链接。
+- 同一任务同时只保留一个不限时的 `codex_app_wait`（默认拥有取消权，观察者可用 `inspect` 或 `cancel_on_abort=false`）。同一进程内用相同 `client_request_key` 与完全相同的执行参数可做传输重试并找回原任务；修改参数必须换新键。
+- 默认总超时 43,200 秒（10–43,200 秒），空闲超时 1,200 秒（60–7,200 秒），追加指令不延长总时限；每进程并发上限 `advanced.max_concurrent_tasks` 默认 10（1–20），调低不影响已启动任务。控制台默认界面语言跟随宿主/系统、Live 默认正序，可见且有活动任务时约每 2 秒刷新、空闲降频、隐藏暂停；单独勾选预设复选框会匹配预设或显示“自定义”，选择“沿用 Codex 默认”可清除对应高级覆盖；控制任务需回到发起任务的原对话与进程。
+
+#### 项目对齐、建项与续聊项目核对
+
+新建持久任务和无线程原生代码审查需要提供真实绝对路径 `cwd`（拒绝外部临时目录及 `.gemini`、`plugin_data`、`.codex` 等内部路径）；仅独立的普通只读任务可显式选择 `project_policy="none"`。直接读取 Codex 的 SQLite 项目登记库需要 Node.js 22.13+ / 23.4+ / 24+，较低版本仅回退读取兼容 JSON 文件。可用 `codex_app_inspect(action="projects", cwd=..., search=..., limit=20)` 在全量项目名和根路径中不区分大小写子串搜索。
+
+| `project_policy` | 适用任务 | 行为与约束 |
+|---|---|---|
+| `auto`（默认） | 新建持久任务 / 审查 | 将已登记项目下的子目录对齐到根目录（命令相对路径与写入范围同步以根目录为准），在开发者指令末尾注明原相对目录并返回 `project_resolution="snapped_to_project_root"`、`requested_relative_dir` 及服务端项目 ID；仅安装 CLI 且确认无登记项目时可直接使用普通目录。缺少目录、未匹配、有歧义、跨越嵌套 Git 或项目库不可读时返回 `project_confirmation_needed` 与 `can_create_project`。 |
+| `use_cwd` | 新建持久任务 / 审查 | 保持在指定目录执行，可同时传 `project_id`（部分按目录分组的桌面端版本可能单独展示子包线程）。 |
+| `create_project` | 新建持久任务 / 审查 | 须传绝对路径 `cwd` 且省略 `project_id`；父目录存在时可建最后一级文件夹，拒绝文件系统根目录、用户主目录、顶层桌面/下载/文档目录、内部/临时路径及已含子项目的上级目录；已有根直接复用，嵌套 Git 可单独建项。首次建项唤起 `codex://threads/new?path=...` 最多等 10 秒，确认后返回 `created_project`，否则返回 `create_project_pending` 并在指定目录继续。 |
+| `none` | 仅独立普通只读任务 | 使用 `PLUGIN_DATA/standalone` 空目录只读运行且省略项目 ID；**禁止**搭配 `project_id`、`workspace-write`、草稿或代码审查。 |
+
+- **续聊时核对项目归属（高级接口）**：直接调用 MCP 时，可从同一线程此前成功任务的结构化回执中取得服务端 `project_id`，作为 `expected_project_id` 传给 `codex_app_continue`。桥接程序在交还保留会话、恢复或分叉前先核对原线程，发送提示词前再次核对目标线程；如果项目不符或无法确认归属，本轮停止且不发送提示词。`codex_app_inspect(action="projects")` 的候选列表可能含有桌面端本地 ID，请勿直接代用。该参数不限制工作目录 `cwd`。必须使用原线程时，同时指定 `fork_policy="never"`；省略即沿用默认行为。
+
+#### 中途提问协议（直接 MCP 调用）
+
+返回 `needs_input=true` 时读取 `pending_input`（即使 `is_blocking=false` 亦按 `question_policy` 处理）。回答期间暂停空闲计时而保留总时限，须在原会话中通过 `codex_app_control` 提交回答（不得借回答扩大原授权范围），提交后对同一任务再次调用 `codex_app_wait`；收到 `auto_continued_on_timeout` 或 `stale_request` 时直接查询当前状态勿重发。Live 卡片每条回答最多展示 240 字符。
+
+| `question_policy` | 允许的 `source` | 说明 |
+|---|---|---|
+| `ask_user`（默认） | `user` | 展示原始问题和选项由用户确认 |
+| `agent_triage` | `user`、`context` | 已知上下文事实用 `context`，用户决定用 `user` |
+| `agent_auto` | `agent`、`context` | 在已授权范围内决定用 `agent`，已知事实用 `context` |
+| `off` / 原生审查 | 不启用 | 关闭中途提问（原生审查始终为 `off`） |
+
+整组跳过时省略 `answers` 并设 `skip=true`。单题回答示例：
 
 ```json
 {"action":"answer","job_id":"<job_id>","request_id":"<pending_input.request_id>","answers":[{"question_id":"path","values":["unit"],"source":"user"}]}
 ```
 
-Send one entry per question. Set `source` to `user` for a confirmed choice, `context` for an established fact or `agent` for a decision Gemini made. To skip the group, omit `answers` and send `skip=true`. Call `codex_app_wait` again for the same job after submission. On `auto_continued_on_timeout` or `stale_request`, retrieve the current state or result without resending the answer.
+#### 隔离 Git 草稿、会话占用与保留会话
 
-## Isolated Git drafts
+- **草稿差异与安全边界**：草稿位于 `PLUGIN_DATA/drafts/<draft_id>/repo`（可见快照上限 50 MiB；注意快照可能复制未提交的敏感文件，建立前请核查；已跟踪文件即使后来被忽略规则匹配仍可能进入补丁，未跟踪且被忽略文件排除）。`codex_app_draft(action="diff")` 返回最多前 **100,000 字节**预览，超长时设 `truncated: true` 并在 `patchPath` 给出完整补丁路径；草稿运行期间存在占用锁，需待任务结束后操作。直接 MCP 调用 `action="apply"` 须传 `diff` 返回的 `snapshot`、`draft_id` 与 `confirm=true`（过期返回 `stale_preview`）；`action="discard"` 同样需要 `confirm=true`。若返回 `recovery_required` 须先核查恢复副本和源工作区；`cleanup_pending` 表示应用后仍有清理事项。应用或确认丢弃后，下次隔离写入省略旧 `draft_id` 即新建草稿；回到源目录请显式设 `draft_workspace=false`；旧草稿失效后未重选工作区的只读续聊会停止并提示。
+- **写锁、并发、保留与归档恢复**：
 
-Isolation is off by default and can be enabled per task (`draft_workspace=true`) or automatically for Git writes (**Auto-isolate writes in Git repos** in the console).
+| 状态 / 字段 | 含义与处理 |
+|---|---|
+| `locked`（普通占用） | 本轮未启动。重试原对话请用新 `client_request_key` + `fork_policy="never"`；经用户同意分叉请用新 `client_request_key` + `fork_policy="force"`（如有 `last_turn_id` 一并传入）。 |
+| `held_by_other_window=true` | 另一窗口正在保留该会话；请回原窗口交还，即使开启 `auto_fork_and_archive` 也不会自动分叉或归档。 |
+| `busy` | 原线程有活动任务/正在清理，或已达进程并发上限；等待完成后重试。 |
+| `archive_status="pending"` | 原桥接会话归档暂未完成，后续任务完成且原会话空闲未变时会自动重试。 |
+| `session_held=true` | 已保留会话，回执同时返回 `hold_id` 与 `hold_expires_at`。调用 `codex_app_control(action="release_session", thread_id=..., hold_id=...)`（控制台同时校验两项）并确认 `released=true` 才算交还成功（失败可能返回 `busy` 或 `not_held`）。 |
 
-1. **Private repository baseline**: The bridge creates an isolated Git repo under `PLUGIN_DATA/drafts/<draft_id>/repo` capturing visible staged and unstaged edits, tracked deletions and non-ignored untracked files while preserving subdirectory paths. Keep secrets out of snapped files.
-2. **Review the full diff**: Follow-ups use the active draft. The diff includes changes committed inside the draft, even if a later ignore rule matches a tracked file. Untracked ignored files stay out of the patch.
-3. **Confirm the reviewed changes**: The console sends the reviewed snapshot automatically. Direct MCP callers must pass the `snapshot` returned by `codex_app_draft(action="diff")` along with `draft_id` and `confirm=true` for `action="apply"`. If the preview is stale, review the new diff and confirm again. The bridge checks for conflicts, saves recovery copies and writes the reviewed bytes without changing the source index or creating a commit.
-4. **Handling overlaps and cleanup**: If the source tree changed externally, the draft and patch stay intact for manual resolution. Inspect any reported recovery path before further edits. Confirming **Discard** deletes the draft folder and its recovery files — preserve any recovery copy you still need first.
+- **保留会话资格与跳过边界**：`advanced.keep_session_after_turn` 与 `advanced.on_writer_lock` 各自独立。仅正常完成且已确认、无草稿绑定的持久 `start` / `continue`（含续聊桌面端会话）可能保留，每进程最多保留最新 1 条且不占并发名额。临时任务、原生审查、草稿、取消、失败、超时均跳过；存在排队消息、活跃目标、运行中后台终端、其他已加载会话或归档涉及当前会话/需恢复其他会话时亦跳过；Codex CLI 不支持相关检查时正常退出。若保留期间其他工具向同一会话添加排队消息触发新轮次，桥接会停止保留并尝试中断意外开始的轮次，重发前请核查会话与文件。
 
-After application or a confirmed discard, the next isolated write on the same thread creates a fresh draft from the original working directory. Request `workspace-write` with `draft_workspace=true` or enable `auto_on_write` and omit the old `draft_id`. To return to the source directory, explicitly select `draft_workspace=false`. A read-only follow-up without a workspace selection stops if the old draft is no longer usable.
+### 反向调用协议、工作区与排错
 
-*Requirements*: The source Git repository must have at least one commit, a normal index, and no merge/rebase/operation in progress. Sparse checkouts, submodules, symlinks and special files are unsupported, and the visible snapshot limit is 50 MiB. If isolation is requested on an unsuitable repository, launch stops cleanly instead of falling back to live writes.
+- **延续原对话与参数约束**：同一任务保留 `conversation_id` 并调用 `antigravity_continue`，每轮分配新的 `job_id` 供 `antigravity_wait` 与 `antigravity_control` 使用（`antigravity_continue` 仅接受 `conversation_id`、`prompt`、`timeout_seconds`，拒绝 `model`/`effort`/`cwd`/`project_id`/`require_project`/`title`；误传时消息未发出，去掉后用原 `conversation_id` 重试即可）。重试前先看 `next_action`，仍为 `running` 时用原 `job_id` 继续等待。忘记 ID 时用 `antigravity_inspect(action="conversations")` 结合标题、项目、`relative_dir` 与时间辨认（标题单行最多 120 字符，默认 `Codex delegation`，避免含敏感信息，不复制提示词，旧记录标题可能为空；`scope_unavailable` 需在桌面端核实项目）。`antigravity_control(action="cancel")` 仅停止桥接等待，已在桌面端运行的任务需在 Antigravity 内手动停止。
 
----
-
-## Optional reverse bridge (Codex → Antigravity Desktop)
-
-Skip this section if you only use forward Antigravity → Codex tasks.
-
-### Setup
-
-1. In the console under **Advanced settings → Reverse bridge**, confirm **Enable in Codex config.toml**. This adds a managed `mcp_servers.antigravity_bridge` block in `CODEX_HOME/config.toml` (default `~/.codex/config.toml`) while preserving surrounding config and reporting any conflict.
-2. In Antigravity Desktop, open **Automations / Sidecars** (`sidecar://dashboard`) and enable **Codex Reverse Bridge**.
-3. Reload Codex, then use `antigravity_start`, `antigravity_wait` and `antigravity_continue` from Codex.
-
-### Continue a Desktop conversation
-
-For follow-ups on the same task, keep the **`conversation_id`** and call `antigravity_continue`. Each `antigravity_start` creates an independent Desktop chat. Use it for a new topic or when the user explicitly requests a model or project change the original chat cannot support.
-
-Each submitted turn has a new **`job_id`** for `antigravity_wait` and `antigravity_control`. In this example, `C1` and `J1` through `J3` stand for the IDs returned by the bridge. Wait for each reply before sending the next message.
-
-| Turn | Submit the message | Wait for the reply |
+| 轮次 | 发送消息 | 等待回复 |
 |---|---|---|
-| 1 | `antigravity_start(title="Release plan", prompt="Draft a release plan.")` returns `C1` and `J1` | `antigravity_wait(job_id="J1")` |
-| 2 | `antigravity_continue(conversation_id="C1", prompt="Add rollback steps.")` returns `C1` and `J2` | `antigravity_wait(job_id="J2")` |
-| 3 | `antigravity_continue(conversation_id="C1", prompt="Summarize the revised plan.")` returns `C1` and `J3` | `antigravity_wait(job_id="J3")` |
+| 第一轮 | `antigravity_start(title="版本发布计划", prompt="拟一份版本发布计划。")` 返回 `C1` 与 `J1` | `antigravity_wait(job_id="J1")` |
+| 第二轮 | `antigravity_continue(conversation_id="C1", prompt="补充回滚步骤。")` 返回 `C1` 与 `J2` | `antigravity_wait(job_id="J2")` |
+| 第三轮 | `antigravity_continue(conversation_id="C1", prompt="概括修订后的计划。")` 返回 `C1` 与 `J3` | `antigravity_wait(job_id="J3")` |
 
-Follow-ups retain the chat's model and project settings. Mention other files or folders in the same project in `prompt`. If `continue` rejects creation-only fields, the message has not been sent. Remove the fields and retry with the same ID if the original settings still meet the request.
+- **工作区匹配**：省略 `cwd` 与 `project_id` 创建独立对话；传绝对路径 `cwd` 自动匹配包含该目录且层级最深的已登记项目根（支持普通、Git 与多根项目，无匹配退回独立对话并写入 `notices`）；设 `require_project: true` 时无匹配将在发送前停止；也可通过 `antigravity_inspect(action="projects", cwd=...)` 筛选查询后显式传 `project_id`（自动排除内部边车项目并统计跳过项）。
+- **错误码处理**：
 
-### Find a chat or recover a turn
-
-When an ID is missing, call `antigravity_inspect(action="conversations")`. The bridge lists chats by latest activity. Check the title, project, `relative_dir` when present, and time. Ask the user if several chats match. Give new chats a short, non-sensitive title. The bridge stores up to 120 characters on one line, defaults to `Codex delegation` and never copies the prompt into the title. Older entries may have a null title. If a row reports `scope_unavailable`, verify that chat's project in Desktop.
-
-Read `next_action` before retrying. A `running` job can be checked again with the same `job_id`. Cancelling the wait leaves submitted Desktop work under Desktop control.
-
-| Error code | What to do |
+| 错误码 | 处理方式 |
 |---|---|
-| `conversation_busy` | When `can_wait` is true, pass `active_job_id` to `antigravity_wait` as `job_id`. Otherwise check Desktop and wait for the original chat to become idle. |
-| `unknown_conversation` | Recover the bridge-created chat ID with `inspect`. Check whether you supplied a job ID or switched plugin data directories. |
-| `unknown_job` | A sidecar restart or job expiry can invalidate the job ID while the chat still exists. Inspect conversations and check the last turn in Desktop. |
-| `agentapi_unavailable` | The sender did not start. Check the executable and permissions, then retry the same conversation. |
-| `delivery_uncertain` | Check the original chat in Desktop. Do not automatically resend or start another chat. The bridge checks the previous turn before accepting another message. |
+| `conversation_busy` | `can_wait` 为真时用 `active_job_id` 调 `antigravity_wait`；否则在桌面端等待原对话空闲后再续聊。 |
+| `unknown_conversation` | 用 `antigravity_inspect(action="conversations")` 找回对话 ID，核对是否误传 `job_id` 或切换了数据目录。 |
+| `unknown_job` | 边车重启或任务过期会使 `job_id` 失效，原对话可能仍在；查询对话列表并在桌面端核实上一轮结果。 |
+| `agentapi_unavailable` | 发送程序未启动，检查可执行文件与权限后在原对话重试。 |
+| `delivery_uncertain` | 在桌面端核实原对话，勿自动重发或另开对话；下次续聊前桥接会核对桌面端状态与日志，无法确认时返回 `busy`（可附 `delivery_uncertain`）。 |
 
-### Optional Codex rule
-
-You can add this guidance to your project instructions. Enabling the reverse bridge leaves your Codex rules unchanged.
-
-> For the same task, keep `conversation_id` and use `antigravity_continue`. Wait with each new `job_id`. If the chat ID is missing, check `antigravity_inspect(action="conversations")` and ask if the match is unclear. Reserve `antigravity_start` for an independent topic or an explicit model or project change that requires a new chat. Never create a chat to bypass a busy, failed or uncertain turn.
-
-### Workspace matching
-
-| Use case | How Desktop picks the workspace |
-|---|---|
-| General discussion or writing | Omit `cwd` and `project_id` to start a standalone conversation. |
-| Working inside a folder | Pass an existing absolute `cwd`; the deepest registered ordinary or Git folder wins (including multi-root projects). With no match or a missing registry, falls back to a standalone conversation and notes it in `notices`. |
-| Requiring project file access | Set `require_project: true` to stop before sending the prompt if no project matches. |
-| Choosing a project explicitly | Query `antigravity_inspect(action="projects")` (optionally filtered by `cwd`), then pass `project_id`. Excludes internal sidecar projects and reports skipped entries. |
-
-### Natural-language model selection and catalog refresh
-
-Configure the default model for new Desktop conversations under **Advanced settings → Reverse bridge**:
-
-- **Automatic (no specific model)** stores `null` and sends `pro` for Desktop to route independently of the current Desktop picker.
-- The primary picker lists **Gemini Neon, Gemini Carbon, Gemini Hydrogen, Gemini Helium, Claude Opus 5.5 and Claude Sonnet 5.5**. Earlier names such as `Gemini 4 Neon` still work. A newly discovered ID earns **Bridge verified** only when the initial reply in a new conversation reports the exact requested ID.
-- Enterprise models, Orchestrator and other discoveries stay collapsed behind **Show enterprise and other reference models** (toggled locally with zero extra requests). Actual access depends on plan and administrator policy; see the [model guide](https://antigravity.google/docs/models.md) and [enterprise model identifiers and levels](https://antigravity.google/docs/business/models/).
-
-When invoking `antigravity_start`, pass English or Chinese names and thinking levels in `model` and optional `effort` (prompt text is never scanned):
-
-| `antigravity_start` arguments | Request sent to Desktop |
-|---|---|
-| `"model": "Helium"` or `"model": "氦"` | `gemini-helium-high` (defaults to `high`) |
-| `"model": "Neon Extra"` or `"model": "Neon 超高"` | `gemini-4-neon-xhigh` |
-| `"model": "Carbon high"` | `gemini-4-carbon-high` (Carbon lists `low`, `medium`, `high`) |
-| `"model": "Claude Opus 5.5"` | `claude-opus-5-5-medium` (uses catalog default and adds a notice) |
-| `"model": "Sonnet", "effort": "high"` | `claude-sonnet-5-5-high` |
-| Only `"effort": "low"` | Switches within the saved console family (specify a family if automatic routing is active) |
-
-On the tested Desktop installation, Claude Opus 5.5 and Sonnet 5.5 accept `low`, `medium` (default) and `high`; the bundled catalog exposes those three levels, while the resolver and console retain separate `max` support (distinct from `xhigh`) for any future family that lists it. Ambiguous names (such as `"Gemini 4"`) return `ambiguous_model` with candidates instead of guessing. Unlisted future IDs pass through intact without `effort`. When Desktop explicitly rejects a model or effort, the bridge can attach `suggested_models` without retrying or substituting automatically.
-
-**On-demand catalog updates (no plugin upgrade needed)**:
-- Opening the console and launching turns read local data only.
-- Clicking **Refresh models** (or calling `inspect` with `refresh: true, scan_history: true`) fetches the [repository catalog](https://github.com/kks2385/antigravity-codex-pair/blob/main/catalog/reverse-models.json) and queries `agy --output-format json models` if installed (5-second timeout each; failures retain the last valid snapshot or bundled baseline; override via `CODEX_BRIDGE_MODELS_CATALOG_URL`), and scans up to 128 KiB from the tail of the 30 most recent compact Desktop logs (storing only model IDs and timestamps, excluding `*-tiered-*` internal routes).
+- **回执字段、模型目录刷新与 CLI**：
+  - `antigravity_wait` 返回工作区字段（`conversation_scope`、`project_id`、`project_matched`、`project_resolution`）、模型字段（`model_requested`、`model_reported`、`models_observed`、`model_source`、`effort_source`、`model_match`、`model_match_status`：`exact / mismatch / auto_routed / unreported`）及末次回复步骤用量 `usage.input_tokens`、`usage.cache_read_tokens`、`usage.output_tokens`（即使长回复从 `transcript_full.jsonl` 补回亦保持该口径；超 200,000 字符设 `reply_truncated: true`）。
+  - 实测中 Claude Opus 5.5 与 Sonnet 5.5 支持 `low` / `medium`（默认）/ `high`，解析器同时保留独立的 `max` 支持（与 `xhigh` 区分）。仅当新对话首轮明确指定具体 ID 且最终报告 ID 一致时，新模型才获得本机“桥接已验证”标记。歧义名称返回 `ambiguous_model`；尚未收录且格式有效的完整模型 ID（非内部路由或已停用型号）可省略 `effort` 尝试透传；Desktop 拒绝模型时可附带 `suggested_models` 而不自动改选。实际可用性取决于账号套餐与管理员策略，参考 [Antigravity 模型说明](https://antigravity.google/docs/models.md) 与 [企业版型号及档位](https://antigravity.google/docs/business/models/)。
+  - 在用户明确要求刷新或点击控制台**刷新模型清单**时（对应 `codex_app_inspect(action="reverse_models", refresh=true, scan_history=true)` 或 `antigravity_inspect(action="models", refresh=true, scan_history=true)`，两项标志可分别控制）：请求[仓库模型目录](https://github.com/kks2385/antigravity-codex-pair/blob/main/catalog/reverse-models.json)（可用可信 HTTPS 或本机回环 HTTP 地址 `CODEX_BRIDGE_MODELS_CATALOG_URL` 覆盖）与可选 `agy --output-format json models`（各限 5 秒，失败自动回退到上次有效快照或随包基线），并读取最近最多 30 份桌面端精简日志末尾 128 KiB（仅存模型 ID 与时间，不存正文或路径，过滤 `*-tiered-*`）。
+  - 反向注册 CLI（写入 `CODEX_HOME/config.toml` 的 `[mcp_servers.antigravity_bridge]`；边车仅监听本机回环并校验随机 Bearer 令牌，无需单独安装 `agy`，API 兼容 `pro` / `flash` / `flash_lite`；停用边车需在 Antigravity 桌面端操作）：
+    ```sh
+    node scripts/codex-app-mcp.mjs --reverse-status --json
+    node scripts/codex-app-mcp.mjs --enable-reverse
+    node scripts/codex-app-mcp.mjs --disable-reverse
+    ```
+  - 可选 Codex 项目规则片段（启用反向桥接不会改动你的 Codex 规则）：
+    > 同一任务默认保留 `conversation_id`，用 `antigravity_continue` 续聊，并用每轮新的 `job_id` 等待回复。找不到对话 ID 时，先调用 `antigravity_inspect(action="conversations")`，无法唯一确定时请用户确认。仅在开始独立话题，或用户明确要求切换模型或项目且必须新建时，使用 `antigravity_start`。遇到忙碌、失败或送达不确定时，先核实原对话，禁止通过新建对话绕过异常。
 
 ---
 
-## Advanced & technical reference
+## 本地数据与故障排查
 
-### Tools and permissions
-
-Non-UI clients receive nine forward tools; clients advertising MCP Apps or Antigravity UI support also receive `codex_app_console` (`{}` opens `ui://codex-pair/console.html`):
-
-| Tool | Purpose |
-|---|---|
-| `codex_app_start` | Start a new Codex task (`prompt`, `cwd`, `title`, `ephemeral`, `images`, etc.). |
-| `codex_app_continue` | Continue an existing `thread_id`, inheriting its draft binding. |
-| `codex_app_wait` | Wait in the background for questions or a terminal result. |
-| `codex_app_control` | Submit `answer` or skip a question group, send `steer` to an active ordinary turn or `cancel` a running job. Use `release_session` with `thread_id` and the current `hold_id` to release a session without a `job_id`. If steering returns `uncertain`, check the task before sending again. |
-| `codex_app_review` | Run fresh-context inline review (`uncommitted`, `base_branch`, `commit`, `custom`). |
-| `codex_app_revert` | `preview` then `confirm` (with `target_turn_id`) removing the latest turn. **History only; files on disk stay intact.** |
-| `codex_app_draft` | Manage isolated drafts (`list`, `diff`, `apply`, `discard`). |
-| `codex_app_inspect` | Foreground queries for `projects`, `jobs`, `doctor`, `reverse_status`, `reverse_models`, `models`, `rate_limits`, `threads` and `thread_read`. |
-| `codex_app_preferences` | Read, update or reset preferences, or enable/disable reverse registration. |
-
-Launch defaults are `sandbox="read-only"` and `approval_policy="never"`. Interactive approval prompts are declined in headless mode; write access requires explicit `sandbox="workspace-write"` (disabling workflow confirmation does not change sandbox enforcement).
-
-### Runtime behavior and protocol details
-
-- **Foreground handshake and background wait**. Omit `wait_seconds` on `start`, `continue` and `review` for a handshake within 15 seconds. If the thread is still unconfirmed, check `codex_app_inspect(action="jobs", job_id=…)` once. For a confirmed active persistent task, including a fork, the bridge checks the local sidecar instance on demand. The agent calls `codex_app_wait(job_id=…)` once without a time limit, and once waiting starts in the background, includes [Codex Live](sidecar://codex-pair/live/) in its final user-facing reply whenever the response returned a non-empty `live_link` (holding the Desktop `deep_link` until completion or timeout unless requested earlier, to avoid writer locks).
-- Keep one unbounded `codex_app_wait(job_id=…)` active per job and resume waiting after each question group. The first unbounded waiter owns cancellation by default. Observers use `inspect` or `cancel_on_abort=false`. Retries in the same process recover the original job via identical `client_request_key` and arguments. Deadlines default to 43,200s total (10–43,200s) and 1,200s idle (60–7,200s). Steering does not extend total time.
-- **Busy sessions and archiving**. `locked` means no turn started. Desktop may keep the conversation open after you switch tabs. By default you can **Retry the same conversation** (`fork_policy="never"`) or **Fork and continue** (`fork_policy="force"` with the returned `last_turn_id`). Set `advanced.on_writer_lock` independently of `advanced.keep_session_after_turn`. When `held_by_other_window=true`, release the session in the original window. Automatic forking and archiving are skipped even with `auto_fork_and_archive`. Otherwise a successful fork can archive a bridge-created original. Later tasks retry pending archives only when the original is idle and unchanged. `busy` indicates an active task or ongoing cleanup.
-- **Project checks for direct MCP calls (advanced)**. To verify project assignment, pass the server `project_id` from a previous successful structured result for the same thread as `expected_project_id` to `codex_app_continue`. The bridge checks the source before resuming or forking and the resulting thread before sending the prompt. If either check fails or the ID is unavailable, the prompt is withheld. `codex_app_inspect(action="projects")` may include Desktop-local IDs, so do not copy an ID directly from that list. This option does not restrict `cwd`. Set `fork_policy="never"` to require the original thread. Omit `expected_project_id` to keep the default behavior.
-- **Reverse receipts and follow-ups**: `antigravity_wait` reports workspace fields (`conversation_scope`, `project_id`, `project_matched`, `project_resolution`) and model fields (`model_requested`, raw final `model_reported`, distinct `models_observed`, `model_source`, `effort_source`, `model_match`, and `model_match_status`: `exact`, `mismatch`, `auto_routed` or `unreported`). Shortened final replies are recovered from the matching turn/step of `transcript_full.jsonl` while preserving final-step `usage` (`input_tokens`, `cache_read_tokens`, `output_tokens`); replies over 200,000 characters set `reply_truncated: true`. If a follow-up delivery is uncertain, the next continue verifies Desktop state and transcript before sending and returns `busy` rather than resending. `antigravity_control(action="cancel")` detaches waiting only; stop enqueued Desktop turns inside Antigravity.
-- **Reverse registration CLI (optional)**: Equivalent commands from the installed plugin directory (disabling the sidecar itself is done in Antigravity Desktop):
-
-```sh
-node scripts/codex-app-mcp.mjs --reverse-status --json
-node scripts/codex-app-mcp.mjs --enable-reverse
-node scripts/codex-app-mcp.mjs --disable-reverse
-```
-
-The sidecar listens on loopback only with a random bearer token and requires no separate `agy` installation. The reverse API still accepts standalone `pro`, `flash` or `flash_lite`.
+- **妥善保管 `PLUGIN_DATA`**：存放偏好设置、线程归属、`reverse-catalog.json`、`reverse-models.json`、草稿仓库与恢复副本、反向会话元数据以及含本机令牌的连接文件（直接手动运行 MCP 脚本且未注入 `PLUGIN_DATA` 时，部分偏好与桥接状态会回退到 `scripts/.bridge-preferences.json` 与 `scripts/.bridge-state.json`）。跨进程共享的 `jobs-snapshot.json` 仅存有限摘要（标题、活动状态、任务 ID、所属进程号），不存提示词、回复正文或请求键。跨窗口会话识别同时依赖共享的 `PLUGIN_DATA/held-sessions.json` 与相同的 `CODEX_HOME`，记录会话名称、编号、链接、所属进程、Codex 配置目录与到期时间。
+- **Codex Live 历史记录**：已结束任务自结束起保留 3 天（72 小时），所有对话合计最多保留最近结束的 20 条（启动中和运行中不计入），单任务上限 500 条事件与 4 MiB 文本/输出（草稿预览按需读取前 64 KiB 并脱敏）。超限时在写入或清理期间移除 `PLUGIN_DATA/live/` 中的旧文件。记录可能含脱敏后的指令、回复与命令末尾输出，请勿在任务和命令中放入敏感信息。
+- **结果保留与重启恢复**：已结束普通任务在原进程中默认保留 30 分钟且每进程上限 100 条；若曾因提问超时自动继续、最终为 `completed` 或 `failed` 且结果无人领取，原进程保留 12 小时（取消任务不适用），首次通过 `codex_app_wait` 领取后恢复默认周期。桥接重启后可用 `codex_app_inspect(action="thread_read")` 找回持久线程历史，追加指令与取消需要原进程仍在运行。
+- **常见问题**：找不到控制台请检查插件启用状态及宿主是否支持 MCP Apps；链接无法拉起桌面端请复制链接并检查 Codex Desktop 的 URL 处理程序注册；反向连接失败请核对插件详情中的 **Codex Reverse Bridge** 边车状态与项目登记目录。
 
 ---
 
-## Local data and troubleshooting
+## 开发、验证与目录巡检
 
-- **Keep `PLUGIN_DATA` private**: Stores preferences, ownership records, `reverse-catalog.json`, `reverse-models.json`, drafts and recovery copies, reverse conversation metadata and the local daemon connection token. Cross-process `jobs-snapshot.json` shares bounded metadata (title, activity, job ID, owner PID) and excludes prompts, replies and request keys. Windows sharing a `CODEX_HOME` use `held-sessions.json` to identify held conversations by title, IDs, link, owning process, Codex configuration directory and expiration time.
-- **Codex Live history**. Finished tasks are kept for 3 days (72 hours after they end), up to the 20 most recently finished tasks across all conversations. Starting and running tasks do not count toward this limit. Older records disappear from the pane when either limit is reached. The bridge removes their files from `PLUGIN_DATA/live/` during writes and cleanup. Traces can contain redacted prompts, replies and command output tails. Keep sensitive information out of tasks and commands.
-- **Retention and restarts**: Completed results remain available in the originating process for 30 minutes by default. If a question timed out and no waiter collected the completed or failed result, the process retains the result and usage for 12 hours. The first terminal `codex_app_wait` restores normal retention. After a restart, use `codex_app_inspect(action="thread_read")` to recover persistent history; steering and cancellation require the originating process.
-- **Troubleshooting**: If the console is missing, check plugin activation and host MCP Apps support. If native links fail, copy the link and verify the Codex Desktop URL handler. For reverse errors, verify **Codex Reverse Bridge** status in Desktop and project registration.
-
----
-
-## Development, verification and catalog patrol
-
-Run the offline test suite and release verifier from the source checkout with Node.js and Git (tests use disposable repos, mock Codex/Desktop services and an opener stub):
+在源码目录使用 Node.js 与 Git 运行全量离线测试与发行包校验（使用临时仓库、模拟 Codex/Desktop 服务与链接桩程序）：
 
 ```sh
 node --test
 node scripts/pack-release.mjs --check
 ```
 
-- Add `--dry-run` to the packaging command to verify the ZIP in memory without writing an archive.
-- **Release check**: Re-reads `dist/codex-pair-2.4.0.zip` to verify every runtime file in the release manifest, decompression, CRC32, JSON manifests and privacy constraints (excluding tests, installation, build and patrol scripts, CI and local state).
-- **Scheduled model patrol**: A repository GitHub Actions workflow checks four public Antigravity sources every Monday and Thursday at 02:17 UTC (plus manual runs) and maintains a single marked review issue. Maintainers review changes, update `catalog/reverse-models.json` and increment `revision`. Run `node scripts/check-reverse-models.mjs` locally for a read-only report.
+- 在打包命令后加 `--dry-run` 可仅在内存中校验，不写入压缩包。离线测试安装脚本时可将 `CODEX_PAIR_RELEASES_API` 指向本地模拟服务地址（脚本会追加 `/latest` 或 `/tags/<版本标签>`）。
+- **发行包校验**：重新读取 `dist/codex-pair-2.5.0.zip`，按打包清单核对运行时文件、解压内容、CRC32、JSON 清单、README 图片链接与隐私规则（自动排除测试、安装、巡检、打包脚本、CI 与本地状态）。
+- **模型目录定期巡检**：仓库内置 GitHub Actions 工作流于每周一、周四 UTC 02:17（北京时间 10:17）自动巡检四个官方公开数据源（支持手动触发），有变化时维护同一条带固定标记的审核 Issue，由维护者核对更新 `catalog/reverse-models.json` 并递增 `revision`。本地可执行 `node scripts/check-reverse-models.mjs` 查看只读巡检报告。
 
-See also: [Recommended workflow](examples/pm-codex-workflow.md) · [Agent usage rules](rules/AGENTS.md)
+另见：[Antigravity × Codex 推荐协作方式](examples/pm-codex-workflow.zh-CN.md) · [English README](README.en.md) · [代理内置规则](rules/AGENTS.md)
