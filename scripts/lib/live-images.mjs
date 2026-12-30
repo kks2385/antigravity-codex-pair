@@ -54,7 +54,7 @@ function identity(jobId, file, stat) {
   ].map(String)])).digest("base64url");
 }
 
-function openImage(jobId, value, cwd, expectedId) {
+function openImage(jobId, value, cwd, expectedId, maxBytes = maxSize) {
   try {
     const file = localPath(value, cwd);
     if (!file) return;
@@ -72,6 +72,8 @@ function openImage(jobId, value, cwd, expectedId) {
       const header = Buffer.alloc(12);
       if (fs.readSync(fd, header, 0, 12, 0) !== 12 || !matchesFormat(header, contentType)) return;
       if (!expectedId) return { image_id, file };
+      // The inline MCP transport has a smaller budget than the Live sidecar.
+      if (stat.size > maxBytes) return { too_large_for_inline: true };
       // A bounded read from the checked descriptor avoids path substitution
       // and cannot allocate beyond the limit, even if another writer appends.
       const body = Buffer.alloc(Number(stat.size));
@@ -115,7 +117,7 @@ export function saveImageMap(root, jobId, images) {
   } catch { return false; }
 }
 
-export function readMappedImage(root, jobId, id) {
+export function readMappedImage(root, jobId, id, maxBytes) {
   try {
     if (!validImageId(id)) return;
     const file = indexFile(root, jobId);
@@ -124,6 +126,6 @@ export function readMappedImage(root, jobId, id) {
     if (!stat.isFile() || stat.nlink !== 1 || stat.size > maxIndexSize) return;
     const map = readJson(file);
     if (map?.job_id !== jobId || !map.files || !Object.hasOwn(map.files, id)) return;
-    return openImage(jobId, map.files[id], undefined, id);
+    return openImage(jobId, map.files[id], undefined, id, maxBytes);
   } catch { /* Missing, revoked, linked or malformed index. */ }
 }

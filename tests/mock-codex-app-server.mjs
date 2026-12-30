@@ -149,6 +149,9 @@ function serve() {
       activity("item/completed", { threadId: "different", item: { ...item, id: "other-thread" } });
       activity("item/started", { item });
       activity("item/completed", { item: { ...item, type: "ImageView" } });
+      for (const [i, file] of JSON.parse(env.MOCK_MORE_VIEWS || "[]").entries()) {
+        activity("item/completed", { item: { type: "ImageView", id: "image-" + (i + 2), path: file } });
+      }
     }
     if (prompt.includes("[trace]")) {
       const reasoning = { id: "r", type: "reasoning" };

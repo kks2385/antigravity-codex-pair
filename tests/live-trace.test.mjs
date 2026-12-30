@@ -8,7 +8,7 @@ import { once } from "node:events";
 import { setTimeout as delay } from "node:timers/promises";
 import { spawn, spawnSync } from "node:child_process";
 import { fixture, identity, readJson, root } from "./fixture.mjs";
-import { createLiveTrace, forgetThreadTraces, pruneLiveTraces, readLiveDiff, readLiveImage, readLiveSnapshot } from "../scripts/lib/live-trace.mjs";
+import { createLiveTrace, forgetThreadTraces, pruneLiveTraces, readLiveDiff, readLiveImage, readLiveSnapshot, readMonitorTrace } from "../scripts/lib/live-trace.mjs";
 
 const pixel = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=", "base64");
 
@@ -242,6 +242,12 @@ test("72 hours and 20 finished traces apply before and after cleanup, including 
   assert(!before.jobs.some(j => ["job21", "removed", "edge", "ghost", "ephemeral"].includes(j.job_id)));
   assert.equal(diff("job20").diff, "+visible");
   assert.equal(diff("job21"), null);
+  const card = jobId => readMonitorTrace({ pluginDataDir, jobId, mount: true });
+  const archived = card("job20");
+  assert.equal(archived.status, "completed");
+  assert(!readJson(path.join(dir, "job20.json")).monitor_id);
+  assert.equal(readMonitorTrace({ pluginDataDir, jobId: "job20", viewId: archived.monitor_id }).status, "completed");
+  for (const id of ["job21", "removed", "ghost", "ephemeral", "stale"]) assert.equal(card(id), null);
   assert(fs.existsSync(path.join(dir, "job21.json")));
   createLiveTrace({ pluginDataDir, jobId: "recent" });
   assert.equal(fs.readdirSync(dir).length, 22);

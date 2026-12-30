@@ -9,9 +9,9 @@ import { deflateRawSync, inflateRawSync } from "node:zlib";
 const root = fileURLToPath(new URL("../", import.meta.url));
 export const files = [
   "plugin.json", "mcp_config.json", "README.md", "README.en.md", "CHANGELOG.md", "CHANGELOG.en.md", "LICENSE",
-  "assets/logo.svg", "assets/console.html", "catalog/reverse-models.json", "rules/AGENTS.md", "scripts/codex-app-mcp.mjs",
+  "assets/logo.svg", "assets/console.html", "assets/monitor-card.html", "catalog/reverse-models.json", "rules/AGENTS.md", "scripts/codex-app-mcp.mjs",
   "scripts/antigravity-mcp.mjs", "scripts/lib/common.mjs", "scripts/lib/console.mjs", "scripts/lib/job-snapshots.mjs",
-  "scripts/lib/session-hold.mjs", "scripts/lib/progress-estimator.mjs", "scripts/lib/live-images.mjs",
+  "scripts/lib/session-hold.mjs", "scripts/lib/progress-estimator.mjs", "scripts/lib/live-images.mjs", "scripts/lib/monitor-card.mjs",
   "scripts/lib/user-input.mjs", "scripts/lib/codex-projects.mjs", "scripts/lib/history.mjs", "scripts/lib/drafts.mjs", "scripts/lib/live-trace.mjs",
   "scripts/lib/reverse-projects.mjs", "scripts/lib/reverse-transcript.mjs", "scripts/lib/reverse-models.mjs",
   "scripts/lib/reverse-client.mjs", "scripts/lib/registration.mjs", "sidecars/reverse/sidecar.json", "sidecars/reverse/main.mjs",

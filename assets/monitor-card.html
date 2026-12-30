@@ -1,0 +1,819 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>Codex Pair</title>
+<style>
+:root {
+  color-scheme: light;
+  --canvas: #edf3fa; --paper: #fff; --ink: #16253a; --sub: #52647a;
+  --line: #dae3ee; --edge: #c9d5e3; --glint: #fff; --well: #f0f5fb;
+  --blue: #096598; --tint: #e7f4ff; --bar: #356fe2; --tip: #059996;
+  --amber: #8b4d05; --sand: #fff4e1; --gold: #db8b20; --honey: #f0b548;
+  --green: #087253; --mint: #e2f6ed; --red: #ae3545; --rose: #fff0f0;
+  --aura: #d4e7fbab;
+  --elevate: inset 0 1px var(--glint), 0 1px 2px #142e4a12, 0 6px 14px -5px #1c366029;
+  --inset: inset 0 1px 3px #17395a14, 0 1px 0 var(--glint);
+  --control: inset 0 1px var(--glint), 0 1px 2px #13375a14;
+}
+:root.dark {
+  color-scheme: dark;
+  --canvas: #111923; --paper: #1e2938; --ink: #eff5ff; --sub: #aec0d5;
+  --line: #37475a; --edge: #46586d; --glint: #eff7ff10; --well: #141e2b;
+  --blue: #88d5ff; --tint: #153c56; --bar: #518bff; --tip: #37d9c5;
+  --amber: #ffd18b; --sand: #3e2e1c; --gold: #eba343; --honey: #ffcf72;
+  --green: #7ee0bb; --mint: #173e34; --red: #ffa0a7; --rose: #46232c;
+  --aura: #1e3c5d8a;
+  --elevate: inset 0 1px var(--glint), 0 1px 2px #0005, 0 6px 14px -5px #0009;
+  --inset: inset 0 2px 4px #0004, 0 1px 0 var(--glint);
+  --control: inset 0 1px var(--glint), 0 1px 3px #0003;
+}
+* { box-sizing: border-box; min-width: 0 }
+[hidden] { display: none !important }
+html, body { margin: 0; overflow: hidden }
+body {
+  --fg: var(--color-text-primary, var(--ink));
+  --muted: var(--color-text-secondary, var(--sub));
+  --surface: color-mix(in srgb, var(--color-background-primary, var(--paper)) 45%, var(--paper));
+  --stroke: color-mix(in srgb, var(--color-border-tertiary, var(--line)) 35%, var(--line));
+  color: var(--fg); font: 13px/1.55 var(--font-sans, system-ui, "Segoe UI", "Microsoft YaHei", sans-serif);
+  -webkit-font-smoothing: antialiased;
+}
+main {
+  padding: 8px 9px 11px; border-radius: 20px;
+  background: radial-gradient(ellipse at top left, var(--aura), transparent 65%), var(--canvas);
+}
+article, #notice {
+  --tone: var(--blue); --tag: var(--tint); --dot: var(--bar);
+  background: var(--surface); border: 1px solid var(--stroke); border-radius: 14px;
+  box-shadow: var(--elevate); padding: 13px 15px 11px;
+}
+#notice { font-size: 12px; padding: 10px 13px; color: var(--muted) }
+article.wait { --tone: var(--amber); --tag: var(--sand); --dot: var(--gold) }
+article.done { --tone: var(--green); --tag: var(--mint); --dot: var(--green) }
+article.error { --tone: var(--red); --tag: var(--rose); --dot: var(--red) }
+article.stopped { --tone: var(--muted); --tag: var(--well); --dot: var(--sub) }
+button, input { font: inherit; color: inherit }
+svg { display: inline-block; width: 14px; height: 14px; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; fill: none; flex: none }
+button {
+  display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0; gap: 5px;
+  background: transparent; border: 1px solid transparent; border-radius: 8px;
+  padding: 5px 8px; min-height: 30px; line-height: 18px; font-size: 12px; font-weight: 550;
+  color: var(--blue); cursor: pointer; transition: background .16s, border-color .16s, box-shadow .16s;
+}
+button:enabled:hover { background: var(--tag); border-color: color-mix(in srgb, currentColor 20%, transparent) }
+button:enabled:active { box-shadow: var(--inset) }
+button:disabled { cursor: default; color: var(--muted); opacity: .72 }
+:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px }
+.raised { background: var(--surface); border-color: var(--edge); box-shadow: var(--control) }
+#cancel { color: var(--muted) }
+#cancel:enabled:hover, #cancel.armed { color: var(--red); border-color: color-mix(in srgb, var(--red) 32%, transparent); background: var(--rose) }
+header, .identity, .detail, #archive, #phaseRow, footer, #actions, #media, #composer, #paging, .previewHead, .stat {
+  display: flex; align-items: center;
+}
+header, footer { gap: 8px; justify-content: space-between; flex-wrap: wrap }
+.identity { gap: 9px; flex: 1 1 176px }
+.dot {
+  display: block; width: 8px; height: 8px; margin-left: 3px; border-radius: 50%;
+  background: var(--dot); box-shadow: 0 0 0 4px color-mix(in srgb, var(--dot) 12%, transparent); flex: none;
+}
+.active .dot { animation: pulse 2.8s ease-in-out infinite }
+@keyframes pulse { 50% { box-shadow: 0 0 0 5px color-mix(in srgb, var(--dot) 22%, transparent) } }
+h1, .ellipsis { overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+h1 { flex: 1; font-size: 14px; font-weight: 650; line-height: 22px; margin: 0; letter-spacing: .01em }
+.detail { gap: 10px; flex-shrink: 0 }
+#status { color: var(--tone); background: var(--tag); font-size: 11.5px; font-weight: 600; line-height: 21px; padding: 0 8px; border-radius: 12px }
+.time { display: inline-flex; gap: 5px; align-items: center; color: var(--muted); font-variant-numeric: tabular-nums; font-size: 12px; font-weight: 550 }
+.time svg { width: 13px; height: 13px }
+#progress, #preview, #composer {
+  border-radius: 10px; background: var(--well); border: 1px solid var(--stroke); box-shadow: var(--inset);
+}
+#progress { padding: 9px 12px 11px; margin: 12px 0 10px; transition: background .45s, border-color .45s }
+.wait #progress { background: color-mix(in srgb, var(--sand) 82%, var(--well)); border-color: color-mix(in srgb, var(--gold) 36%, var(--stroke)) }
+#phaseRow { gap: 4px 9px; flex-wrap: wrap; font-size: 12px; margin-bottom: 8px }
+#phase { color: var(--tone); font-weight: 650 }
+#estimate { font-size: 11.5px; color: var(--muted) }
+.wait #estimate { color: var(--amber) }
+#percent { margin-left: auto; font-size: 13px; font-weight: 700; color: var(--tone); font-variant-numeric: tabular-nums }
+#track { height: 6px; overflow: hidden; border-radius: 9px; background: color-mix(in srgb, var(--edge) 63%, transparent); box-shadow: inset 0 1px 2px #112d5017 }
+#bar {
+  height: 100%; width: 0; position: relative; overflow: hidden; border-radius: inherit;
+  background: linear-gradient(100deg, var(--bar), var(--tip)); transition: width 1.75s cubic-bezier(.23,.65,.34,1);
+}
+#bar::after { content: ""; position: absolute; inset: 0; background: linear-gradient(100deg, transparent 25%, #ffffff57, transparent 75%); animation: glint 4s ease-in-out infinite }
+@keyframes glint { 0%,20% { transform: translateX(-110%) } 80%,100% { transform: translateX(110%) } }
+.wait #bar { background: linear-gradient(90deg, var(--gold), var(--honey)); animation: breathe 3s ease-in-out infinite }
+.wait #bar::after { display: none }
+@keyframes breathe { 50% { opacity: .65 } }
+#summary {
+  line-height: 21px; font-size: 13px; margin: 0; overflow-wrap: anywhere; white-space: pre-wrap;
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 4; overflow: hidden;
+}
+#summary.expanded { display: block; -webkit-line-clamp: unset }
+#paging { gap: 4px; margin-top: 3px; flex-wrap: wrap }
+#paging button, .previewHead button { padding: 2px 5px; min-height: 24px; font-size: 11.5px }
+#more[aria-expanded="true"] svg, #detailToggle[aria-expanded="true"] svg { transform: rotate(180deg) }
+#page { font-size: 11px; color: var(--muted) }
+#media { gap: 7px; margin-top: 10px; flex-wrap: wrap }
+#strip { display: flex; align-items: center; gap: 6px; max-width: 100% }
+.thumb { position: relative; border-radius: 8px; padding: 2px; width: clamp(48px, 15vw, 77px); height: clamp(34px, 10vw, 49px);
+  background: var(--well); border: 1px solid var(--edge); box-shadow: var(--control); flex-shrink: 1 }
+.thumb img { display: block; width: 100%; height: 100%; object-fit: cover; border-radius: 5px }
+.thumb:hover img { filter: brightness(1.08) }
+.thumb[aria-expanded="true"] { border-color: var(--blue); box-shadow: 0 0 0 1px var(--blue) }
+#extra, #large, #missing, #reason, #message, #archiveCount {
+  font-size: 11.5px; color: var(--muted); line-height: 17px; overflow-wrap: anywhere;
+}
+#extra { white-space: nowrap; font-weight: 550 }
+#large, #missing { background: var(--well); padding: 3px 7px; border-radius: 7px; border: 1px solid var(--stroke) }
+#preview { margin: 9px 0 0; padding: 6px 9px 9px }
+.previewHead { gap: 8px; margin: 0 0 6px; font-size: 11.5px; color: var(--muted) }
+#filename { flex: 1 }
+#photo { display: block; width: 100%; height: clamp(100px, 33vw, 180px); object-fit: contain }
+footer { position: relative; margin-top: 12px; border-top: 1px solid var(--stroke); padding-top: 9px }
+#stats { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 12px; font-size: 11.5px; color: var(--muted); font-variant-numeric: tabular-nums }
+.stat { gap: 4px; white-space: nowrap }
+#failures { color: var(--amber); background: var(--sand); padding: 1px 6px; border-radius: 5px; font-weight: 550 }
+#actions, #archive { gap: 6px; margin-left: auto; flex-wrap: wrap; justify-content: flex-end }
+#reason, #message { margin: 7px 0 0; text-align: right }
+#message { color: var(--tone) }
+#message.problem { color: var(--amber) }
+#composer { gap: 6px; margin-top: 8px; padding: 5px }
+#composer:focus-within { border-color: var(--blue) }
+#input { flex: 1; background: transparent; outline: none; border: none; padding: 4px 6px }
+#input::placeholder { color: var(--muted) }
+#send:enabled { background: #0a6caa; color: white; border-color: #076097; padding-inline: 11px; box-shadow: var(--control) }
+#send:enabled:hover { background: #075f99 }
+article:not(.active) { padding: 9px 12px }
+article:not(.active) .identity { flex-basis: 120px }
+article:not(.active) h1 { font-size: 13px; letter-spacing: normal }
+article:not(.active) .detail { gap: 7px }
+article:not(.active) #archive { gap: 3px }
+article:not(.active) #detailToggle { padding-inline: 5px }
+article:not(.active) #body { border-top: 1px solid var(--stroke); margin-top: 9px; padding-top: 10px }
+article:not(.active) footer { border: 0; padding: 0; margin-top: 9px }
+#archiveCount { white-space: nowrap }
+@media (max-width: 500px) {
+  .identity { flex-basis: 120px }
+  #estimate { order: 3; flex-basis: 100% }
+  #phaseRow { row-gap: 1px }
+  #progress { padding: 8px 10px 10px }
+  #actions { gap: 4px }
+  #stats { gap: 4px 9px }
+}
+@media (max-width: 380px) {
+  main { padding: 5px 5px 8px; border-radius: 15px }
+  article, article:not(.active) { padding: 10px 11px; border-radius: 12px }
+  header, footer, .detail { gap: 7px }
+  .identity, article:not(.active) .identity { flex-basis: 82px; gap: 8px }
+  #archiveCount { display: none }
+  h1 { font-size: 13px }
+  #status { padding-inline: 6px }
+  #actions button, #archive button { padding-inline: 6px; font-size: 11.5px }
+  #summary { line-height: 20px }
+  #media { gap: 5px }
+}
+@media (max-width: 260px) {
+  #actions svg, #archive svg, .time svg { display: none }
+  .identity, article:not(.active) .identity { flex-basis: 100% }
+  #archive, #actions { margin-left: 0; justify-content: flex-start }
+}
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation: none !important; transition: none !important }
+}
+</style>
+</head>
+<body>
+<main id="root">
+  <div id="notice" role="status" class="ellipsis">Codex Pair</div>
+  <article id="card" aria-labelledby="title" hidden>
+    <header>
+      <div class="identity"><span class="dot"></span><h1 id="title" dir="auto"></h1></div>
+      <div class="detail">
+        <span id="status" role="status"></span>
+        <span class="time"><svg aria-hidden="true" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg><span id="elapsed"></span></span>
+        <span id="archiveCount"></span>
+      </div>
+      <div id="archive" hidden>
+        <button id="detailToggle" aria-expanded="false" aria-controls="body"><span id="detailLabel"></span><svg aria-hidden="true" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></svg></button>
+        <button id="open" class="raised" hidden><span id="openLabel"></span><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M9 5H6a2 2 0 0 0-2 2v11a2 2 0 0 0 2 2h11a2 2 0 0 0 2-2v-3M13 4h7v7m0-7L10 14"/></svg></button>
+      </div>
+    </header>
+    <div id="body">
+      <section id="progress">
+        <div id="phaseRow"><span id="phase"></span><span id="estimate"></span><span id="percent"></span></div>
+        <div id="track" role="progressbar" aria-labelledby="phase" aria-valuemin="0" aria-valuemax="100"><div id="bar"></div></div>
+      </section>
+      <p id="summary" dir="auto"></p>
+      <div id="paging" hidden>
+        <button id="more" aria-expanded="false" aria-controls="summary"><span id="moreLabel"></span><svg aria-hidden="true" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></svg></button>
+        <button id="prev" hidden></button><span id="page" hidden></span><button id="next" hidden></button>
+      </div>
+      <div id="media" hidden>
+        <div id="strip"></div><span id="extra"></span><span id="large" hidden></span><span id="missing" hidden></span>
+      </div>
+      <div id="preview" hidden>
+        <div class="previewHead"><span id="filename" class="ellipsis" dir="auto"></span><button id="closePhoto"></button></div>
+        <img id="photo" alt="">
+      </div>
+      <footer>
+        <div id="stats">
+          <span class="stat"><svg aria-hidden="true" viewBox="0 0 24 24"><rect x="2" y="4" width="20" height="16" rx="3"/><path d="m6 9 3 3-3 3m6 0h5"/></svg><span id="commands"></span></span>
+          <span class="stat"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M13 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9l-7-6Zm0 0v6h7M8 13h8m-8 4h5"/></svg><span id="changes"></span></span>
+          <span id="failures" hidden></span>
+        </div>
+        <div id="actions">
+          <button id="steer" class="raised" aria-controls="composer" aria-expanded="false" aria-describedby="reason">
+            <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg><span id="steerLabel"></span>
+          </button>
+          <button id="cancel"><svg aria-hidden="true" viewBox="0 0 24 24"><rect x="5" y="5" width="14" height="14" rx="2"/></svg><span id="cancelLabel"></span></button>
+        </div>
+      </footer>
+      <div id="reason" hidden></div>
+      <div id="composer" hidden>
+        <input id="input" type="text" maxlength="4000" autocomplete="off" dir="auto">
+        <button id="send" disabled><span id="sendLabel"></span><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 20V4m-7 7 7-7 7 7"/></svg></button>
+      </div>
+    </div>
+    <div id="message" role="status" hidden></div>
+  </article>
+</main>
+<script>
+"use strict";
+const $ = id => document.getElementById(id);
+const labels = {
+  loading: ["Loading task…", "正在读取任务…"], expired: ["Task record no longer available", "任务记录已过期或已清理"],
+  disconnected: ["Task status unavailable", "暂时无法获取任务状态"],
+  start: ["Codex task", "Codex 任务"], continue: ["Follow-up task", "继续任务"], review: ["Code review", "代码审查"],
+  starting: ["Starting", "正在启动"], running: ["Running", "运行中"], waiting: ["Waiting", "等待中"],
+  completed: ["Completed", "已完成"], cancelled: ["Cancelled", "已取消"], failed: ["Failed", "执行失败"],
+  interrupted: ["Interrupted", "已中断"], locked: ["Locked", "线程已锁定"], busy: ["Busy", "线程占用中"],
+  archived: ["Archived", "已归档"], timed_out: ["Timed out", "已超时"], stopped: ["Stopped", "已停止"], stopping: ["Stopping", "正在停止"],
+  exploring: ["Examining context", "核对上下文"], planning: ["Planning", "制定计划"], editing: ["Editing files", "修改文件"],
+  reworking: ["Revising changes", "修正改动"], verifying: ["Verifying results", "验证结果"], finalizing: ["Finalizing", "正在收尾"],
+  waiting_command: ["Waiting for command", "等待命令返回"], waiting_input: ["Awaiting confirmation", "等待确认问题"],
+  awaiting: ["Answer in the conversation", "请在主对话中回答"], elapsed: ["Elapsed", "已用时间"], waited: ["Waited", "已等待"],
+  eta: ["Estimated finish", "预计收尾"], estimating: ["Estimating remaining time", "正在估算剩余时间"],
+  command: ["command", "项命令"], change: ["change", "项改动"], image: ["image", "张图片"], failedCount: ["failed", "失败"],
+  expand: ["Expand summary", "展开摘要"], collapse: ["Collapse", "收起"], prev: ["Previous", "上一页"], next: ["Next", "下一页"],
+  preview: ["Preview image", "预览图片"], closePhoto: ["Close preview", "关闭预览"],
+  moreImages: ["more", "张"], large: ["View large images in Codex Live", "大图请在 Codex Live 查看"],
+  missing: ["Image unavailable", "图片不可用"], open: ["Open in Codex", "在 Codex 中打开"],
+  steer: ["Add instruction", "追加指令"], enter: ["Enter an additional instruction", "输入追加指令"], send: ["Send", "发送"],
+  cancel: ["Cancel task", "取消任务"], confirm: ["Confirm cancellation", "确认取消"], sending: ["Sending…", "正在发送…"],
+  input_pending: ["Answer the pending question before adding instructions.", "请先在主对话中回答问题，再追加指令。"],
+  native_review: ["Additional instructions are unavailable during a native review.", "原生审查期间无法追加指令。"],
+  other_process: ["Read-only. This task is running in another process.", "任务由其他进程执行，仅可查看。"],
+  not_ready: ["Additional instructions are currently unavailable.", "当前阶段无法追加指令。"],
+  steered: ["Instruction sent", "指令已发送"], uncertain: ["Delivery unconfirmed. Check the task before retrying.", "发送结果未确认，请先核对任务状态。"],
+  confirmation_required: ["Confirm cancellation again.", "请重新确认取消操作。"],
+  open_failed: ["Unable to open this thread in Codex.", "暂时无法在 Codex 中打开此线程。"],
+  unavailable: ["Action unavailable. Check the task status.", "操作暂不可用，请核对任务状态。"],
+};
+let locale = "", uiLanguage, zh = false;
+const tr = key => labels[key]?.[zh ? 1 : 0] || "";
+function text(id, value) {
+  if ($(id).textContent !== value) $(id).textContent = value;
+}
+function showText(id, value) {
+  text(id, value);
+  $(id).hidden = !value;
+}
+function count(n, key) {
+  return n + " " + tr(key) + (!zh && n !== 1 && key !== "failedCount" ? "s" : "");
+}
+function duration(value) {
+  const s = Math.max(0, Math.floor(value || 0));
+  const two = n => String(n).padStart(2, "0");
+  return (s >= 3600 ? two(Math.floor(s / 3600)) + ":" : "") + two(Math.floor(s / 60) % 60) + ":" + two(s % 60);
+}
+function estimate(progress) {
+  const [lo, hi] = progress.eta_range_seconds || [];
+  if (!Number.isFinite(lo) || !Number.isFinite(hi) || hi <= lo || lo < 0) return "";
+  if (progress.confidence === "low" && hi > Math.max(60, lo * 30)) return tr("estimating");
+  const unit = hi >= 10800 ? 3600 : 60;
+  const low = Math.floor(lo / unit), high = Math.ceil(hi / unit);
+  const label = unit === 60 ? (zh ? " 分钟" : " min") : (zh ? " 小时" : " h");
+  const span = low < 1 ? (zh ? high + label + "内" : "within " + high + label) :
+    (zh ? low + "–" + high + label + "后" : "in " + low + "–" + high + label);
+  return tr("eta") + (zh ? " · " : " ") + span;
+}
+
+// Opaque MCP iframes address the parent with "*". Only accept replies from
+// that parent. At most two in-flight requests, including image transfers.
+const pending = new Map(), queue = [];
+let sequence = 0, connected = false, closed = false, lastHeight = 0, lastWidth;
+function send(message) { window.parent.postMessage({ jsonrpc: "2.0", ...message }, "*"); }
+function pump() {
+  while (!closed && queue.length && pending.size < 2) {
+    const next = queue.shift();
+    if (next.passive && (!visible() || (next.passive === "image" && $("body").hidden))) {
+      next.reject();
+      continue;
+    }
+    const id = ++sequence;
+    next.timer = setTimeout(() => {
+      pending.delete(id);
+      next.reject();
+      pump();
+    }, 15000);
+    pending.set(id, next);
+    send({ id, method: next.method, params: next.params });
+  }
+}
+function request(method, params, passive = false) {
+  return new Promise((resolve, reject) => {
+    if (closed) { reject(); return; }
+    queue.push({ method, params, resolve, reject, passive });
+    pump();
+  });
+}
+async function call(action, args = {}) {
+  const response = await request("tools/call", {
+    name: "codex_app_monitor_action", arguments: { job_id: jobId, view_id: viewId, action, ...args },
+  }, action === "snapshot" || action === "image" ? action : false);
+  if (!response?.structuredContent || response.isError) throw new Error();
+  if (response.structuredContent.status === "expired") expire();
+  return response.structuredContent;
+}
+function resize() {
+  if (!connected || closed) return;
+  const height = Math.ceil($("root").getBoundingClientRect().height);
+  if (height > 0 && height !== lastHeight) {
+    lastHeight = height;
+    send({ method: "ui/notifications/size-changed", params: { height } });
+  }
+}
+function context(ctx = {}) {
+  const root = document.documentElement;
+  if (ctx.theme) root.classList.toggle("dark", ctx.theme === "dark");
+  for (const [key, value] of Object.entries(ctx.styles?.variables || {})) {
+    if (/^--(?:color|font|border|spacing|shadow)-[\w-]+$/.test(key) && typeof value === "string" &&
+        !/url\s*\(|[;{}\\]/i.test(value)) root.style.setProperty(key, value);
+  }
+  if (typeof ctx.locale === "string") locale = ctx.locale;
+  render();
+}
+
+const visible = () => document.visibilityState === "visible";
+const active = () => state?.status === "running" || state?.status === "starting";
+let state, jobId, viewId, receiptReady = false, fetching = false, acting = "", feedback = "", problem = false, notice = "loading";
+let receivedAt = 0, pollTimer, tickTimer, confirmTimer, confirmation, archiveOpen = false, composing = false;
+let expanded = false, page = 0, pages = [], layoutKey = "";
+function timing() {
+  const p = state.progress || {};
+  const delta = active() && !problem ? Math.floor((Date.now() - receivedAt) / 1000) : 0;
+  const elapsed = duration((p.elapsed_seconds || 0) + delta);
+  text("elapsed", elapsed);
+  $("elapsed").title = tr("elapsed") + " · " + elapsed;
+  $("elapsed").setAttribute("aria-label", $("elapsed").title);
+  if (p.phase_code === "waiting_command") {
+    text("estimate", tr("waited") + " " + duration((p.waiting_command_seconds || 0) + delta));
+  }
+}
+function schedule() {
+  clearTimeout(pollTimer);
+  clearTimeout(tickTimer);
+  if (!connected || !visible() || !active()) return;
+  if (!fetching && !acting) pollTimer = setTimeout(refresh, 2000);
+  const tick = () => {
+    if (!connected || !visible() || !active()) return;
+    timing();
+    tickTimer = setTimeout(tick, 1000);
+  };
+  tickTimer = setTimeout(tick, 1000);
+}
+async function refresh() {
+  if (!connected || !receiptReady || !visible() || fetching || acting || (state && !active())) return;
+  fetching = true;
+  try {
+    const next = await call("snapshot");
+    if (closed || state?.status === "expired") return;
+    if (next.job_id !== jobId || !next.status) throw new Error();
+    receivedAt = Date.now();
+    if (feedback === "disconnected") feedback = "";
+    problem = false;
+    uiLanguage = next.ui_language;
+    if (!next.can_steer) composing = false;
+    if (!next.can_cancel) disarm();
+    state = next.status === "expired" ? { status: "expired" } : next;
+    if (!active()) {
+      archiveOpen = expanded = false;
+      feedback = "";
+      $("input").value = "";
+      closePreview();
+    }
+    render();
+  } catch {
+    if (!connected) return;
+    if (state) { problem = true; feedback = "disconnected"; }
+    else notice = "disconnected";
+    render();
+  } finally {
+    fetching = false;
+    schedule();
+  }
+}
+
+// Wrap at actual rendered lines. Longer reports are paged in place so even
+// narrow views can show all of the excerpt without an iframe scrollbar.
+function report() {
+  if ($("body").hidden || !state) return;
+  const el = $("summary"), value = state.summary || "";
+  const key = [value, expanded, el.clientWidth, zh].join("|");
+  if (key !== layoutKey) {
+    layoutKey = key;
+    el.classList.toggle("expanded", expanded);
+    text("summary", value);
+    el.hidden = !value;
+    pages = [value];
+    if (expanded && value) {
+      pages = [];
+      const chars = Array.from(value);
+      let start = 0;
+      const height = (el.clientWidth < 270 ? 6 : 8) * parseFloat(getComputedStyle(el).lineHeight) + 1;
+      while (start < chars.length) {
+        let lo = start + 1, hi = chars.length;
+        while (lo < hi) {
+          const mid = Math.ceil((lo + hi) / 2);
+          el.textContent = chars.slice(start, mid).join("");
+          if (el.scrollHeight > height) hi = mid - 1;
+          else lo = mid;
+        }
+        pages.push(chars.slice(start, lo).join(""));
+        start = lo;
+      }
+    }
+    $("paging").hidden = !expanded && el.scrollHeight <= el.clientHeight + 1;
+  }
+  page = Math.max(0, Math.min(page, pages.length - 1));
+  if (expanded) text("summary", pages[page]);
+  $("prev").hidden = $("page").hidden = $("next").hidden = pages.length <= 1;
+  $("prev").disabled = !page;
+  $("next").disabled = page + 1 === pages.length;
+  text("page", (page + 1) + " / " + pages.length);
+  text("prev", tr("prev"));
+  text("next", tr("next"));
+  text("moreLabel", tr(expanded ? "collapse" : "expand"));
+  $("more").setAttribute("aria-expanded", String(expanded));
+}
+$("more").onclick = () => {
+  expanded = !expanded;
+  if (expanded) closePreview();
+  page = 0;
+  report();
+  resize();
+};
+$("prev").onclick = () => { page--; report(); resize(); };
+$("next").onclick = () => { page++; report(); resize(); };
+
+// Image bytes are never passed through the public tool or requested by path.
+const cache = new Map();
+let preview, stripKey = "";
+function closePreview() {
+  preview?.button?.setAttribute("aria-expanded", "false");
+  preview = null;
+  $("preview").hidden = true;
+  $("photo").removeAttribute("src");
+}
+function previewImage(entry) {
+  if (preview === entry) closePreview();
+  else {
+    composing = expanded = false;
+    disarm();
+    controls();
+    report();
+    preview = entry;
+    $("photo").src = entry.uri;
+    $("photo").alt = entry.name;
+    text("filename", entry.name);
+    $("preview").hidden = false;
+  }
+  for (const item of cache.values()) item.button?.setAttribute("aria-expanded", String(item === preview));
+  resize();
+}
+$("closePhoto").onclick = () => {
+  const entry = preview;
+  if (entry) { previewImage(entry); entry.button.focus(); }
+};
+async function loadImage(id, entry) {
+  entry.loading = true;
+  try {
+    const data = await call("image", { image_id: id });
+    if (closed || cache.get(id) !== entry) return;
+    if (data.too_large_for_inline) entry.large = true;
+    else if (typeof data.data_uri === "string" && /^data:image\/(?:png|jpeg|webp|gif|bmp);base64,/.test(data.data_uri)) {
+      entry.uri = data.data_uri;
+      const btn = document.createElement("button"), img = document.createElement("img");
+      entry.button = btn;
+      btn.className = "thumb";
+      btn.setAttribute("aria-expanded", "false");
+      btn.setAttribute("aria-controls", "preview");
+      btn.onclick = () => previewImage(entry);
+      img.alt = entry.name;
+      img.onerror = () => {
+        if (preview === entry) closePreview();
+        entry.button = entry.uri = null;
+        entry.missing = true;
+        gallery();
+      };
+      btn.append(img);
+      img.src = entry.uri;
+    } else entry.missing = true;
+  } catch { entry.missing = visible() && !$("body").hidden; }
+  finally {
+    entry.loading = false;
+    if (connected && cache.get(id) === entry) gallery();
+  }
+}
+function gallery() {
+  const events = state?.status === "expired" ? [] : (state?.images || []).slice(-3);
+  const recent = new Map(events.map(e => [e.image_id, e]));
+  for (const [id, entry] of cache) {
+    if (!recent.has(id)) {
+      if (preview === entry) closePreview();
+      cache.delete(id);
+    }
+  }
+  const buttons = [];
+  let large = false, missing = false;
+  for (const [id, event] of recent) {
+    let entry = cache.get(id);
+    if (!entry) cache.set(id, entry = { name: event.basename });
+    if (!event.available) { missing = true; continue; }
+    if (entry.button) {
+      entry.button.title = tr("preview") + " · " + entry.name;
+      entry.button.setAttribute("aria-label", entry.button.title);
+      buttons.push([id, entry.button]);
+    } else if (entry.large) large = true;
+    else if (entry.missing) missing = true;
+    else if (visible() && !$("body").hidden && !entry.loading) void loadImage(id, entry);
+  }
+  const key = buttons.map(([id]) => id).join("|");
+  if (key !== stripKey) {
+    $("strip").replaceChildren(...buttons.map(([, btn]) => btn));
+    stripKey = key;
+  }
+  $("strip").hidden = !buttons.length;
+  text("closePhoto", tr("closePhoto"));
+  const more = (state?.image_count || 0) - events.length;
+  showText("extra", more > 0 ? "+" + more + " " + tr("moreImages") : "");
+  showText("large", large ? tr("large") : "");
+  showText("missing", missing ? tr("missing") : "");
+  $("media").hidden = !(buttons.length || large || missing);
+  resize();
+}
+function disarm() {
+  clearTimeout(confirmTimer);
+  confirmation = null;
+}
+function expire() {
+  state = { status: "expired" };
+  pages = [];
+  layoutKey = "";
+  $("input").value = "";
+  closePreview();
+  disarm();
+  schedule();
+  render();
+}
+function controls() {
+  const live = active(), steerable = live && state.can_steer;
+  $("actions").hidden = !live;
+  $("steer").disabled = !steerable || !!acting;
+  $("steer").setAttribute("aria-expanded", String(composing));
+  $("cancel").disabled = !state.can_cancel || !!acting;
+  $("cancel").classList.toggle("armed", !!confirmation);
+  $("composer").hidden = !steerable || !composing;
+  $("input").disabled = !!acting;
+  $("input").placeholder = tr("enter");
+  $("input").setAttribute("aria-label", tr("enter"));
+  $("send").disabled = !steerable || !!acting || !$("input").value.trim();
+  $("open").disabled = !!acting;
+  text("sendLabel", tr(acting === "steer" ? "sending" : "send"));
+  text("steerLabel", tr(composing ? "collapse" : "steer"));
+  text("cancelLabel", tr(confirmation ? "confirm" : "cancel"));
+  const reason = state.steer_reason === "review" ? "native_review" : state.steer_reason;
+  showText("reason", live && !steerable ? tr(reason || "not_ready") : "");
+  $("steer").title = $("reason").textContent;
+  showText("message", feedback ? tr(feedback) : "");
+  $("message").classList.toggle("problem", feedback !== "steered");
+}
+function render() {
+  zh = /^zh\b/i.test(uiLanguage || locale || navigator.language || "");
+  document.documentElement.lang = zh ? "zh-CN" : "en";
+  if (!state || state.status === "expired") {
+    $("card").hidden = true;
+    showText("notice", tr(state ? "expired" : notice));
+    if (state) {
+      text("summary", "");
+      text("title", "");
+      gallery();
+    }
+    resize();
+    return;
+  }
+  $("notice").hidden = true;
+  $("card").hidden = false;
+  const live = active(), p = state.progress || {};
+  const phase = ["waiting_input", "stopping"].includes(state.phase) ? state.phase : p.phase_code;
+  const waiting = live && ["waiting_command", "waiting_input"].includes(phase);
+  $("card").className = live ? (waiting ? "active wait" : "active") : state.status === "completed" ? "done" :
+    ["failed", "timed_out"].includes(state.status) ? "error" : "stopped";
+  const title = state.title || tr(state.mode) || "Codex Pair";
+  text("title", title);
+  $("title").title = title;
+  text("status", tr(waiting ? "waiting" : state.status) || tr("stopped"));
+  $("progress").hidden = !live;
+  if (live) {
+    text("phase", tr(phase) || tr("starting"));
+    if (phase !== "waiting_command") showText("estimate", phase === "waiting_input" ? tr("awaiting") :
+      ["finalizing", "stopping"].includes(phase) ? "" : estimate(p));
+    else $("estimate").hidden = false;
+    const percent = Math.min(99, Math.max(3, Number(p.percent) || 3));
+    text("percent", Math.floor(percent) + "%");
+    $("track").setAttribute("aria-valuenow", String(Math.floor(percent)));
+    $("bar").style.width = percent + "%";
+  }
+  timing();
+  $("body").hidden = !live && !archiveOpen;
+  $("archive").hidden = live;
+  $("archiveCount").hidden = live;
+  if (!live) {
+    text("archiveCount", state.image_count ? count(state.image_count, "image") :
+      state.changes ? count(state.changes, "change") : count(state.commands, "command"));
+    text("detailLabel", tr(archiveOpen ? "collapse" : "expand"));
+    $("detailToggle").setAttribute("aria-expanded", String(archiveOpen));
+    $("open").hidden = !state.can_open;
+    text("openLabel", tr("open"));
+  }
+  text("commands", count(state.commands, "command"));
+  text("changes", count(state.changes, "change"));
+  showText("failures", state.failures ? count(state.failures, "failedCount") : "");
+  report();
+  controls();
+  gallery();
+}
+
+async function perform(action, args) {
+  if (acting || !connected) return;
+  acting = action;
+  feedback = "";
+  disarm();
+  controls();
+  schedule();
+  resize();
+  try {
+    const result = await call(action, args);
+    if (closed) return;
+    if (result.status === "confirm_cancel" && result.confirmation_id && state.can_cancel) {
+      confirmation = result.confirmation_id;
+      confirmTimer = setTimeout(() => { disarm(); controls(); resize(); }, 10000);
+    } else if (result.status === "steered") {
+      $("input").value = "";
+      composing = false;
+      feedback = "steered";
+    } else if (result.status !== "opened" && result.status !== "cancelled") {
+      feedback = ["uncertain", "confirmation_required", "open_failed"].includes(result.status) ? result.status : "unavailable";
+    }
+  } catch { feedback = action === "steer" ? "uncertain" : "unavailable"; }
+  finally {
+    acting = "";
+    if (connected) {
+      controls();
+      resize();
+      if (action === "steer" && feedback === "steered") $("steer").focus();
+      if (active() && !confirmation) void refresh();
+      schedule();
+    }
+  }
+}
+$("detailToggle").onclick = () => {
+  archiveOpen = !archiveOpen;
+  if (!archiveOpen) { expanded = false; closePreview(); }
+  render();
+};
+$("steer").onclick = () => {
+  if (!state?.can_steer || acting) return;
+  disarm();
+  feedback = "";
+  composing = !composing;
+  if (composing) closePreview();
+  controls();
+  if (composing) $("input").focus();
+  resize();
+};
+$("input").oninput = controls;
+$("send").onclick = () => {
+  const prompt = $("input").value.trim();
+  if (composing && prompt && state?.can_steer) void perform("steer", { prompt });
+};
+$("input").onkeydown = ev => {
+  if (!ev.isComposing && ev.key === "Enter") { ev.preventDefault(); $("send").click(); }
+};
+$("cancel").onclick = () => {
+  composing = false;
+  if (state?.can_cancel) void perform(confirmation ? "cancel" : "prepare_cancel", confirmation ? { confirmation_id: confirmation } : {});
+};
+$("open").onclick = () => {
+  if (!active() && state?.can_open) void perform("open_in_codex");
+};
+document.addEventListener("keydown", ev => {
+  if (ev.key !== "Escape" || ev.isComposing || !state) return;
+  if (confirmation) { disarm(); controls(); }
+  else if (preview) $("closePhoto").click();
+  else if (composing) { composing = false; controls(); $("steer").focus(); }
+  else if (archiveOpen) { $("detailToggle").click(); $("detailToggle").focus(); }
+  resize();
+});
+const observer = new ResizeObserver(() => {
+  const width = $("root").clientWidth;
+  if (width !== lastWidth) {
+    lastWidth = width;
+    report();
+  }
+  resize();
+});
+observer.observe($("root"));
+document.addEventListener("visibilitychange", () => {
+  if (!visible()) {
+    disarm();
+    if (state) controls();
+  } else if (connected) {
+    if (!state || active()) void refresh();
+    else gallery();
+  }
+  schedule();
+});
+
+// Restored tool results describe an old launch. Resolve exactly one current
+// snapshot before displaying content, even when that receipt said "running".
+const validId = id => typeof id === "string" && /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(id);
+function accept(data, result) {
+  const id = data?.job_id;
+  if (state || (jobId && id && jobId !== id)) return;
+  if (!validId(id)) {
+    if (result) { notice = "disconnected"; render(); }
+    return;
+  }
+  jobId = id;
+  // The host may preload the view with tool-input before the server has
+  // authorized the mount. Only tool-result carries the app-only view ID.
+  if (!result || receiptReady) return;
+  viewId = result._meta?.view_id;
+  if (data.ui_language) uiLanguage = data.ui_language;
+  if (data.status === "expired") state = { status: "expired" };
+  if (!state && !validId(viewId)) { notice = "disconnected"; render(); return; }
+  receiptReady = true;
+  render();
+  if (!state) void refresh();
+}
+window.addEventListener("message", ev => {
+  const m = ev.data;
+  if (closed || ev.source !== window.parent || !m || m.jsonrpc !== "2.0") return;
+  if (m.method) {
+    if (m.method === "ping") send({ id: m.id, result: {} });
+    else if (m.method === "ui/notifications/host-context-changed") context(m.params);
+    else if (m.method === "ui/notifications/tool-input") accept(m.params?.arguments);
+    else if (m.method === "ui/notifications/tool-result") accept(m.params?.structuredContent, m.params);
+    else if (m.method === "ui/notifications/tool-cancelled") expire();
+    else if (m.method === "ui/resource-teardown") {
+      connected = false;
+      closed = true;
+      observer.disconnect();
+      disarm();
+      schedule();
+      for (const task of [...pending.values(), ...queue]) {
+        clearTimeout(task.timer);
+        task.reject();
+      }
+      pending.clear();
+      queue.length = 0;
+      cache.clear();
+      send({ id: m.id, result: {} });
+    } else if (m.id != null) send({ id: m.id, error: { code: -32601, message: "Method not found" } });
+    return;
+  }
+  const task = pending.get(m.id);
+  if (!task) return;
+  clearTimeout(task.timer);
+  pending.delete(m.id);
+  if (m.error) task.reject();
+  else task.resolve(m.result);
+  pump();
+});
+request("ui/initialize", {
+  protocolVersion: "2026-01-26", appInfo: { name: "codex-pair", version: "2.5.0" }, appCapabilities: {},
+}).then(host => {
+  if (closed) return;
+  context(host.hostContext);
+  connected = true;
+  send({ method: "ui/notifications/initialized", params: {} });
+  resize();
+  if (jobId && !state) void refresh();
+}).catch(() => { if (!closed) { notice = "disconnected"; render(); } });
+</script>
+</body>
+</html>

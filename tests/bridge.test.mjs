@@ -45,6 +45,8 @@ test("MCP negotiates the protocol and exposes nine English tools with fixed sand
   assert.deepEqual([limit.type, limit.minimum, limit.maximum, limit.default], ["integer", 1, 20, 10]);
   assert.deepEqual(prefs.properties.advanced.properties.ui_language.enum, ["zh-CN", "en", null]);
   assert.deepEqual(prefs.properties.advanced.properties.live_order.enum, ["chronological", "newest_first"]);
+  assert.equal(prefs.properties.advanced.properties.inline_monitor_card.type, "boolean");
+  assert.equal(prefs.properties.advanced.properties.inline_monitor_card.default, true);
   const keep = prefs.properties.advanced.properties.keep_session_after_turn;
   assert.equal(keep.default, "off");
   assert.deepEqual(keep.enum, ["off", "5m", "10m", "15m", "30m"]);
@@ -61,7 +63,7 @@ test("preferences persist across sessions, apply overrides, recompute presets an
   const defaults = {
     schema_version: 2, advanced: { reasoning_summary: null, verbosity: null, web_search: null,
       timeout_seconds: 43200, idle_timeout_seconds: 1200, max_concurrent_tasks: 10, ui_language: null,
-      live_order: "chronological", keep_session_after_turn: "off", on_writer_lock: "prompt", draft_workspace: "off", question_policy: "ask_user", reverse_model: null },
+      live_order: "chronological", inline_monitor_card: true, keep_session_after_turn: "off", on_writer_lock: "prompt", draft_workspace: "off", question_policy: "ask_user", reverse_model: null },
     initialized: false, preset: "interactive", tier_prompt: "first_turn", receipt_card: "compact",
     confirm_before_write: true, updated_at: null, storage_path: f.preferences,
   };
@@ -558,6 +560,8 @@ test("release check verifies an isolated archive with only the plugin runtime an
   assert.equal(plugin.logo, "assets/logo.svg");
   assert(plugin.keywords.length && plugin.keywords.every(k => /^[a-z0-9]+(-[a-z0-9]+)*$/.test(k)));
   const rules = fs.readFileSync(path.join(dir, "rules/AGENTS.md"), "utf8");
+  assert.match(rules, /inline_card_recommended=true.*codex_app_monitor_card\(job_id=\.\.\.\).*once before waiting/);
+  for (const file of ["assets/monitor-card.html", "scripts/lib/monitor-card.mjs"]) assert(runtime.includes(file));
   assert(rules.includes(`sidecar://${plugin.name}/live/`));
   assert.match(rules, /codex_app_wait\(job_id=\.\.\.\).*waiting in the background.*non-empty `live_link`.*final user-facing reply/);
   assert.match(rules, /codex_app_inspect\(action="jobs", job_id=\.\.\.\)/);

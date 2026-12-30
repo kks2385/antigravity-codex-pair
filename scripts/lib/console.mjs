@@ -33,9 +33,16 @@ export function supportsUI(capabilities) {
   });
 }
 
-function uuid(id) {
+export function uuid(id) {
   return typeof id === "string" && id.length === 36 &&
     /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i.test(id);
+}
+
+export function knownThread({ job_id, thread_id }, { listJobs, ownedThreads }) {
+  const known = listJobs().find(row => (job_id ? row.job_id === job_id : row.thread_id === thread_id)
+    && row.ephemeral === false && row.deep_link === "codex://threads/" + row.thread_id);
+  const thread = known?.thread_id ?? (!job_id && ownedThreads().includes(thread_id) ? thread_id : null);
+  return uuid(thread) ? thread : null;
 }
 
 export async function callConsole(args, { listJobs, ownedThreads, snapshot, release }) {
@@ -65,10 +72,8 @@ export async function callConsole(args, { listJobs, ownedThreads, snapshot, rele
   if (args.action !== "open_in_codex" || keys.length !== 2 || !uuid(byJob ? args.job_id : args.thread_id)) {
     throw new Error("open_in_codex requires exactly one UUID job_id or thread_id.");
   }
-  const known = listJobs().find(row => (byJob ? row.job_id === args.job_id : row.thread_id === args.thread_id)
-    && row.ephemeral === false && row.deep_link === "codex://threads/" + row.thread_id);
-  const thread = known?.thread_id ?? (!byJob && ownedThreads().includes(args.thread_id) ? args.thread_id : null);
-  if (!uuid(thread)) throw new Error("Only known persistent bridge threads can be opened.");
+  const thread = knownThread(args, { listJobs, ownedThreads });
+  if (!thread) throw new Error("Only known persistent bridge threads can be opened.");
   const url = "codex://threads/" + thread;
   try { await launchCodexUrl(url); }
   catch { throw new Error("Cannot launch the Codex URL handler. Copy the thread link instead."); }

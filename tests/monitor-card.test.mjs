@@ -1,0 +1,601 @@
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
+import test from "node:test";
+import { setTimeout as delay } from "node:timers/promises";
+import { pathToFileURL } from "node:url";
+import vm from "node:vm";
+import { fixture, identity, readJson, root } from "./fixture.mjs";
+import { readLiveImage, readLiveSnapshot } from "../scripts/lib/live-trace.mjs";
+
+const ui = { extensions: { "io.modelcontextprotocol/ui": {} } };
+const uri = "ui://codex-pair/monitor-card.html";
+const html = fs.readFileSync(path.join(root, "assets/monitor-card.html"), "utf8");
+const thread = "01900000-0000-7000-8000-000000000001";
+const view_id = "01900000-0000-7000-8000-000000000003";
+const meta = { conversationId: "v1/test/client/monitor" };
+const wrong = { conversationId: "v1/test/client/other" };
+const traceFile = (f, id) => path.join(f.env.PLUGIN_DATA, "live", id + ".json");
+const views = new Map();
+const action = (c, job_id, action, args = {}, options = {}) =>
+  c.data("monitor_action", { job_id, action, view_id: views.get(job_id), ...args }, options);
+async function render(c, job_id, options) {
+  const response = await c.rpc("tools/call", { name: "codex_app_monitor_card", arguments: { job_id }, _meta: options?.meta });
+  if (response._meta?.view_id) {
+    views.set(job_id, response._meta.view_id);
+    assert(!JSON.stringify(response.content).includes(response._meta.view_id));
+    assert(!JSON.stringify(response.structuredContent).includes(response._meta.view_id));
+  }
+  return response.structuredContent;
+}
+async function snapshot(c, job_id, ready = () => true, options) {
+  for (let i = 0; i < 60; i++) {
+    const state = await action(c, job_id, "snapshot", {}, options);
+    if (ready(state)) return state;
+    await delay(50);
+  }
+  assert.fail("Monitor snapshot did not reach expected state.");
+}
+
+test("only a UI-capable host can discover or invoke the independent inline resource and app callbacks", async t => {
+  const f = fixture(t);
+  for (const capabilities of [{}, { extensions: { "io.modelcontextprotocol/ui": { mimeTypes: ["text/plain"] } } }]) {
+    const c = await f.connect(false, capabilities);
+    const { tools } = await c.rpc("tools/list");
+    assert.equal(tools.length, 9);
+    assert(!tools.some(tool => tool.name.includes("monitor")));
+    assert(!(await c.rpc("resources/list")).resources.some(item => item.uri === uri));
+    await assert.rejects(c.rpc("resources/read", { uri }), /Unknown resource/);
+    for (const name of ["codex_app_monitor_card", "codex_app_monitor_action"]) {
+      await assert.rejects(c.rpc("tools/call", { name, arguments: { job_id: thread } }), /Unknown tool/);
+    }
+  }
+  const c = await f.connect(false, ui);
+  const tools = (await c.rpc("tools/list")).tools;
+  for (const name of ["start", "continue", "review", "wait", "control"]) {
+    assert(!tools.find(tool => tool.name === "codex_app_" + name)._meta?.ui);
+  }
+  const display = tools.find(tool => tool.name === "codex_app_monitor_card");
+  assert.deepEqual(display._meta, { ui: { resourceUri: uri } });
+  assert.deepEqual(display.inputSchema.required, ["job_id"]);
+  assert.deepEqual(Object.keys(display.inputSchema.properties), ["job_id"]);
+  assert.deepEqual(tools.find(tool => tool.name === "codex_app_monitor_action")._meta, { ui: { visibility: ["app"] } });
+  const descriptor = (await c.rpc("resources/list")).resources.find(res => res.uri === uri);
+  const [content] = (await c.rpc("resources/read", { uri })).contents;
+  for (const resource of [descriptor, content]) {
+    assert.equal(resource.mimeType, "text/html;profile=mcp-app");
+    assert.deepEqual(resource._meta, { ui: { prefersBorder: false }, "com.google.antigravity/ui": { scrollable: false } });
+  }
+  assert.equal(content.text, html);
+  assert(html.includes("default-src 'none'; img-src data:; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'"));
+  assert.doesNotMatch(html, /(?:\bfetch\s*\(|\bXMLHttpRequest|\.innerHTML|<iframe|<link |<script src|ui\/open-link|sidecar:|https?:\/\/)/i);
+  await c.data("monitor_card", { job_id: "../live" }, { error: true });
+  await c.data("monitor_card", { job_id: thread, action: "cancel" }, { error: true });
+  assert.equal((await render(c, thread)).status, "expired");
+});
+
+test("start, continue and review recommend one card before one wait, never when disabled or ephemeral", async t => {
+  const f = fixture(t, { MOCK_THREAD_ID: thread, MOCK_REVIEW_PROMPT: "[hold]" });
+  const c = await f.connect(false, ui);
+  assert((await c.data("preferences", { action: "get" })).advanced.inline_monitor_card);
+  const run = async (name, args, enabled) => {
+    const r = await c.rpc("tools/call", { name: "codex_app_" + name, arguments: args });
+    const { inline_card_recommended, next_action, job_id } = r.structuredContent;
+    assert.equal(inline_card_recommended, enabled);
+    assert.equal(next_action.split("codex_app_wait(").length, 2);
+    assert(next_action.includes('codex_app_wait(job_id="' + job_id + '") once without wait_seconds.'));
+    assert(r.content[0].text.includes("next_action: " + next_action));
+    if (enabled) {
+      assert(next_action.startsWith('Call codex_app_monitor_card(job_id="' + job_id + '") once. Then call codex_app_wait'));
+      const card = await render(c, job_id);
+      assert.deepEqual(Object.keys(card).sort(), ["job_id", "status", "ui_language"]);
+      assert.equal(card.status, "running");
+      if (args.client_request_key) {
+        const retry = await c.data(name, args);
+        assert.equal(retry.inline_card_recommended, false);
+        assert.doesNotMatch(retry.next_action, /monitor_card/);
+      }
+    } else {
+      assert.doesNotMatch(JSON.stringify(r), /codex_app_monitor_card|ui:\/\//);
+    }
+    await c.data("control", { action: "cancel", job_id });
+  };
+  for (const enabled of [true, false]) {
+    if (!enabled) {
+      await c.data("preferences", { action: "set", advanced: { inline_monitor_card: false } });
+      assert(c.notifications.some(n => n.method === "notifications/tools/list_changed"));
+      const { tools } = await c.rpc("tools/list");
+      assert(!tools.some(tool => tool.name === "codex_app_monitor_card"));
+      await assert.rejects(c.rpc("tools/call", { name: "codex_app_monitor_card", arguments: { job_id: thread } }), /Unknown tool/);
+    }
+    await run("start", { cwd: f.dir, prompt: "[hold]", client_request_key: "launch-" + enabled }, enabled);
+    await run("continue", { thread_id: thread, prompt: "[hold]" }, enabled);
+    await run("review", { cwd: f.dir, target: "uncommitted" }, enabled);
+    await run("start", { ephemeral: true, prompt: "[hold]" }, false);
+  }
+  await c.data("preferences", { action: "reset" });
+  assert((await c.rpc("tools/list")).tools.some(tool => tool.name === "codex_app_monitor_card"));
+});
+
+test("snapshots share M1 progress and only the current report, steer and open use the original job", async t => {
+  const f = fixture(t, { MOCK_THREAD_ID: thread });
+  const log = path.join(f.dir, "handler.log");
+  f.env.CODEX_BRIDGE_OPENER_JS = path.join(f.dir, "stub.mjs");
+  fs.writeFileSync(f.env.CODEX_BRIDGE_OPENER_JS, 'import fs from "node:fs"; fs.writeFileSync("handler.log", process.argv[2])');
+  const c = await f.connect(false, ui);
+  const { job_id } = await c.data("start", { cwd: f.dir, title: "Verify", prompt: "[hold][trace] private prompt" }, { meta });
+  const receipt = await render(c, job_id, { meta });
+  assert.equal(receipt.job_id, job_id);
+  assert(views.get(job_id));
+  await c.data("monitor_action", { job_id, action: "snapshot" }, { meta, error: true });
+  assert.equal((await action(c, job_id, "snapshot", { view_id: thread }, { meta })).status, "expired");
+  assert.equal((await render(c, job_id, { meta: wrong })).status, "expired");
+  const state = await snapshot(c, job_id, s => !!s.summary, { meta });
+  assert.equal(state.title, "Verify");
+  assert.equal(state.summary, "Working");
+  assert.equal((await snapshot(c, job_id)).summary, "Working");
+  assert(!JSON.stringify(readLiveSnapshot({ pluginDataDir: f.env.PLUGIN_DATA, jobId: job_id })).includes(views.get(job_id)));
+  assert.deepEqual([state.commands, state.failures, state.changes], [1, 0, 1]);
+  assert(state.can_steer && state.can_cancel && !state.can_open);
+  assert.doesNotMatch(JSON.stringify(state), /private prompt|another turn|private reasoning|Checking the diff|node --test|project_hash|thread_id|storage_path/);
+  const inspected = await c.data("inspect", { action: "jobs", job_id }, { meta });
+  assert.equal(state.progress.phase_code, inspected.progress.phase_code);
+  assert(inspected.progress.percent >= state.progress.percent && state.progress.percent >= 3);
+  assert.equal(state.progress.sample_count, inspected.progress.sample_count);
+  const control = (kind, args = {}, other = {}) => action(c, job_id, kind, args, { meta, ...other });
+  assert.equal((await control("snapshot", {}, { meta: wrong })).status, "expired");
+  assert.equal((await control("steer", { prompt: "finish" }, { meta: wrong })).status, "expired");
+  assert.equal((await control("prepare_cancel", {}, { meta: wrong })).status, "expired");
+  assert.equal((await control("open_in_codex")).status, "unavailable");
+  await control("open_in_codex", { thread_id: thread }, { error: true });
+  assert(!fs.existsSync(log));
+  for (const prompt of [" ", "\0", "x".repeat(4001), 10]) await control("steer", { prompt }, { error: true });
+  assert.equal(f.events("turn/steer").length, 0);
+  const other = await f.connect(false, ui);
+  const peer = await snapshot(other, job_id, undefined, { meta });
+  assert.equal(peer.summary, "Working");
+  assert(!peer.can_steer && !peer.can_cancel);
+  assert.equal((await action(other, job_id, "prepare_cancel", {}, { meta })).status, "other_process");
+  assert.equal((await action(other, job_id, "steer", { prompt: "finish" }, { meta })).status, "other_process");
+  const wait = c.data("wait", { job_id }, { meta });
+  assert.equal((await control("steer", { prompt: " finish " })).status, "steered");
+  assert.equal((await wait).status, "completed");
+  assert.equal(f.events("turn/steer").length, 1);
+  const complete = await control("snapshot");
+  assert.equal(complete.status, "completed");
+  assert.equal(complete.progress.percent, 100);
+  assert(!complete.can_steer && !complete.can_cancel && complete.can_open);
+  assert.equal((await control("steer", { prompt: "finish" })).status, "already_finished");
+  assert.equal((await control("open_in_codex")).status, "opened");
+  assert.equal(fs.readFileSync(log, "utf8"), "codex://threads/" + thread);
+  const next = await c.data("continue", { thread_id: thread, prompt: "[hold]" }, { meta });
+  assert(!(await control("snapshot")).can_open);
+  assert.equal((await control("open_in_codex")).status, "unavailable");
+  await c.data("control", { action: "cancel", job_id: next.job_id }, { meta });
+  await c.close();
+  const retained = await snapshot(other, job_id, undefined, { meta });
+  assert.equal(retained.status, "completed");
+  assert.equal((await snapshot(other, job_id)).status, "completed");
+  assert.equal(retained.summary, complete.summary);
+  assert(retained.can_open);
+  const file = traceFile(f, job_id);
+  const raw = readJson(file);
+  fs.writeFileSync(file, JSON.stringify({ ...raw, progress: { ...raw.progress, injected: "untrusted data",
+    eta_range_seconds: ["file:///secret", 1] } }));
+  const filtered = await snapshot(other, job_id);
+  assert.equal(filtered.progress.percent, 100);
+  assert.equal(filtered.progress.eta_range_seconds, null);
+  assert.doesNotMatch(JSON.stringify(filtered), /injected|untrusted data|file:\/\/\/secret/);
+  fs.writeFileSync(file, JSON.stringify({ ...readJson(file), finished_at: Date.now() - 4 * 86400000 }));
+  assert.deepEqual(await snapshot(other, job_id, undefined, { meta }), { job_id, status: "expired", ui_language: null });
+  assert.equal((await render(other, job_id, { meta })).status, "expired");
+});
+
+test("pending input and native review disable steering, cancellation requires fresh confirmation for the same live job", async t => {
+  const f = fixture(t, { MOCK_REVIEW_PROMPT: "[hold]" }), c = await f.connect(false, ui);
+  const ask = await c.data("start", { cwd: f.dir, prompt: "[hold][question]" });
+  const review = await c.data("review", { cwd: f.dir, target: "uncommitted" });
+  for (const [job, reason] of [[ask, "input_pending"], [review, "review"]]) {
+    await render(c, job.job_id);
+    const state = await snapshot(c, job.job_id, s => s.steer_reason === reason);
+    assert(!state.can_steer && state.can_cancel);
+    if (job === ask) assert.equal(state.progress.phase_code, "waiting_input");
+    assert.equal((await action(c, job.job_id, "steer", { prompt: "finish" })).status, reason);
+    await action(c, job.job_id, "cancel", {}, { error: true });
+  }
+  const prepare = async job => (await action(c, job.job_id, "prepare_cancel")).confirmation_id;
+  const cancel = (job, confirmation_id) => action(c, job.job_id, "cancel", { confirmation_id });
+  const old = await prepare(ask), confirm = await prepare(ask);
+  assert.notEqual(old, confirm);
+  assert.equal((await cancel(ask, old)).status, "confirmation_required");
+  assert.equal((await cancel(review, confirm)).status, "confirmation_required");
+  assert.equal(f.events("turn/interrupt").length, 0);
+  assert.equal(f.events("turn/steer").length, 0);
+  assert.equal((await cancel(ask, confirm)).status, "cancelled");
+  assert.equal((await cancel(ask, confirm)).status, "not_running");
+  assert.equal((await cancel(review, await prepare(review))).status, "cancelled");
+  assert.equal((await snapshot(c, ask.job_id)).status, "cancelled");
+  assert.equal(f.events("turn/interrupt").length, 2);
+});
+
+test("card images are the three recent verified ImageView events, bound to job and conversation and below the MCP limit", async t => {
+  const f = fixture(t);
+  const files = ["first", "small", "limit", "large", "unviewed"].map((name, i) => {
+    const file = path.join(f.dir, name + ".png");
+    const size = [40, 41, 524288, 524289, 42][i];
+    const data = Buffer.alloc(size);
+    Buffer.from("89504e470d0a1a0a", "hex").copy(data);
+    fs.writeFileSync(file, data);
+    return file;
+  });
+  f.env.MOCK_VIEW_IMAGE = files[0];
+  f.env.MOCK_MORE_VIEWS = JSON.stringify([pathToFileURL(files[1]).href, files[2], files[3]]);
+  const c = await f.connect(false, ui);
+  const { job_id } = await c.data("start", { cwd: f.dir, prompt: "[hold][image-view]" }, { meta });
+  await render(c, job_id, { meta });
+  const state = await snapshot(c, job_id, s => s.image_count === 4, { meta });
+  assert.deepEqual(state.images.map(e => e.basename), ["small.png", "limit.png", "large.png"]);
+  assert.doesNotMatch(JSON.stringify(state), /file:|\.bridge-test-|unviewed|first\.png/);
+  const first = readJson(traceFile(f, job_id)).events.find(e => e.type === "imageView");
+  const [small, limit, large] = state.images;
+  const image = (e, job = job_id, scope = meta) => action(c, job, "image", { image_id: e.image_id }, { meta: scope });
+  assert.equal((await image(first)).status, "unavailable");
+  assert.equal((await image(small, job_id, wrong)).status, "expired");
+  assert.equal((await action(c, thread, "image", { image_id: small.image_id, view_id: views.get(job_id) }, { meta })).status, "expired");
+  const another = await c.data("start", { cwd: f.dir, prompt: "[hold][image-view]" }, { meta });
+  await render(c, another.job_id, { meta });
+  assert.equal((await action(c, job_id, "image", { image_id: small.image_id, view_id: views.get(another.job_id) }, { meta })).status, "expired");
+  assert.equal((await action(c, job_id, "image", { image_id: small.image_id })).status, "ok");
+  assert.equal((await image(small, another.job_id)).status, "unavailable");
+  for (const args of [{ image_id: "../unviewed.png" }, { image_id: small.image_id, path: files[4] }]) {
+    await action(c, job_id, "image", args, { meta, error: true });
+  }
+  assert.equal((await image(small)).data_uri, "data:image/png;base64," + fs.readFileSync(files[1], "base64"));
+  const response = await c.rpc("tools/call", { name: "codex_app_monitor_action", _meta: meta,
+    arguments: { job_id, view_id: views.get(job_id), action: "image", image_id: limit.image_id } });
+  assert.equal(Buffer.from(response.structuredContent.data_uri.split(",")[1], "base64").length, 524288);
+  assert(Buffer.byteLength(JSON.stringify(response)) < 1024 * 1024);
+  assert.equal((await image(large)).too_large_for_inline, true);
+  assert.equal(readLiveImage({ pluginDataDir: f.env.PLUGIN_DATA, jobId: job_id, imageId: large.image_id,
+    conversationId: meta.conversationId }).body.length, 524289);
+  fs.appendFileSync(files[1], "changed");
+  assert.equal((await image(small)).status, "unavailable");
+  for (const id of [another.job_id, job_id]) await c.data("control", { action: "cancel", job_id: id }, { meta });
+  fs.unlinkSync(traceFile(f, job_id));
+  assert.equal((await image(limit)).status, "expired");
+});
+
+const script = new vm.Script(html.match(/<script>([\s\S]+?)<\/script>/)[1]);
+const tick = () => new Promise(resolve => setImmediate(resolve));
+
+// Exercise the exact inline script with a deterministic host clock. The stub
+// owns only the DOM surface and JSON-RPC transport, not card business logic.
+function pane() {
+  const sent = [], timers = new Map(), listeners = {}, outstanding = new Set();
+  let clock = 0, next = 0, resize, focused;
+  class Element {
+    children = [];
+    style = { setProperty(k, v) { this[k] = v; } };
+    classList = { toggle(k, v) { this[k] = v; } };
+    textContent = "";
+    clientWidth = 320;
+    clientHeight = 84;
+    height = 58;
+    value = "";
+    attrs = {};
+    get scrollHeight() { return Math.ceil(this.textContent.length / 20) * 21; }
+    setAttribute(k, v) { this.attrs[k] = v; }
+    removeAttribute(k) { delete this[k]; }
+    append(child) { this.children.push(child); }
+    replaceChildren(...children) { this.children = children; }
+    click() { if (!this.disabled) this.onclick?.(); }
+    focus() { focused = this; }
+    getBoundingClientRect() { return { height: this.height }; }
+  }
+  const els = new Map(Array.from(html.matchAll(/<[^>]*\bid="([^"]+)"[^>]*>/g), ([tag, id]) =>
+    [id, Object.assign(new Element(), { hidden: tag.includes(" hidden"), disabled: tag.includes(" disabled") })]));
+  const get = id => els.get(id);
+  const on = (name, fn) => { listeners[name] = fn; };
+  const document = { documentElement: new Element(), visibilityState: "visible", getElementById: get,
+    createElement: () => new Element(), addEventListener: on };
+  const parent = { postMessage(msg, origin) {
+    assert.equal(origin, "*");
+    assert.equal(msg.jsonrpc, "2.0");
+    if (msg.method && msg.id != null) outstanding.add(msg.id);
+    assert(outstanding.size <= 2);
+    sent.push(JSON.parse(JSON.stringify(msg)));
+  } };
+  const dispatch = (m, source = parent) => listeners.message({ source, data: { jsonrpc: "2.0", ...m } });
+  function reply(req, result) {
+    assert(req && outstanding.delete(req.id), "expected a pending host request");
+    dispatch({ id: req.id, result });
+  }
+  const calls = (action, all = false) => sent.filter(m => m.method === "tools/call" && (all || outstanding.has(m.id)) &&
+    (!action || m.params.arguments.action === action));
+  const respond = (action, data) => reply(calls(action)[0], { structuredContent: data });
+  const setTimeout = (fn, delay) => { timers.set(++next, { fn, delay }); return next; };
+  const clearTimeout = id => timers.delete(id);
+  const fire = delay => {
+    const [id, timer] = [...timers].find(([, t]) => t.delay === delay) || [];
+    assert(timer, "missing timer " + delay);
+    timers.delete(id);
+    clock += delay;
+    timer.fn();
+  };
+  script.runInNewContext({ window: { parent, addEventListener: on }, document, navigator: { language: "en" },
+    getComputedStyle: () => ({ lineHeight: "21px" }), setTimeout, clearTimeout, Date: { now: () => clock },
+    ResizeObserver: class { constructor(fn) { resize = fn; } observe() {} disconnect() { resize = null; } } });
+  assert.equal(sent[0].method, "ui/initialize");
+  assert.deepEqual(sent[0].params, { protocolVersion: "2026-01-26", appInfo: identity, appCapabilities: {} });
+  return { sent, get, dispatch, reply, respond, calls, document, timers, fire, outstanding, listeners,
+    resize: () => resize(), focus: () => focused,
+    visible(v) { document.visibilityState = v ? "visible" : "hidden"; listeners.visibilitychange(); },
+    mount(status = "running", id = thread) {
+      dispatch({ method: "ui/notifications/tool-result", params: { _meta: { view_id }, structuredContent: { job_id: id, status } } });
+    },
+    async start(hostContext = {}) {
+      reply(sent[0], { hostContext });
+      await tick();
+      assert.equal(sent[1].method, "ui/notifications/initialized");
+      assert.equal(sent[2].method, "ui/notifications/size-changed");
+    },
+  };
+}
+
+const running = { job_id: thread, title: "Live task", summary: "Checking changes", status: "running",
+  commands: 13, failures: 1, changes: 4, can_steer: true, can_cancel: true, images: [], image_count: 0,
+  progress: { percent: 64.35, elapsed_seconds: 434, phase_code: "verifying", eta_range_seconds: [181, 465] } };
+const complete = { ...running, status: "completed", can_steer: false, can_cancel: false, can_open: true };
+
+test("parent-only initialization, size changes, visible 2 s polling, no overlap, live theme and locale updates", async () => {
+  const h = pane(), { get } = h;
+  h.dispatch({ id: 1, result: {} }, {});
+  await tick();
+  assert.equal(h.sent.length, 1);
+  await h.start({ theme: "dark", locale: "zh-CN",
+    styles: { variables: { "--color-text-primary": "#abc", color: "#fff", "--font-sans": "url(unsafe)" } } });
+  const root = h.document.documentElement;
+  assert(root.classList.dark);
+  assert.equal(root.lang, "zh-CN");
+  assert.equal(root.style["--color-text-primary"], "#abc");
+  assert(!root.style.color && !root.style["--font-sans"]);
+  h.dispatch({ method: "ui/notifications/tool-input", params: { arguments: { job_id: thread } } }, {});
+  assert.equal(h.calls().length, 0);
+  h.visible(false);
+  h.mount();
+  assert.equal(h.calls().length, 0);
+  h.visible(true);
+  h.mount();
+  h.dispatch({ method: "ui/notifications/tool-input", params: { arguments: { job_id: thread, action: "cancel" } } });
+  assert.equal(h.calls().length, 1);
+  assert.deepEqual(h.calls()[0].params, { name: "codex_app_monitor_action", arguments: { action: "snapshot", job_id: thread, view_id } });
+  h.respond("snapshot", running);
+  await tick();
+  assert.equal(get("phase").textContent, "验证结果");
+  assert.equal(get("percent").textContent, "64%");
+  assert.equal(get("estimate").textContent, "预计收尾 · 3–8 分钟后");
+  assert.equal(get("failures").textContent, "1 失败");
+  h.fire(1000);
+  assert.equal(get("elapsed").textContent, "07:15");
+  get("root").height = 234.3;
+  h.resize();
+  assert.equal(h.sent.at(-1).params.height, 235);
+  const count = h.sent.length;
+  h.resize();
+  assert.equal(h.sent.length, count);
+  h.fire(2000);
+  h.visible(true);
+  assert.equal(h.calls().length, 1);
+  h.respond("snapshot", { ...running, progress: { ...running.progress, waiting_command_seconds: 87, phase_code: "waiting_command" } });
+  await tick();
+  assert.equal(get("phase").textContent, "等待命令返回");
+  assert.equal(get("estimate").textContent, "已等待 01:27");
+  h.dispatch({ method: "ui/notifications/host-context-changed", params: { theme: "light", locale: "en-US" } });
+  assert(!root.classList.dark);
+  assert.equal(get("phase").textContent, "Waiting for command");
+  assert.equal(get("commands").textContent, "13 commands");
+  h.visible(false);
+  assert.equal(h.timers.size, 0);
+  h.visible(true);
+  h.respond("snapshot", { ...running, ui_language: "zh-CN", can_steer: false, steer_reason: "input_pending", phase: "waiting_input" });
+  await tick();
+  assert(get("steer").disabled && !get("cancel").disabled);
+  assert.match(get("reason").textContent, /回答问题/);
+  assert.equal(get("phase").textContent, "等待确认问题");
+  h.fire(2000);
+  h.respond("snapshot", complete);
+  await tick();
+  assert.equal(h.timers.size, 0);
+  assert(get("body").hidden && !get("archive").hidden && !get("open").hidden);
+  h.mount();
+  h.visible(false);
+  h.visible(true);
+  assert.equal(h.calls().length, 0);
+});
+
+test("archive hydration runs exactly once for every terminal state and never falls back to a different job", async () => {
+  for (const status of ["completed", "failed", "cancelled", "interrupted", "locked", "busy", "archived", "expired"]) {
+    const h = pane();
+    await h.start({ locale: "en" });
+    h.mount("running");
+    h.respond("snapshot", { ...complete, status });
+    await tick();
+    h.mount("running", "01900000-0000-7000-8000-000000000002");
+    h.visible(false);
+    h.visible(true);
+    assert.equal(h.calls("snapshot", true).length, 1);
+    assert.equal(h.timers.size, 0);
+    if (status === "expired") {
+      assert(h.get("card").hidden);
+      assert.match(h.get("notice").textContent, /no longer available/);
+      continue;
+    }
+    assert(h.get("body").hidden && !h.get("archive").hidden);
+    assert(h.get("status").textContent);
+    h.get("detailToggle").click();
+    assert.equal(h.get("summary").textContent, complete.summary);
+    h.get("detailToggle").click();
+    assert(h.get("body").hidden);
+    h.get("open").click();
+    assert.deepEqual(h.calls()[0].params.arguments, { job_id: thread, view_id, action: "open_in_codex" });
+    h.respond("open_in_codex", { status: "opened" });
+    await tick();
+    assert.equal(h.timers.size, 0);
+  }
+});
+
+test("the card never replays a command, checks IME input and makes a second click fetch a single confirmed cancellation", async () => {
+  const h = pane(), { get } = h;
+  await h.start({ locale: "zh-CN" });
+  h.mount();
+  h.respond("snapshot", { ...running, summary: "长段汇报".repeat(140) });
+  await tick();
+  assert(!get("paging").hidden && get("composer").hidden);
+  get("more").click();
+  assert(!get("next").hidden);
+  assert.equal(get("summary").scrollHeight, 168);
+  get("next").click();
+  assert.match(get("page").textContent, /^2 /);
+  get("more").click();
+  assert(get("next").hidden);
+  get("steer").click();
+  assert(!get("composer").hidden && h.focus() === get("input"));
+  get("input").value = "  追加核对  ";
+  get("input").oninput();
+  get("input").onkeydown({ key: "Enter", isComposing: true });
+  assert.equal(h.calls().length, 0);
+  get("input").onkeydown({ key: "Enter", preventDefault() {} });
+  get("send").click();
+  assert.equal(h.calls().length, 1);
+  assert.deepEqual(h.calls()[0].params.arguments, { job_id: thread, view_id, action: "steer", prompt: "追加核对" });
+  h.respond("steer", { status: "steered" });
+  await tick();
+  assert(get("composer").hidden && !get("input").value);
+  h.respond("snapshot", running);
+  await tick();
+  get("cancel").click();
+  assert.equal(h.calls("cancel").length, 0);
+  h.respond("prepare_cancel", { status: "confirm_cancel", confirmation_id: "one" });
+  await tick();
+  assert.equal(get("cancelLabel").textContent, "确认取消");
+  h.fire(10000);
+  assert.equal(get("cancelLabel").textContent, "取消任务");
+  get("cancel").click();
+  h.respond("prepare_cancel", { status: "confirm_cancel", confirmation_id: "two" });
+  await tick();
+  get("cancel").click();
+  get("cancel").click();
+  assert.equal(h.calls().length, 1);
+  assert.deepEqual(h.calls()[0].params.arguments, { action: "cancel", job_id: thread, view_id, confirmation_id: "two" });
+  h.respond("cancel", { status: "cancelled" });
+  await tick();
+  h.respond("snapshot", { ...complete, status: "cancelled" });
+  await tick();
+  assert(get("body").hidden && get("status").textContent === "已取消");
+  assert.equal(h.timers.size, 0);
+});
+
+test("image callbacks are bounded, ordered, cached between polls, and lazy on history restore", async () => {
+  const h = pane(), { get } = h;
+  await h.start({ locale: "en" });
+  const images = [0, 1, 2].map(i => ({ image_id: "id" + i, basename: i + ".png", available: true }));
+  const sample = { ...running, images, image_count: 6 };
+  h.mount();
+  h.respond("snapshot", sample);
+  await tick();
+  assert.equal(h.calls("image").length, 2);
+  const [first, second] = h.calls();
+  const data_uri = "data:image/png;base64,AAAA";
+  h.reply(second, { structuredContent: { status: "ok", data_uri } });
+  await tick();
+  h.reply(first, { structuredContent: { status: "ok", data_uri } });
+  h.respond("image", { too_large_for_inline: true });
+  await tick();
+  assert.equal(get("strip").children.length, 2);
+  assert.equal(get("extra").textContent, "+3 more");
+  assert.equal(get("large").textContent, "View large images in Codex Live");
+  get("strip").children[0].click();
+  assert.equal(get("photo").src, data_uri);
+  assert.equal(get("filename").textContent, "0.png");
+  h.listeners.keydown({ key: "Escape" });
+  assert(get("preview").hidden && h.focus() === get("strip").children[0]);
+  h.fire(2000);
+  h.respond("snapshot", sample);
+  await tick();
+  assert.equal(h.calls("image", true).length, 3);
+  h.fire(2000);
+  h.dispatch({ id: 99, method: "ui/resource-teardown" });
+  await tick();
+  assert.equal(h.timers.size, 0);
+  assert.deepEqual(h.sent.at(-1), { jsonrpc: "2.0", id: 99, result: {} });
+  const archived = pane();
+  await archived.start({ locale: "zh-CN" });
+  archived.mount("completed");
+  archived.respond("snapshot", { ...complete, images, image_count: 3 });
+  await tick();
+  assert.equal(archived.calls().length, 0);
+  archived.get("detailToggle").click();
+  assert.equal(archived.calls("image").length, 2);
+  archived.respond("image", { too_large_for_inline: true });
+  archived.respond("image", { data_uri: "https://example.invalid/image.png" });
+  archived.respond("image", { status: "unavailable" });
+  await tick();
+  assert.equal(archived.get("strip").children.length, 0);
+  assert.equal(archived.get("large").textContent, "大图请在 Codex Live 查看");
+  assert.equal(archived.get("missing").textContent, "图片不可用");
+  archived.get("open").click();
+  archived.respond("open_in_codex", { status: "expired" });
+  await tick();
+  assert(archived.get("card").hidden);
+  assert.equal(archived.get("summary").textContent, "");
+  assert.equal(archived.get("notice").textContent, "任务记录已过期或已清理");
+});
+
+test("a real bridge receipt drives the shipped script through wait, steer and a fresh session after the switch is off", async t => {
+  const f = fixture(t, { MOCK_THREAD_ID: thread }), c = await f.connect(false, ui);
+  const job = await c.data("start", { cwd: f.dir, prompt: "[hold][trace]", title: "Test launch" }, { meta });
+  const args = { job_id: job.job_id };
+  const receipt = await c.rpc("tools/call", { name: "codex_app_monitor_card", arguments: args, _meta: meta });
+  const wait = c.data("wait", args, { meta });
+  async function load() {
+    const h = pane();
+    await h.start({ locale: "en" });
+    h.dispatch({ method: "ui/notifications/tool-input", params: { arguments: args } });
+    assert.equal(h.calls().length, 0);
+    h.dispatch({ method: "ui/notifications/tool-result", params: receipt });
+    return h;
+  }
+  async function forward(h, c, action) {
+    const [call] = h.calls();
+    assert.equal(call.params.arguments.action, action);
+    assert.equal(call.params.arguments.view_id, receipt._meta.view_id);
+    h.reply(call, await c.rpc(call.method, call.params));
+    await tick();
+  }
+  const h = await load();
+  await forward(h, c, "snapshot");
+  assert.equal(h.get("status").textContent, "Running");
+  await c.data("preferences", { action: "set", advanced: { inline_monitor_card: false, ui_language: "zh-CN" } });
+  h.fire(2000);
+  await forward(h, c, "snapshot");
+  assert.equal(h.get("status").textContent, "运行中");
+  h.get("steer").click();
+  h.get("input").value = "finish";
+  h.get("input").oninput();
+  h.get("send").click();
+  await forward(h, c, "steer");
+  assert.equal((await wait).status, "completed");
+  await forward(h, c, "snapshot");
+  assert(h.get("body").hidden && h.get("status").textContent === "已完成");
+  assert.equal(h.timers.size, 0);
+  await c.close();
+  const next = await f.connect(false, ui);
+  assert(!(await next.rpc("tools/list")).tools.some(tool => tool.name === "codex_app_monitor_card"));
+  const restored = await load();
+  await forward(restored, next, "snapshot");
+  assert(restored.get("body").hidden);
+  assert.equal(restored.timers.size, 0);
+  restored.get("detailToggle").click();
+  assert.equal(restored.get("summary").textContent, "Steered response");
+  assert.equal(f.events("turn/steer").length, 1);
+});

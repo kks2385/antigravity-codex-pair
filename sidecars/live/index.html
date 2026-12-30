@@ -360,8 +360,12 @@ body:has(dialog[open]) { overflow: hidden }
   #modes { width: 100% }
   #zoom { margin-left: 0 }
   .brief-work { padding-left: 0 }
-  .timeline > li.brief-note { display: block; padding-left: 0 }
-  .brief-note > .symbol, .timeline > li.brief-note::before { display: none }
+  .timeline > li:is(.brief-note,:has(> .symbol.prompt)) { display: block; padding-left: 0 }
+  .timeline > li:is(.brief-note,:has(> .symbol.prompt)) > .symbol,
+  .timeline > li:is(.brief-note,:has(> .symbol.prompt))::before { display: none }
+  .timeline .prompt-card {
+    padding: 0 0 9px; background: transparent; border: 0; border-bottom: 1px solid var(--border); border-radius: 0;
+  }
 }
 @media (max-width: 340px) {
   .mark { width: 34px; height: 34px }

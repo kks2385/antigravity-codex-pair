@@ -90,6 +90,31 @@ function pane() {
     start(hostContext = {}) { respond(sent[0], { hostContext }); return drain(); } };
 }
 
+test("the in-chat monitor switch defaults on and saves a standalone boolean in both locales", async () => {
+  const h = pane();
+  await h.start({ locale: "zh-CN" });
+  const sw = h.get("inline_monitor_card");
+  assert.equal(h.get("monitorLabel").textContent, "对话内监控卡片");
+  assert.match(h.get("monitorHint").textContent, /持久任务.*文字回复.*Codex Live/);
+  assert(sw.checked && !sw.disabled);
+  for (const value of [false, true]) {
+    h.data.set = { ...h.data.get, advanced: { ...h.data.get.advanced, inline_monitor_card: value } };
+    sw.checked = value;
+    const pending = sw.onchange();
+    assert(sw.disabled);
+    assert.equal(sw.checked, value);
+    assert.deepEqual(h.toolCalls().at(-1).params.arguments, { action: "set", advanced: { inline_monitor_card: value } });
+    await h.drain();
+    await pending;
+    assert(!sw.disabled);
+    assert.equal(sw.checked, value);
+    h.dispatch({ method: "ui/notifications/host-context-changed", params: { locale: "en" } });
+    assert.equal(h.get("monitorLabel").textContent, "In-chat monitor card");
+    assert.match(h.get("monitorHint").textContent, /persistent tasks.*text replies.*Codex Live/);
+    assert.equal(sw.checked, value);
+  }
+});
+
 test("pane correlates out-of-order replies, limits concurrency, translates and applies host styling", async () => {
   const h = pane();
   assert(html.includes(`<span class="muted version">v${identity.version}</span>`));

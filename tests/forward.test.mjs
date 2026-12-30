@@ -52,6 +52,8 @@ test("dispatches guide Live in final waiting reply, observers and attached waite
     const res = await request(tool, args);
     const { job_id, thread_id, turn_id, live_link } = res.structuredContent;
     assert.equal(live_link, "sidecar://codex-pair/live/");
+    assert.equal(res.structuredContent.inline_card_recommended, false);
+    assert.doesNotMatch(res.structuredContent.next_action, /monitor_card/);
     const text = res.content[0].text;
     assert(text.startsWith("deep_link: codex://threads/" + thread_id + "\njob_id: " + job_id +
       "\nthread_id: " + thread_id + "\nturn_id: " + turn_id + "\nlive_link: " + live_link + "\n"));
@@ -90,10 +92,24 @@ test("dispatches guide Live in final waiting reply, observers and attached waite
     await client.data("control", { job_id: fork.job_id, action: "cancel" });
     assert.equal(readJson(file).title, "Original title");
   }
+  const ui = { extensions: { "io.modelcontextprotocol/ui": {} } };
+  const inline = await f.connect(false, ui);
+  for (const enabled of [true, false]) {
+    await inline.data("preferences", { action: "set", advanced: { inline_monitor_card: enabled } });
+    const job = await inline.data("start", { cwd: f.dir, prompt: "[hold]" });
+    assert.equal(job.inline_card_recommended, enabled);
+    assert.equal(job.next_action.includes("codex_app_monitor_card"), enabled);
+    assert.equal(job.live_link, "sidecar://codex-pair/live/");
+    assert.match(job.next_action, /codex_app_wait.*without wait_seconds.*\[Codex Live\].*final user-facing reply/);
+    await inline.data("control", { job_id: job.job_id, action: "cancel" });
+  }
+  await inline.data("preferences", { action: "reset" });
   f.env.MOCK_EPHEMERAL = "1";
-  const temporary = await f.connect();
+  const temporary = await f.connect(false, ui);
   const temp = await temporary.data("start", { cwd: f.dir, prompt: "[hold]" });
   assert.equal(temp.live_link, null);
+  assert.equal(temp.inline_card_recommended, false);
+  assert.equal((await temporary.data("monitor_card", { job_id: temp.job_id })).status, "expired");
   assert(!fs.existsSync(path.join(dir, "live", temp.job_id + ".json")));
   await temporary.data("control", { action: "cancel", job_id: temp.job_id });
 });

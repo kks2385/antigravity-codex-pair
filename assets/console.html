@@ -147,12 +147,23 @@ button.armed,button.armed:hover:enabled { background: var(--sand); color: var(--
 label { font-size: 13px; display: grid; gap: 6px; min-width: 0 }
 .checks { column-gap: 22px; row-gap: 11px }
 .checks label { display: flex; align-items: center; gap: 9px; cursor: pointer }
-input[type=checkbox] {
+.monitor-pref { display: flex; gap: 16px; align-items: center; cursor: pointer; padding: 11px 12px;
+  background: var(--well); border: 1px solid var(--border); border-radius: 10px; margin-top: 12px }
+.monitor-pref > span { display: grid; gap: 3px; flex: 1; font-weight: 550 }
+#inline_monitor_card { appearance: none; flex: none; margin: 0; padding: 0; border: 0; width: 34px; height: 20px; border-radius: 20px;
+  background: var(--muted); box-shadow: inset 0 1px 3px #13264022; transition: background .15s }
+#inline_monitor_card::before { content: ""; display: block; width: 14px; height: 14px; margin: 3px;
+  border-radius: 50%; background: white; box-shadow: 0 1px 3px #13264044; transition: transform .15s }
+#inline_monitor_card:checked { background: #0879b7 }
+#inline_monitor_card:checked::before { transform: translateX(14px) }
+#inline_monitor_card:disabled { opacity: .55 }
+@media (forced-colors: active) { #inline_monitor_card { appearance: auto } #inline_monitor_card::before { display: none } }
+.checks input[type=checkbox] {
   margin: 0; appearance: none; width: 16px; height: 16px; flex: none; border-radius: 5px;
   display: grid; place-items: center; border: 1px solid var(--edge); background: var(--surface); box-shadow: var(--control);
 }
-input[type=checkbox]:checked { background: var(--primary); border-color: var(--primary) }
-input[type=checkbox]:checked::after {
+.checks input[type=checkbox]:checked { background: var(--primary); border-color: var(--primary) }
+.checks input[type=checkbox]:checked::after {
   content: ""; width: 4px; height: 8px; border: solid var(--surface); border-width: 0 1.8px 1.8px 0;
   transform: translateY(-1px) rotate(45deg);
 }
@@ -296,6 +307,10 @@ details[open] summary { margin-bottom: 16px }
     <summary data-i="advanced"></summary>
     <div class="group-title" data-i="groupInterface"></div>
     <div class="fields" id="settingsInterface"></div>
+    <label class="monitor-pref">
+      <span><span id="monitorLabel" data-i="inline_monitor_card"></span><span id="monitorHint" class="hint" data-i="hint_inline_monitor_card"></span></span>
+      <input type="checkbox" role="switch" id="inline_monitor_card" aria-labelledby="monitorLabel" aria-describedby="monitorHint" checked disabled>
+    </label>
     <div class="group-title" data-i="groupOutput"></div>
     <div class="fields" id="settingsOutput"></div>
     <div class="group-title" data-i="groupCollab"></div>
@@ -351,7 +366,9 @@ const words = {
   groupInterface: ["Interface", "界面"],
   groupOutput: ["Output & search", "输出与搜索"], groupCollab: ["Collaboration & timeouts", "协作与超时"],
   ui_language: ["Language", "显示语言"],
-  hint_ui_language: ["Display language for the console and Codex Live.", "控制台与 Codex Live 侧栏的显示语言"],
+  hint_ui_language: ["Language for the console, monitor cards and Codex Live.", "控制台、监控卡片与 Codex Live 侧栏的显示语言"],
+  inline_monitor_card: ["In-chat monitor card", "对话内监控卡片"],
+  hint_inline_monitor_card: ["Show an interactive progress card for persistent tasks. When off, keep text replies and the Codex Live link when available.", "派发持久任务时在主对话中显示交互式进度卡片。关闭后保留文字回复和 Codex Live 链接。"],
   auto_lang: ["Auto (follow host)", "自动（跟随宿主）"],
   "zh-CN": ["简体中文", "简体中文"], en: ["English", "English"],
   live_order: ["Codex Live order", "Codex Live 记录顺序"],
@@ -705,7 +722,7 @@ function showPreferences(p) {
     }
   }
   drawModels();
-  for (const id of [...presets, "language", "confirm", "receipt", "saveTimeouts", ...Object.keys(choices), ...limits]) {
+  for (const id of [...presets, "language", "confirm", "receipt", "inline_monitor_card", "saveTimeouts", ...Object.keys(choices), ...limits]) {
     $(id).disabled = !p || saving || !connected;
   }
   if (!p) return;
@@ -714,6 +731,7 @@ function showPreferences(p) {
   for (const key of presets) $(key).setAttribute("aria-pressed", String(p.preset === key));
   $("confirm").checked = p.confirm_before_write;
   $("receipt").checked = p.receipt_card === "compact";
+  if (!saving) $("inline_monitor_card").checked = p.advanced.inline_monitor_card !== false;
   for (const key of Object.keys(choices)) {
     const fallback = key === "question_policy" ? "ask_user" : key === "keep_session_after_turn" ? "off" : emptyChoice(key);
     $(key).value = p.advanced[key] ?? fallback;
@@ -747,6 +765,7 @@ async function save(change) {
 for (const preset of presets) $(preset).onclick = () => save({ preset });
 $("confirm").onchange = () => save({ confirm_before_write: $("confirm").checked });
 $("receipt").onchange = () => save({ receipt_card: $("receipt").checked ? "compact" : "off" });
+$("inline_monitor_card").onchange = () => save({ advanced: { inline_monitor_card: $("inline_monitor_card").checked } });
 for (const id of limits) $(id).oninput = () => {
   if ($(id).valueAsNumber === (state.preferences?.advanced[id] ?? 10)) editedLimits.delete(id);
   else editedLimits.add(id);

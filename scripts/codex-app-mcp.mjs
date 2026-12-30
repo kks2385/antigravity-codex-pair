@@ -14,6 +14,7 @@ import { registration, changeRegistration, reverseStatus } from "./lib/registrat
 import { cachedReverseModels, reverseModels } from "./lib/reverse-models.mjs";
 import { manageDraft, prepareDraft, verifyDraftSandbox, releaseDraft } from "./lib/drafts.mjs";
 import { consoleTool, supportsUI, resource, readConsole, callConsole } from "./lib/console.mjs";
+import { monitorTool, monitorAction, monitorResource, readMonitorCard, callMonitor } from "./lib/monitor-card.mjs";
 import { answerProperties, createInputQueue, displayAsyncQuestion, questionPolicies, validateAnswer } from "./lib/user-input.mjs";
 import { checkedDirectory, createProject, inspectProjects, projectProperties, resolveProject, serverProjectId,
   verifyProjectDirectory } from "./lib/codex-projects.mjs";
@@ -243,8 +244,10 @@ const advancedSchema = {
   max_concurrent_tasks: { type: "integer", minimum: 1, maximum: 20, default: 10,
     description: "Maximum concurrent Codex tasks per bridge process." },
   ui_language: { type: ["string", "null"], enum: ["zh-CN", "en", null],
-    description: "Display language for the console and Codex Live. Use null to follow the host or system locale." },
+    description: "Display language for the console, monitor cards and Codex Live. Use null to follow the host or system locale." },
   live_order: choices("Order of activity entries in Codex Live.", "chronological", "newest_first"),
+  inline_monitor_card: { type: "boolean", default: true,
+    description: "Show an interactive in-chat monitor card when dispatching a persistent task on a UI host." },
   question_policy: choices("Who answers Codex questions during a turn.", ...questionPolicies),
   on_writer_lock: choices("Default writer conflict behavior.", "prompt", "auto_fork_and_archive", "never_fork"),
   keep_session_after_turn: { ...choices("Keep the latest finished session open for follow-ups.", ...keepDurations), default: "off" },
@@ -257,6 +260,7 @@ const advancedDefaults = {
   timeout_seconds: DEFAULT_TASK_TIMEOUT_SECONDS, idle_timeout_seconds: DEFAULT_IDLE_TIMEOUT_SECONDS,
   max_concurrent_tasks: advancedSchema.max_concurrent_tasks.default,
   ...interfacePreferences(),
+  inline_monitor_card: advancedSchema.inline_monitor_card.default,
   question_policy: "ask_user", on_writer_lock: "prompt", draft_workspace: "off", reverse_model: null,
   keep_session_after_turn: advancedSchema.keep_session_after_turn.default,
 };
@@ -497,7 +501,7 @@ function validateAdvanced(values) {
       }
       continue;
     }
-    if (!spec || (spec.enum ? !spec.enum.includes(v) :
+    if (!spec || (spec.type === "boolean" ? typeof v !== "boolean" : spec.enum ? !spec.enum.includes(v) :
         !Number.isInteger(v) || v < spec.minimum || v > spec.maximum)) throw new Error("Invalid advanced setting: " + k);
   }
 }
@@ -550,6 +554,8 @@ function getPreferences() {
       if (saved.schema_version != null && ![1, 2].includes(saved.schema_version)) throw new Error("Unsupported preferences schema.");
       const advanced = { ...advancedDefaults, ...saved.advanced };
       const ui = interfacePreferences(advanced);
+      ui.inline_monitor_card = typeof advanced.inline_monitor_card === "boolean" ?
+        advanced.inline_monitor_card : advancedDefaults.inline_monitor_card;
       const invalid = Object.keys(ui).filter(key => advanced[key] !== ui[key]);
       Object.assign(advanced, ui);
       validateAdvanced(advanced);
@@ -575,7 +581,7 @@ function managePreferences(args) {
     const base = args.preset ? PRESETS[args.preset] : current;
     const values = Object.fromEntries(preferenceFields.map(key => [key, args[key] ?? base[key]]));
     const preserveSetup = !args.preset && !preferenceFields.some(key => Object.hasOwn(args, key)) &&
-      Object.keys(args.advanced ?? {}).every(key => ["ui_language", "live_order", "keep_session_after_turn"].includes(key));
+      Object.keys(args.advanced ?? {}).every(key => ["ui_language", "live_order", "inline_monitor_card", "keep_session_after_turn"].includes(key));
     return { schema_version: 2, advanced: { ...current.advanced, ...args.advanced },
       initialized: current.initialized || !preserveSetup, preset: matchingPreset(values), ...values, updated_at: new Date().toISOString() };
   });
@@ -585,6 +591,11 @@ function managePreferences(args) {
 // Active jobs and MCP requests.
 
 let uiEnabled = false;
+function monitorEnabled() {
+  if (!uiEnabled) return false;
+  try { return getPreferences().advanced.inline_monitor_card === true; }
+  catch { return false; } // A preferences read error must not interrupt an active dispatch.
+}
 const feed = jobFeed(localSummaries);
 let serverPhase = "uninitialized"; // uninitialized -> initializing -> ready -> shutting_down
 let stdoutBroken = false;
@@ -1564,7 +1575,7 @@ function publishProgress(job, waiters = job.waiters, force = false) {
 
 // Background job lifecycle.
 
-function createCodexAppJob(mode, args, requestFingerprint, conversationId) {
+function createCodexAppJob(mode, args, requestFingerprint, conversationId, inlineMonitor) {
   const launchSpec = resolveCodexLaunch();
 
   const isEphemeral = mode === "start" && args.ephemeral === true;
@@ -1603,6 +1614,7 @@ function createCodexAppJob(mode, args, requestFingerprint, conversationId) {
   let handshakeResolved = false;
   const job = {
     jobId, conversationId, questionPolicy: args.question_policy,
+    monitorId: inlineMonitor && !isEphemeral ? crypto.randomUUID() : undefined,
     projectResolution: args.project_resolution, requestedRelativeDir: args.requested_relative_dir,
     clientRequestKey,
     requestFingerprint,
@@ -1648,6 +1660,7 @@ function createCodexAppJob(mode, args, requestFingerprint, conversationId) {
   const traceTitle = () => args.title || inheritedTitle || job.title;
   const trace = createLiveTrace({
     jobId, mode, startedAt: job.wallStart, title: args.title, cwd: args.cwd, conversationId, ephemeral: isEphemeral,
+    monitorId: job.monitorId,
     effort: args.effort, serviceTier: args.service_tier,
     prompt: args.prompt || args.reviewTarget?.instructions,
     privateValues: [clientRequestKey, args.developer_instructions], deferWrite: true,
@@ -2860,6 +2873,11 @@ async function formatJobResponse(job, options = {}) {
     (options.dispatch || job.phase !== "waiting_input") && await isLiveSidecarRunning();
   // The job can finish while the loopback check is pending. Take one snapshot afterwards.
   const data = jobSnapshot(job);
+  if (options.dispatch) {
+    data.inline_card_recommended = job.status === "running" && !job.ephemeral &&
+      job.conversationId === options.conversationId && !job.monitorMounted &&
+      !Array.from(job.waiters).some(waiter => waiter.waitingForResult) && monitorEnabled();
+  }
   if (job.status === "completed") Object.assign(data, sessions.receipt(job.holdId));
   if (data.needs_input && (!job.conversationId || job.conversationId === options.conversationId)) {
     data.pending_input = job.inputs.snapshot();
@@ -2890,20 +2908,23 @@ function formatJobText(job, data, { forCancel = false, dispatch = false } = {}) 
     if (data.live_link) lines.push(`live_link: ${data.live_link}`);
     if (job.forkedFrom) lines.push(`forked_from: ${job.forkedFrom}`);
     lines.push(`status: ${data.status}`, `phase: ${job.phase}`);
+    const card = data.inline_card_recommended ? `Call codex_app_monitor_card(job_id="${job.jobId}") once. ` : "";
     if (data.needs_input) {
       lines.push("needs_input: true", "question_policy: " + job.questionPolicy);
       if (data.pending_input) {
-        lines.push("pending_input: " + JSON.stringify(data.pending_input),
-          "next_action: Follow question_policy. Call codex_app_control(action=\"answer\", job_id, request_id, answers=[{question_id, values, source}]) or skip=true, then call codex_app_wait again.");
+        const answer = "Follow question_policy. Call codex_app_control(action=\"answer\", job_id, request_id, answers=[{question_id, values, source}]) or skip=true, then call codex_app_wait once without wait_seconds.";
+        if (card) data.next_action = card + answer;
+        lines.push("pending_input: " + JSON.stringify(data.pending_input), "next_action: " + (card ? data.next_action : answer));
       } else lines.push("Answer in the originating conversation.");
     } else if (dispatch && !Array.from(job.waiters).some(waiter => waiter.waitingForResult)) {
-      let nextAction = `Call codex_app_wait(job_id="${job.jobId}") once without wait_seconds.`;
+      let nextAction = (card ? card + "Then call " : "Call ") + `codex_app_wait(job_id="${job.jobId}") once without wait_seconds.`;
       if (data.live_link) {
-        nextAction = `Call codex_app_wait(job_id="${job.jobId}") once without wait_seconds. When it enters the background, end your turn (with no tool calls) and include [Codex Live](${data.live_link}) once in that final user-facing reply (not only before the tool call). Hold deep_link until completion or timeout unless requested.`;
-      } else if (!job.confirmed && !job.ephemeral) {
+        nextAction += ` When it enters the background, end your turn (with no tool calls) and include [Codex Live](${data.live_link}) once in that final user-facing reply (not only before the tool call). Hold deep_link until completion or timeout unless requested.`;
+      } else if (!card && !job.confirmed && !job.ephemeral) {
         nextAction = `Check codex_app_inspect(action="jobs", job_id="${job.jobId}") once. If still active, follow the dispatch rules and call codex_app_wait(job_id="${job.jobId}") once without wait_seconds.`;
       }
-      lines.push(`next_action: ${nextAction}`);
+      data.next_action = nextAction;
+      lines.push(`next_action: ${data.next_action}`);
     }
     if (job.clientRequestKey) lines.push(`client_request_key: ${job.clientRequestKey}`);
     lines.push(
@@ -3189,7 +3210,7 @@ async function handleIncomingMessage(msg) {
     sendResult(id, {
       protocolVersion: negotiated,
       capabilities: {
-        tools: {}, resources: {},
+        tools: uiEnabled ? { listChanged: true } : {}, resources: {},
       },
       serverInfo: SERVER_INFO,
     });
@@ -3202,19 +3223,24 @@ async function handleIncomingMessage(msg) {
   }
 
   if (method === "resources/list") {
-    sendResult(id, { resources: [resource] });
+    sendResult(id, { resources: uiEnabled ? [resource, monitorResource] : [resource] });
     return;
   }
   if (method === "resources/read") {
-    if (params?.uri !== resource.uri) sendError(id, -32002, "Unknown resource.");
+    const reader = params?.uri === resource.uri ? readConsole :
+      uiEnabled && params?.uri === monitorResource.uri ? readMonitorCard : null;
+    if (!reader) sendError(id, -32002, "Unknown resource.");
     else {
-      try { sendResult(id, { contents: [readConsole()] }); }
-      catch { sendError(id, -32603, "Console resource unavailable. Check the plugin installation."); }
+      try { sendResult(id, { contents: [reader()] }); }
+      catch { sendError(id, -32603, "UI resource unavailable. Check the plugin installation."); }
     }
     return;
   }
 
-  const catalog = uiEnabled ? [...TOOLS, consoleTool] : TOOLS;
+  // Only the display tool mounts an iframe. Existing cards can still refresh
+  // after the user disables new cards. Non-UI clients get neither tool.
+  const catalog = uiEnabled ? [...TOOLS, consoleTool, monitorAction] : TOOLS;
+  if ((method === "tools/list" || params?.name === monitorTool.name) && monitorEnabled()) catalog.push(monitorTool);
   if (method === "tools/list") {
     sendResult(id, { tools: catalog });
     return;
@@ -3241,6 +3267,12 @@ async function handleIncomingMessage(msg) {
 
       try {
         const conversationId = checkedConversation(params?._meta);
+        if (action === "monitor_card" || action === "monitor_action") {
+          const mount = action === "monitor_card";
+          sendResult(id, await callMonitor(args, { mount, jobs, conversationId, activeThreadIds, listJobs: feed.list,
+            ownedThreads: () => loadBridgeState().ownedThreads, ui_language: getPreferences().advanced.ui_language }));
+          return;
+        }
         if (action === "console") {
           sendResult(id, await callConsole(args, { listJobs: feed.list, ownedThreads: () => loadBridgeState().ownedThreads,
             snapshot: consoleSnapshot, release: sessions.release }));
@@ -3248,7 +3280,12 @@ async function handleIncomingMessage(msg) {
         }
         validateArgs(action, args);
         if (action === "preferences") {
+          const updateTools = uiEnabled && ["set", "reset"].includes(args.action);
+          const previous = updateTools && monitorEnabled();
           const data = managePreferences(args);
+          if (updateTools && data.advanced.inline_monitor_card !== previous) {
+            writeMcpMessage({ jsonrpc: "2.0", method: "notifications/tools/list_changed" });
+          }
           if (args.action !== "get") inspectCache.delete("doctor");
           if (["set", "reset"].includes(args.action) && data.advanced.keep_session_after_turn === "off") {
             const result = await sessions.releaseCurrent();
@@ -3395,7 +3432,7 @@ async function handleIncomingMessage(msg) {
         } else if (args.thread_id && args.cwd) {
           checkedDirectory(args.cwd);
         }
-        const job = createCodexAppJob(action, args, fingerprint, conversationId);
+        const job = createCodexAppJob(action, args, fingerprint, conversationId, uiEnabled && defaults.inline_monitor_card);
         const waitSeconds = args.wait_seconds ?? null;
         const cancelJobOnAbort = args.wait_seconds === undefined;
         const { cancelledByClient } = await waitForJobWindow(

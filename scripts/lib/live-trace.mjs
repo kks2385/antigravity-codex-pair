@@ -1,7 +1,7 @@
 import { displayAsyncQuestion } from "./user-input.mjs";
 import fs from "node:fs";
 import path from "node:path";
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { interfacePreferences, isPidAlive, pluginData, pluginName as draftOwner, preferencesFile, readJson, removeFile, updateJsonFile } from "./common.mjs";
 import { desktopDataDir } from "./reverse-transcript.mjs";
 import { createProgressTracker, estimateProgress, progressProfile, progressSample, readProgressStats, saveProgressSample } from "./progress-estimator.mjs";
@@ -149,8 +149,9 @@ function traces(dir) {
         if (row?.job_id !== id) continue;
         const { job_id, thread_id, conversation_id, title, mode, status, phase, owner_pid, ephemeral,
           started_at, finished_at, updated_at, cwd_name, draft_id } = row;
-        const progress = cached?.summary.started_at === started_at ? cached?.progress : undefined;
-        cached = { stat, progress, summary: { job_id, thread_id, conversation_id, title, mode, status, phase, owner_pid, ephemeral,
+        const previous = cached?.summary.started_at === started_at ? cached : undefined;
+        cached = { stat, progress: previous?.progress, monitorId: previous?.monitorId,
+          summary: { job_id, thread_id, conversation_id, title, mode, status, phase, owner_pid, ephemeral,
           started_at, finished_at, updated_at, cwd_name, draft_id } };
         summaries.set(file, cached);
       }
@@ -270,7 +271,7 @@ function outputTail(e, clean) {
 }
 
 export function createLiveTrace({ pluginDataDir = pluginData, jobId, mode, title, cwd, prompt, effort, serviceTier,
-  startedAt = Date.now(), privateValues = [], conversationId, ephemeral = false, deferWrite = false }) {
+  startedAt = Date.now(), privateValues = [], conversationId, monitorId, ephemeral = false, deferWrite = false }) {
   if (!validId(jobId)) throw new Error("Invalid live job ID.");
   const file = path.join(pluginDataDir, "live", jobId + ".json");
   let sourceName = cwd ? path.win32.basename(cwd) : undefined;
@@ -289,6 +290,9 @@ export function createLiveTrace({ pluginDataDir = pluginData, jobId, mode, title
       phase, previous, elapsed_seconds: ((state.finished_at ?? now) - startedAt) / 1000 });
   }
   if (validConvId(conversationId)) state.conversation_id = conversationId;
+  // Private correlation for a restored MCP view. Never included in a Live
+  // snapshot, image record, job feed, or progress sample.
+  if (monitorId) state.monitor_id = monitorId;
   let timer, lastWrite = 0, nextCleanup = 0, seq = 0, bytes = 0;
 
   function visibleText(e) {
@@ -1001,14 +1005,63 @@ export function readLiveDiff({ pluginDataDir = pluginData, jobId, snapshot, conv
   return { snapshot: draft.snapshot, diff: draft.diff, truncated: draft.truncated };
 }
 
-export function readLiveImage({ pluginDataDir = pluginData, jobId, imageId, conversationId, appDataDir }) {
-  if (!validId(jobId) || !validImageId(imageId) || (conversationId !== undefined && !validConvId(conversationId))) return null;
+// A card and an image are pinned to one job. Never use the sidebar's fallback
+// selection when a record is expired, revoked or in another conversation.
+function exactTrace(pluginDataDir, jobId, conversationId, appDataDir) {
+  if (!validId(jobId) || (conversationId !== undefined && !validConvId(conversationId))) return null;
   const rows = retainedRows(pluginDataDir), row = rows.get(jobId);
   if (!row) return null;
   if (conversationId !== undefined && row.conversation_id !== conversationId &&
       (row.conversation_id || !conversationJobIds(conversationId, rows, appDataDir).has(jobId))) return null;
   const trace = traceBody(path.join(pluginDataDir, "live"), jobId);
+  if (!trace || trace.conversation_id !== row.conversation_id) return null;
+  return { row, trace };
+}
+
+export function readMonitorTrace({ pluginDataDir = pluginData, jobId, conversationId, appDataDir, progress, viewId, mount, action }) {
+  const match = exactTrace(pluginDataDir, jobId, conversationId, appDataDir);
+  if (!match) return null;
+  const { row, trace } = match;
+  // A pre-card trace has no saved view ID. Allow an explicit mount in the
+  // current session without modifying historical files or extending retention.
+  const entry = summaries.get(path.join(pluginDataDir, "live", jobId + ".json"));
+  const monitorId = trace.monitor_id ?? (entry.monitorId ??= randomUUID());
+  if (mount ? row.conversation_id && !conversationId : viewId !== monitorId) return null;
+  // Only the monitor tool uses these identifiers. Like the Live snapshot,
+  // cache the bounded display fields until a new version of the trace arrives.
+  const header = { thread_id: row.thread_id, monitor_id: monitorId, conversation_id: trace.conversation_id,
+    status: row.status, phase: row.phase, mode: row.mode };
+  if (mount || (action && action !== "snapshot" && action !== "image")) return header;
+  entry.monitor ??= monitorSummary(trace);
+  if (action === "image") return { ...header, images: entry.monitor.images };
+  return { ...header, ...entry.monitor, progress: progress ?? liveProgress(pluginDataDir, row, trace) };
+}
+
+function monitorSummary(trace) {
+  const images = [];
+  let commands = 0, failures = 0, changes = 0, latest = "";
+  for (const e of publicEvents(trace.events, true)) {
+    if (e.type === "commandExecution") {
+      commands++;
+      if (e.status === "failed" || (Number.isInteger(e.exit_code) && e.exit_code !== 0)) failures++;
+    } else if (e.type === "fileChange") changes++;
+    else if (e.type === "imageView") images.push(e);
+    else if ((e.type === "agentMessage" || e.type === "exitedReviewMode") && typeof e.text === "string" && e.text.trim()) {
+      latest = e.text.trim();
+    }
+  }
+  const text = redact(latest), summary = prefix(text, 1600);
+  return {
+    title: typeof trace.title === "string" ? prefix(redact(trace.title), 120) : "",
+    summary: summary + (text.length > summary.length ? "…" : ""),
+    commands, failures, changes, image_count: images.length, images: images.slice(-3),
+  };
+}
+
+export function readLiveImage({ pluginDataDir = pluginData, jobId, imageId, conversationId, appDataDir, maxBytes }) {
+  if (!validImageId(imageId)) return null;
+  const trace = exactTrace(pluginDataDir, jobId, conversationId, appDataDir)?.trace;
   if (!Array.isArray(trace?.events) || !trace.events.some(e => e?.type === "imageView" &&
       e.available === true && e.image_id === imageId)) return null;
-  return readMappedImage(pluginDataDir, jobId, imageId) ?? null;
+  return readMappedImage(pluginDataDir, jobId, imageId, maxBytes) ?? null;
 }

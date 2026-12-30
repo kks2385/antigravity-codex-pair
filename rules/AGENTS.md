@@ -27,6 +27,8 @@ On `project_confirmation_needed`, ask “Which project? In Other, enter an exist
 
 Omit `wait_seconds` on start, continue and review. Use a new `client_request_key` per dispatch, reusing it only for an identical transport retry. If still starting without a confirmed thread, check `codex_app_inspect(action="jobs", job_id=...)` once. Report terminal results immediately.
 
+Only when dispatch returns `inline_card_recommended=true`, call `codex_app_monitor_card(job_id=...)` once before waiting. If the card is unavailable, proceed directly to the same wait. Never add a second card for a retry or a follow-up wait.
+
 For each active dispatch, including a fork or an ephemeral check, call `codex_app_wait(job_id=...)` once without a time limit. Once `codex_app_wait` is waiting in the background, end the turn with no tool calls, and if the dispatch response contained a non-empty `live_link`, include [Codex Live](sidecar://codex-pair/live/) once in that final user-facing reply (not only in a collapsed pre-tool step). Use the exact returned link. Hold `deep_link` until completion or timeout unless requested earlier. Never invent links, paste bare thread IDs or link ephemeral runs. Keep only one wait active per job.
 
 On `needs_input=true`, handle the current `pending_input` even when `is_blocking=false`. Follow the job's `question_policy`. For `ask_user`, present the original questions and options in an `ask_question` card. For `agent_triage`, answer facts established by the user or repository and ask the user about remaining choices. For `agent_auto`, decide within the authorized scope without a card. Never request secrets or treat an answer as permission to expand scope. `off` and native review skip questions.

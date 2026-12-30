@@ -48,7 +48,8 @@ test("UI negotiation gates both discovery and invocation and an empty launch doe
       await assert.rejects(c.rpc("tools/call", { name: "codex_app_console", arguments: {} }), /Unknown tool/);
       continue;
     }
-    assert.equal(tools.length, 10);
+    assert.equal(tools.length, 12);
+    assert.deepEqual(tools.filter(t => t._meta?.ui?.visibility?.includes("app")).map(t => t.name), ["codex_app_monitor_action"]);
     for (const tool of tools) assert((prefix + tool.name).length <= 64, prefix + tool.name);
     assert(app.description.includes(title));
     assert.deepEqual(app._meta.ui, { resourceUri: uri });
@@ -57,6 +58,7 @@ test("UI negotiation gates both discovery and invocation and an empty launch doe
     const snapshot = await c.data("console", {});
     assert.equal(snapshot.preferences.preset, "interactive");
     assert.equal(snapshot.preferences.advanced.keep_session_after_turn, "off");
+    assert.equal(snapshot.preferences.advanced.inline_monitor_card, true);
     assert.equal(snapshot.held_session, null);
     assert.deepEqual(app.inputSchema.properties.action.enum, ["snapshot", "open_in_codex", "release_session", "release_and_open_in_codex"]);
     assert.deepEqual(snapshot.jobs, []);
@@ -94,6 +96,24 @@ function stub(f) {
   f.env.CODEX_BRIDGE_OPENER_JS = script;
   return () => fs.existsSync(log) ? fs.readFileSync(log, "utf8").trim().split("\n").map(line => JSON.parse(line)) : [];
 }
+
+test("monitor preference is boolean, independently saved and retained across all work styles", async t => {
+  const f = fixture(t), c = await f.connect(false, ui);
+  const set = inline_monitor_card => c.data("preferences", { action: "set", advanced: { inline_monitor_card } },
+    { error: typeof inline_monitor_card !== "boolean" });
+  for (const bad of [null, "false", 0, {}]) await set(bad);
+  assert(!fs.existsSync(f.preferences));
+  const saved = await set(false);
+  assert.equal(saved.initialized, false);
+  assert.equal(readJson(f.preferences).advanced.inline_monitor_card, false);
+  for (const preset of ["minimal", "interactive", "default_fast"]) {
+    const prefs = await c.data("preferences", { action: "set", preset });
+    assert.equal(prefs.preset, preset);
+    assert.equal(prefs.advanced.inline_monitor_card, false);
+  }
+  assert.equal((await c.data("console", {})).preferences.advanced.inline_monitor_card, false);
+  assert.equal((await c.data("preferences", { action: "reset" })).advanced.inline_monitor_card, true);
+});
 
 test("reverse defaults are validated and persist across presets without turning on the sidecar", async t => {
   const f = fixture(t);
