@@ -10,7 +10,7 @@
 
 > **Codex Pair** (`codex-pair` · v2.6.0) lets you assign tasks to Codex, follow progress, add instructions, and receive results in an Antigravity chat. You can also start or continue Antigravity Desktop conversations from Codex.
 
-![Example of Antigravity assigning a task and Codex reporting progress in Codex Live](https://raw.githubusercontent.com/kks2385/antigravity-codex-pair/main/docs/media/workflow-en.png)
+![Follow progress, preview a chart and add an instruction in chat. The Codex card collapses when the task finishes.](https://raw.githubusercontent.com/kks2385/antigravity-codex-pair/main/docs/media/demo-en.gif)
 
 ## Core capabilities
 
@@ -21,13 +21,15 @@
 5. For **questions during a task**, answer them yourself, let Gemini answer established facts first, let it decide within your authorization, or turn questions off. The task resumes after 5 minutes if a group of questions goes unanswered.
 6. Let Codex work in an **isolated Git draft** and review the diff before applying it. Retry or fork a busy session, or keep the session open for a follow-up after a turn ends.
 
-![Codex Pair bilingual console, syntax-colored isolated Git draft diff, and dark Codex Live side pane](https://raw.githubusercontent.com/kks2385/antigravity-codex-pair/main/docs/media/console-live-en.png)
+![Codex Pair console, isolated Git draft diff, in-chat monitor settings and the Codex Live briefing](https://raw.githubusercontent.com/kks2385/antigravity-codex-pair/main/docs/media/console-live-en.png)
 
 ## Example workflow
 
-Suppose you want to refactor an export feature while preserving column names and order. Ask Antigravity to list those constraints, then have Codex inspect the code and tests in read-only mode and identify affected callers. Once you agree on the approach, ask Codex to work in an isolated draft and run the regression tests.
+Suppose you want a Q4 spending dashboard based on three statements. Ask Antigravity to outline how to exclude credit card repayments and deduct refunds. Once you agree on the rules, have Codex write a script in an isolated Git draft to generate monthly spending charts you can view offline.
 
-While the task runs, use the monitor card to add an instruction such as “Also test empty tables and duplicate column names.” When the task ends, review the diff in the console alongside the test results before deciding whether to apply the draft.
+When Codex finds three refunds, use the monitor card to add “List each refund by transaction date.” Preview the charts in Codex Live. When the task ends, check net spending and the refund details, then review the diff in the console before applying the draft.
+
+![Antigravity assigns the reconciliation task, Codex Live shows the activity, and the dashboard shows monthly spending and reconciliation results](https://raw.githubusercontent.com/kks2385/antigravity-codex-pair/main/docs/media/workflow-en.png)
 
 See [Recommended Workflow for Antigravity × Codex Pair](examples/pm-codex-workflow.md) for more examples and an optional rules snippet.
 

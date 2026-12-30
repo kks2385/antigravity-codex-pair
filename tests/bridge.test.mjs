@@ -534,7 +534,7 @@ test("doctor reports missing CLI and handshake errors without echoing child cred
 test("release check verifies an isolated archive with only the plugin runtime and documentation", t => {
   const { dir, env } = fixture(t);
   const runtime = [...releaseFiles];
-  for (const name of [...runtime, "scripts/pack-release.mjs"]) {
+  for (const name of [...runtime, "scripts/pack-release.mjs", "glama.json"]) {
     fs.mkdirSync(path.dirname(path.join(dir,name)), { recursive: true });
     fs.copyFileSync(path.join(root,name), path.join(dir,name));
   }
@@ -577,6 +577,7 @@ test("release check verifies an isolated archive with only the plugin runtime an
   }
   assert.equal(zip.readUInt32LE(offset), 0x02014b50);
   assert.deepEqual(names.sort(), runtime.sort());
+  assert(!names.some(name => name === "glama.json" || name.startsWith("docs/media/")));
   function shouldReject(name, change, reason) {
     const file = path.join(dir, name);
     const original = fs.readFileSync(file, "utf8");
@@ -607,11 +608,10 @@ test("release check verifies an isolated archive with only the plugin runtime an
     assert(text.includes("codex_app_monitor_action") && text.includes("advanced.inline_monitor_card"));
     assert(text.includes("MITNC--1.0") && text.includes("https://github.com/biTQ-m/awesome-antigravity-plugins"));
     assert(text.includes(`${plugin.name}-${plugin.version}.zip`));
-    for (const base of ["workflow", "console-live"]) {
-      const file = base + "-" + lang + ".png";
+    for (const file of [`demo-${lang}.gif`, `console-live-${lang}.png`, `workflow-${lang}.png`]) {
       assert(text.includes("https://raw.githubusercontent.com/kks2385/antigravity-codex-pair/main/docs/media/" + file));
     }
-    shouldReject(name, s => s.replace("docs/media/workflow-", "docs/media/missing-"), /Missing README image/);
+    shouldReject(name, s => s.replace("docs/media/demo-", "docs/media/missing-"), /Missing README image/);
     shouldReject(name, s => s + "\n![missing](docs/media/missing.png)\n", /Missing README image/);
   }
 });

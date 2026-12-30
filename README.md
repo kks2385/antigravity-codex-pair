@@ -10,7 +10,7 @@
 
 > **Codex Pair**（`codex-pair` · v2.6.0）让你在 Antigravity 对话中向 Codex 派发任务、查看进度、追加指令和接收结果。你也可以从 Codex 发起或继续 Antigravity 桌面对话。
 
-![Antigravity 拆分任务、Codex 执行任务并通过 Codex Live 汇报进度的示例](https://raw.githubusercontent.com/kks2385/antigravity-codex-pair/main/docs/media/workflow-zh.png)
+![在对话内查看 Codex 任务进度、预览图表、追加指令，任务完成后卡片自动收起](https://raw.githubusercontent.com/kks2385/antigravity-codex-pair/main/docs/media/demo-zh.gif)
 
 ## 核心能力
 
@@ -21,13 +21,15 @@
 5. 对于**执行中的提问**，可选择由你回答、由 Gemini 先回答已知事实、由 Gemini 在授权范围内决定，或关闭提问。每组问题 5 分钟内无人回答时，任务自动继续。
 6. 可让 Codex 在**隔离的 Git 草稿**中修改文件，核对差异后再写回。会话被占用时可以重试或分叉，任务结束后也可按需保留会话。
 
-![Codex Pair 中英双语控制台、隔离 Git 草稿语法高亮 Diff 与深色 Codex Live 侧栏](https://raw.githubusercontent.com/kks2385/antigravity-codex-pair/main/docs/media/console-live-zh.png)
+![Codex Pair 控制台、隔离 Git 草稿差异、对话内监控设置和 Codex Live 简报模式](https://raw.githubusercontent.com/kks2385/antigravity-codex-pair/main/docs/media/console-live-zh.png)
 
 ## 协作示例
 
-假设你要重构一个导出功能，同时保留现有的列名和排序。可以先请 Antigravity 整理约束，让 Codex 只读检查相关代码和测试，列出可能受影响的调用方。确认方案后，再让 Codex 在隔离草稿中修改代码并运行回归测试。
+假设你要把三份账单汇总成第四季度支出看板。先请 Antigravity 整理核对规则，明确如何剔除信用卡还款、扣除退款。确认规则后，让 Codex 在隔离的 Git 草稿中编写汇总脚本，生成可离线查看的月度支出图表。
 
-执行期间可以通过监控卡片追加一组边界条件，例如“请补测空表和重复列名”。任务结束后，在控制台查看差异，结合测试结果决定是否应用草稿。
+Codex 找出三笔退款后，你可以在监控卡片中追加“请按交易日期单列这三笔退款”，并在 Codex Live 中查看图表。任务结束后，核对净支出和退款明细，在控制台查看差异，再决定是否应用草稿。
+
+![Antigravity 分配账单核对任务，Codex Live 显示执行记录，生成的看板列出月度支出和对账结果](https://raw.githubusercontent.com/kks2385/antigravity-codex-pair/main/docs/media/workflow-zh.png)
 
 更多示例和可选规则见 [Antigravity × Codex 推荐协作方式](examples/pm-codex-workflow.zh-CN.md)。
 
