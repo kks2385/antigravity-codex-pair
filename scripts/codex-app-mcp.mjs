@@ -1527,6 +1527,7 @@ function describeItemActivity(action, item) {
     mcpToolCall: "tool call",
     webSearch: "web search",
     imageView: "image review",
+    ImageView: "image review",
   };
   const label = labels[type] || type;
   return action === "started" ? `Started ${label}` : `Finished ${label}`;
@@ -1647,10 +1648,12 @@ function createCodexAppJob(mode, args, requestFingerprint, conversationId) {
   const traceTitle = () => args.title || inheritedTitle || job.title;
   const trace = createLiveTrace({
     jobId, mode, startedAt: job.wallStart, title: args.title, cwd: args.cwd, conversationId, ephemeral: isEphemeral,
+    effort: args.effort, serviceTier: args.service_tier,
     prompt: args.prompt || args.reviewTarget?.instructions,
     privateValues: [clientRequestKey, args.developer_instructions], deferWrite: true,
   });
   job.forgetTrace = trace.forget;
+  job.estimateProgress = trace.progress;
 
   function notifyWaitersHandshake() {
     if (handshakeResolved) return;
@@ -2123,6 +2126,7 @@ function createCodexAppJob(mode, args, requestFingerprint, conversationId) {
       inputs.close();
       clearDeadline();
       job.phase = "finalizing";
+      trace.finalizing();
       setActivity("Finalizing completed turn", "finalizing");
 
       const canKeep = () => serverPhase !== "shutting_down" && !abortIntent && !cancelledDuringCompletion &&
@@ -2381,6 +2385,7 @@ function createCodexAppJob(mode, args, requestFingerprint, conversationId) {
       const tier = confirmedTier(settings);
       if (tier !== undefined) job.serviceTier = tier;
       if (Object.hasOwn(settings, "effort")) job.confirmedEffort = settings.effort;
+      trace.settings({ effort: job.confirmedEffort, serviceTier: job.serviceTier });
     }
 
     async function prepareTurn(result) {
@@ -2747,7 +2752,8 @@ function createCodexAppJob(mode, args, requestFingerprint, conversationId) {
           }
           expireIfDue(receivedAt);
           job.turnId = turnId;
-          trace.start({ workdir, draftId: job.draftId, name: traceTitle(), threadId: job.threadId });
+          trace.settings({ effort: job.confirmedEffort, serviceTier: job.serviceTier ?? job.configTier });
+          trace.start({ workdir, projectDir: job.draft?.sourceCwd, draftId: job.draftId, name: traceTitle(), threadId: job.threadId });
           if (!abortIntent && !finalizationStarted) {
             job.phase = "running";
             job.lastProgressAt = receivedAt;
@@ -2814,6 +2820,7 @@ function jobSnapshot(job) {
     deep_link: job.confirmed && !job.ephemeral ? "codex://threads/" + encodeURIComponent(thread) : null,
     forked_from: job.forkedFrom, archive_status: job.archiveStatus, ephemeral: job.ephemeral,
     phase: job.phase, activity: job.lastActivity, elapsed_seconds: secondsSince(job.startedAt, job.finishedAt ?? performance.now()),
+    progress: job.estimateProgress?.(job.phase),
     timeout_kind: job.timeoutKind, notices: job.notices,
     question_policy: job.questionPolicy, needs_input: job.phase === "waiting_input",
     project_id: job.projectId, project_resolution: job.projectResolution, requested_relative_dir: job.requestedRelativeDir,

@@ -8,7 +8,9 @@ import { once } from "node:events";
 import { setTimeout as delay } from "node:timers/promises";
 import { spawn, spawnSync } from "node:child_process";
 import { fixture, identity, readJson, root } from "./fixture.mjs";
-import { createLiveTrace, pruneLiveTraces, readLiveDiff, readLiveSnapshot } from "../scripts/lib/live-trace.mjs";
+import { createLiveTrace, forgetThreadTraces, pruneLiveTraces, readLiveDiff, readLiveImage, readLiveSnapshot } from "../scripts/lib/live-trace.mjs";
+
+const pixel = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=", "base64");
 
 test("bridge captures only this turn's public activity, acknowledged steering and final usage", async t => {
   const f = fixture(t);
@@ -338,16 +340,16 @@ test("native pane registers token-protected POST handlers and honors etags witho
   ].join("\n"));
   fs.cpSync(live, path.join(dir, "sidecars/live"), { recursive: true });
   fs.mkdirSync(path.join(dir, "scripts/lib"), { recursive: true });
-  for (const file of ["common.mjs", "live-trace.mjs", "user-input.mjs", "reverse-transcript.mjs"]) fs.copyFileSync(path.join(root, "scripts/lib", file), path.join(dir, "scripts/lib", file));
+  fs.cpSync(path.join(root, "scripts/lib"), path.join(dir, "scripts/lib"), { recursive: true });
   env.ANTIGRAVITY_SIDECAR_UI_TOKEN = "test";
   const run = spawnSync(process.execPath, ["sidecars/live/main.mjs"], { cwd: dir, env, encoding: "utf8", windowsHide: true });
   assert.equal(run.status, 0, run.stderr);
   const app = JSON.parse(run.stdout);
   assert.equal(app.pagePath, "/");
   assert.equal(app.html, fs.readFileSync(path.join(live, "index.html"), "utf8"));
-  assert.deepEqual(app.routes, { "/api/live": { method: "POST" }, "/api/live/diff": { method: "POST" } });
-  assert.deepEqual(app.rejected, [401, 401]);
-  assert.deepEqual(app.unconfigured, [401, 401]);
+  assert.deepEqual(app.routes, { "/api/live": { method: "POST" }, "/api/live/diff": { method: "POST" }, "/api/image": { method: "POST" } });
+  assert.deepEqual(app.rejected, [401, 401, 401]);
+  assert.deepEqual(app.unconfigured, [401, 401, 401]);
   assert.equal(app.diff, null);
   assert.deepEqual(app.first.jobs, []);
   assert.deepEqual(app.cached, { unchanged: true, etag: app.first.etag });
@@ -356,7 +358,7 @@ test("native pane registers token-protected POST handlers and honors etags witho
 
 // The SDK is supplied by Antigravity. Exercise it directly where installed, without adding a package dependency.
 const loader = path.join(os.homedir(), ".gemini/antigravity/lib/node_modules/sidecar_sdk/register_loader.js");
-if (fs.existsSync(loader)) test("installed sidecar_sdk requires a token on both live POST routes and rejects GET", { timeout: 15000 }, async t => {
+if (fs.existsSync(loader)) test("installed sidecar_sdk requires a token on every Live POST route and rejects GET", { timeout: 15000 }, async t => {
   const { env } = fixture(t);
   const pluginDataDir = env.PLUGIN_DATA;
   const dir = path.join(pluginDataDir, "drafts/sample");
@@ -390,7 +392,7 @@ if (fs.existsSync(loader)) test("installed sidecar_sdk requires a token on both 
     assert.deepEqual(await health.json(), { ok: true, instance_id: state.instance_id });
     const api = (route, key, body = {}) => fetch(origin + route, { method: "POST",
       headers: { "Content-Type": "application/json", ...(key && { "X-Sidecar-Token": key }) }, body: JSON.stringify(body) });
-    for (const route of ["/api/live", "/api/live/diff"]) {
+    for (const route of ["/api/live", "/api/live/diff", "/api/image"]) {
       assert.equal((await fetch(origin + route)).status, 405);
       assert.equal((await api(route)).status, 401);
       assert.equal((await api(route, "wrong")).status, 401);
@@ -408,6 +410,40 @@ if (fs.existsSync(loader)) test("installed sidecar_sdk requires a token on both 
     assert.equal(diff.status, 200);
     assert.equal((await diff.json()).diff, "+[redacted]\n+visible\n");
     assert.equal(await (await api("/api/live/diff", token, { draft_id: "sample" })).json(), null);
+    const picture = path.join(pluginDataDir, "test.png");
+    fs.writeFileSync(picture, pixel);
+    const shot = createLiveTrace({ pluginDataDir, jobId: "viewed", conversationId: "11111111-2222-3333-4444-555555555555" });
+    shot.start({});
+    shot.record("item/completed", { item: { id: "native", type: "ImageView", path: pathToFileURL(picture).href } });
+    shot.finish("completed");
+    const { job } = await (await api("/api/live", token)).json();
+    const get = (args = {}, key = token) => api("/api/image", key, { job_id: job.job_id, image_id: job.events[0].image_id, ...args });
+    const image = await get();
+    assert.equal(image.status, 200);
+    assert.equal(image.headers.get("cache-control"), "private, max-age=60");
+    assert.equal(image.headers.get("content-type"), "image/png");
+    assert.equal(image.headers.get("x-content-type-options"), "nosniff");
+    assert.deepEqual(Buffer.from(await image.arrayBuffer()), pixel);
+    assert.equal((await get({}, "wrong")).status, 401);
+    for (const args of [{ job_id: "../viewed" }, { job_id: "example" }, { image_id: "../../test.png" },
+      { image_id: "unseen", path: picture }, { conversation_id: "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee" }]) {
+      const denied = await get(args);
+      assert.equal(denied.status, 404);
+      assert.deepEqual(await denied.json(), { error: "not_found" });
+    }
+    const otherId = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee";
+    const other = createLiveTrace({ pluginDataDir, jobId: "other", conversationId: otherId });
+    other.start({});
+    other.record("item/completed", { item: { id: "same-file", type: "imageView", path: picture } });
+    other.finish("completed");
+    const otherImage = readLiveSnapshot({ pluginDataDir, jobId: "other", conversationId: otherId }).job.events[0];
+    for (const override of [{ conversation_id: otherId }, { conversationId: otherId }]) {
+      const args = { job_id: "other", image_id: otherImage.image_id, ...override };
+      assert.equal((await get(args)).status, 404);
+      assert.deepEqual((await (await api("/api/live", token, args)).json()).job.events, []);
+    }
+    fs.unlinkSync(picture);
+    assert.equal((await get()).status, 404);
     assert.deepEqual(readJson(registration), state);
     const closed = once(child, "exit", { signal: AbortSignal.timeout(4000) });
     child.disconnect();
@@ -434,9 +470,7 @@ test("a replaced registration survives the old sidecar's exit, and no token prev
   ].join("\n"));
   fs.cpSync(path.join(root, "sidecars/live"), path.join(dir, "sidecars/live"), { recursive: true });
   fs.mkdirSync(path.join(dir, "scripts/lib"), { recursive: true });
-  for (const file of ["common.mjs", "live-trace.mjs", "user-input.mjs", "reverse-transcript.mjs"]) {
-    fs.copyFileSync(path.join(root, "scripts/lib", file), path.join(dir, "scripts/lib", file));
-  }
+  fs.cpSync(path.join(root, "scripts/lib"), path.join(dir, "scripts/lib"), { recursive: true });
   const marker = env.CODEX_BRIDGE_LIVE_SIDECAR_FILE = path.join(dir, "custom.json");
   const run = source => spawnSync(process.execPath, ["--input-type=module", "-e",
     'import fs from "node:fs"; await import("./sidecars/live/main.mjs");' + source],
@@ -1053,4 +1087,182 @@ test("the sidecar uses the same preference override as the bridge", t => {
   const snapshot = readLiveSnapshot({ pluginDataDir: f.env.PLUGIN_DATA });
   assert.equal(snapshot.ui_language, "zh-CN");
   assert.equal(snapshot.live_order, "newest_first");
+});
+
+test("bridge registers only current-turn ImageView events and never publishes the private map or paths", async t => {
+  const f = fixture(t);
+  const pluginDataDir = f.env.PLUGIN_DATA;
+  const dir = path.join(f.dir, "private-images");
+  fs.mkdirSync(dir);
+  const image = path.join(dir, "进度 图.PNG");
+  fs.writeFileSync(image, pixel);
+  fs.writeFileSync(path.join(dir, "not-viewed.png"), pixel);
+  f.env.MOCK_VIEW_IMAGE = pathToFileURL(image).href;
+  const { data } = await f.connect();
+  const { job_id: jobId } = await data("start", { prompt: "[image-view]", cwd: f.dir });
+  await data("wait", { job_id: jobId });
+  const trace = readJson(path.join(pluginDataDir, "live", jobId + ".json"));
+  const snapshot = readLiveSnapshot({ pluginDataDir, jobId });
+  const images = snapshot.job.events.filter(e => e.type === "imageView");
+  assert.equal(images.length, 1);
+  assert.deepEqual(Object.keys(images[0]).sort(), ["at", "available", "basename", "image_id", "seq", "type"]);
+  assert.equal(images[0].basename, "进度 图.PNG");
+  assert.equal(images[0].available, true);
+  const imageId = images[0].image_id;
+  assert.equal(imageId, trace.events.find(e => e.type === "imageView").image_id);
+  assert.match(imageId, /^[\w-]{43}$/);
+  assert.doesNotMatch(JSON.stringify([trace, snapshot]), /private-images|not-viewed|file:\/\/|image-1|other-turn|other-thread/);
+  const map = path.join(pluginDataDir, "live-images", jobId + ".json");
+  assert.deepEqual(Object.values(readJson(map).files), [image]);
+  if (process.platform !== "win32") assert.equal(fs.statSync(map).mode & 0o077, 0);
+  assert.deepEqual(readLiveImage({ pluginDataDir, jobId, imageId }).body, pixel);
+  forgetThreadTraces(trace.thread_id, pluginDataDir);
+  assert.equal(readLiveImage({ pluginDataDir, jobId, imageId }), null);
+  assert(!fs.existsSync(map));
+});
+
+test("only local approved image formats with the right signature and bounded size enter the image allowlist", t => {
+  const f = fixture(t), pluginDataDir = f.env.PLUGIN_DATA;
+  const dir = path.join(f.dir, "private-images");
+  fs.mkdirSync(dir);
+  const view = (id, file, status, type = "imageView") =>
+    trace.record("item/completed", { item: { id, path: file, type, status } });
+  const trace = createLiveTrace({ pluginDataDir, jobId: "images", cwd: dir, privateValues: ["private-name"] });
+  trace.start({});
+  const html = path.join(dir, "html.png"), large = path.join(dir, "large.png");
+  fs.writeFileSync(html, "<html>not a picture</html>");
+  fs.writeFileSync(large, pixel);
+  fs.truncateSync(large, 16 * 1024 * 1024 + 1);
+  fs.writeFileSync(path.join(f.dir, "sibling.png"), pixel);
+  fs.writeFileSync(path.join(dir, "forbidden.svg"), pixel);
+  const allowed = ["private-name.png", "a.jpeg", "b.jpg", "c.gif", "d.webp", "e.bmp"];
+  const signatures = [pixel, "ffd8ff", "ffd8ff", "474946383961", "524946460000000057454250", "424d"];
+  for (const [i, name] of allowed.entries()) {
+    const bytes = Buffer.concat([Buffer.from(signatures[i], "hex"), Buffer.alloc(16)]);
+    const file = path.join(dir, name);
+    fs.writeFileSync(file, bytes);
+    view("image" + i, i % 2 ? name : file);
+  }
+  const local = path.join(dir, allowed[0]);
+  const link = path.join(dir, "linked.png");
+  fs.linkSync(local, link);
+  view("hardlink", link);
+  fs.unlinkSync(link);
+  for (const [i, value] of [html, large, dir, "../sibling.png", "missing.png", "forbidden.svg",
+    "file://server/some/path.png", "file:///tmp/%2e%2e/other.png", "\\\\server\\share\\test.png", "file:///%ZZ",
+    pathToFileURL(local).href + "?size=100", "data:image/png;base64,", "https://invalid/image.png",
+    "blob:private", "C:relative.png", null, 123, "./\0.png"].entries()) view("bad" + i, value);
+  view("fake", local, "completed", "imageGeneration");
+  view("failed", local, "failed");
+  const removed = { id: "removed", type: "ImageView", path: local };
+  trace.record("item/started", { item: removed });
+  trace.record("item/completed", { item: { ...removed, status: "failed" } });
+  trace.finish("completed");
+  const { job } = readLiveSnapshot({ pluginDataDir });
+  assert.equal(job.events.length, 6);
+  assert.match(job.events[0].basename, /redacted/);
+  assert.doesNotMatch(JSON.stringify(job), /private-name|forbidden|sibling|html\.png|large\.png|missing|linked/);
+  for (const [i, image] of job.events.entries()) {
+    if (i === 0) continue; // Link count and change time of this file changed after registration.
+    assert.equal(readLiveImage({ pluginDataDir, jobId: "images", imageId: image.image_id }).contentType,
+      ["image/png", "image/jpeg", "image/jpeg", "image/gif", "image/webp", "image/bmp"][i]);
+  }
+});
+
+test("image access binds job, retained event, file identity and private index, including removal and expiry", t => {
+  const f = fixture(t), pluginDataDir = f.env.PLUGIN_DATA;
+  const file = path.join(f.dir, "view.png"), other = path.join(f.dir, "unseen.png");
+  fs.writeFileSync(file, pixel);
+  fs.writeFileSync(other, pixel);
+  let now = Date.now();
+  t.mock.method(Date, "now", () => now);
+  const run = (jobId, ephemeral = false) => {
+    const trace = createLiveTrace({ pluginDataDir, jobId, ephemeral });
+    trace.start({});
+    trace.record("item/completed", { item: { id: "photo", type: "ImageView", path: file } });
+    trace.finish("completed");
+    return readLiveSnapshot({ pluginDataDir, jobId }).job?.events[0]?.image_id;
+  };
+  const a = run("one"), b = run("two");
+  run("tmp", true);
+  assert.notEqual(a, b);
+  const read = (jobId = "one", imageId = a) => readLiveImage({ pluginDataDir, jobId, imageId });
+  assert.deepEqual(read().body, pixel);
+  assert.equal(read("two", a), null);
+  assert.equal(read("one", b), null);
+  assert.equal(read("tmp", a), null);
+  assert.equal(read("../one"), null);
+  assert.equal(read("one", "../../unseen.png"), null);
+  const dir = path.join(pluginDataDir, "live-images"), index = path.join(dir, "one.json");
+  assert(!fs.existsSync(path.join(dir, "tmp.json")));
+  const original = readJson(index);
+  fs.writeFileSync(index, JSON.stringify({ ...original, files: { [a]: other } }));
+  assert.equal(read(), null);
+  fs.writeFileSync(index, JSON.stringify(original));
+  const hard = path.join(dir, "index.bak");
+  fs.linkSync(index, hard);
+  assert.equal(read(), null);
+  fs.unlinkSync(hard);
+  assert.deepEqual(read().body, pixel);
+  fs.renameSync(file, file + ".bak");
+  fs.writeFileSync(file, pixel);
+  assert.equal(read(), null);
+  const fresh = run("fresh");
+  assert.deepEqual(read("fresh", fresh).body, pixel);
+  now += 73 * 3600000;
+  assert.equal(read("fresh", fresh), null);
+  pruneLiveTraces(pluginDataDir);
+  assert.deepEqual(fs.readdirSync(dir), []);
+});
+
+test("a changed file between ImageView notifications is withdrawn and file URIs in command output stay redacted", t => {
+  const f = fixture(t), pluginDataDir = f.env.PLUGIN_DATA;
+  const name = path.join(f.dir, "private-view.png");
+  fs.writeFileSync(name, pixel);
+  const pathUri = pathToFileURL(name).href;
+  const trace = createLiveTrace({ pluginDataDir, jobId: "changing" });
+  trace.start({});
+  const item = {id:"registered",type:"imageView",path:pathUri};
+  trace.record("item/started", { item });
+  fs.renameSync(name, name + ".bak");
+  fs.writeFileSync(name, pixel);
+  trace.record("item/completed", { item });
+  trace.record("item/completed", { item: { type:"commandExecution",id:"cmd", command:"check",aggregatedOutput:pathUri } });
+  trace.finish("completed");
+  const row = readLiveSnapshot({pluginDataDir}).job;
+  assert.deepEqual(row.events.map(e=>e.type),["commandExecution"]);
+  assert.equal(row.events[0].output, "[path]");
+  assert(!fs.existsSync(path.join(pluginDataDir, "live-images/changing.json")));
+  const maps = path.join(pluginDataDir, "live-images");
+  fs.mkdirSync(maps, {recursive:true});
+  const old = path.join(maps,"retired.json"), pending = path.join(maps,"pending.json");
+  for (const file of [old,pending]) fs.writeFileSync(file,"{}");
+  fs.utimesSync(old, 1, 1);
+  pruneLiveTraces(pluginDataDir);
+  assert(!fs.existsSync(old) && fs.existsSync(pending));
+});
+
+test("unrelated conversations cannot read image metadata or bytes even with an explicit job selection", t => {
+  const f = fixture(t), pluginDataDir = f.env.PLUGIN_DATA;
+  const own = "11111111-2222-3333-4444-555555555555", other = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee";
+  const file = path.join(f.dir, "approved.png"), jobId = "bound";
+  fs.writeFileSync(file, pixel);
+  const trace = createLiveTrace({pluginDataDir, jobId, conversationId:own});
+  trace.start({});
+  trace.record("item/completed", {item:{type:"imageView",path:file,id:"private-image"}});
+  trace.finish("completed");
+  const current = readLiveSnapshot({pluginDataDir,jobId,conversationId:own});
+  const imageId = current.job.events[0].image_id;
+  assert.deepEqual(readLiveImage({pluginDataDir,jobId,imageId,conversationId:own}).body,pixel);
+  assert.equal(readLiveImage({pluginDataDir,jobId,imageId,conversationId:other}),null);
+  const unrelated = readLiveSnapshot({pluginDataDir,jobId,conversationId:other});
+  assert.deepEqual(unrelated.job.events,[]);
+  assert(!JSON.stringify(unrelated).includes(imageId));
+  const traceFile = path.join(pluginDataDir, "live", jobId + ".json");
+  const raw = readJson(traceFile);
+  raw.events.push({ type: "ImageView", path: "file:///private/unregistered.png" });
+  Object.assign(raw.events[0], { path: file, basename: "C:\\private\\approved.png", extra: "private" });
+  fs.writeFileSync(traceFile, JSON.stringify(raw));
+  const restored = readLiveSnapshot({ pluginDataDir, jobId, conversationId: own });
+  assert.deepEqual(restored.job.events, current.job.events);
 });

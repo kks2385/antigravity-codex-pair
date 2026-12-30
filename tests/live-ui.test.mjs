@@ -11,6 +11,7 @@ class Element {
   constructor(tag, text = "") {
     this.tag = tag;
     this.dataset = {};
+    this.style = {};
     this.children = [];
     this.text = text;
     this.scrollTop = this.scrollLeft = 0;
@@ -18,6 +19,9 @@ class Element {
     this.scrollHeight = 300;
   }
   setAttribute(name, value) { this[name] = value; }
+  removeAttribute(name) { delete this[name]; }
+  showModal() { this.open = true; }
+  close() { this.open = false; }
   append(...items) {
     for (const item of items) item.parentNode = this;
     this.children.push(...items);
@@ -47,10 +51,11 @@ class Element {
   byClass(cls) { return this.all().filter(el => el.className?.split(" ").includes(cls)); }
 }
 
-function pane() {
+function pane(technical = false) {
   const elements = new Map(), requests = [];
   const timers = [], listeners = {};
   for (const [, tag, id] of html.matchAll(/<(\w+)[^>]*?\bid="([^"]+)"/g)) elements.set(id, new Element(tag));
+  for (const [, id, key] of html.matchAll(/<\w+[^>]*?\bid="([^"]+)"[^>]*?data-i="([^"]+)"/g)) elements.get(id).dataset.i = key;
   const get = id => elements.get(id);
   const make = (tag, text) => Object.assign(new Element(tag, text), { document });
   const selection = {
@@ -65,6 +70,8 @@ function pane() {
     createElement: tag => make(tag), createElementNS: (_, tag) => make(tag),
     createTextNode: text => make("#text", text),
     querySelectorAll: query => query === ".output" ? get("events").byClass("output") :
+      query === "[data-i]" ? [...elements.values()].filter(el => el.dataset.i) :
+      query === "#events details" ? get("events").byTag("details") :
       query === "#events details[open]" ? get("events").byTag("details").filter(el => el.open) : [],
   };
   const window = {
@@ -73,20 +80,23 @@ function pane() {
     scrollBy(x, y) { this.scrollY += y; document.scrolls.push(["by", y]); },
     __ANTIGRAVITY_SIDECAR_CONFIG__: { token: "injected", conversationId: "chat1" },
   };
-  get("jobs").document = document;
+  for (const el of elements.values()) el.document = document;
   const location = { search: "?conversationId=chat3&token=query" };
+  const revoked = [];
   const api = vm.createContext({ window, document, location, navigator: { language: "zh-CN" },
+    URL: { createObjectURL: blob => "blob:local-" + blob.name, revokeObjectURL: url => revoked.push(url) },
     URLSearchParams, AbortController, setTimeout(fn, ms) { timers.push(ms); }, clearTimeout() {},
     Option: class extends Element { constructor(text, value) { super("option", text); this.value = value; } },
     fetch: (url, opts) => new Promise(resolve => {
       requests.push({ url, ...opts, body: JSON.parse(opts.body), async respond(data, ok = true) {
-        resolve({ ok, json: async () => data });
+        resolve({ ok, json: async () => data, blob: async () => data });
         await tick();
       } });
     }),
   });
   script.runInContext(api);
-  return { get, window, document, selection, location, requests, timers, listeners, events: get("events"), last: () => requests.at(-1),
+  if (technical) get("technical").onclick();
+  return { get, window, document, selection, location, requests, timers, listeners, revoked, events: get("events"), last: () => requests.at(-1),
     poll: () => vm.runInContext("poll()", api), state: () => vm.runInContext("({ selected, snapshot })", api) };
 }
 
@@ -104,7 +114,7 @@ async function refresh(h, data) {
 }
 
 test("safe Markdown applies to both prompt views, steering, reasoning and responses without parsing markup", async () => {
-  const h = pane();
+  const h = pane(true);
   const text = [
     "# **Title**", "## B", "### C", "#### D", "---", "> quoted `code`", "- one", "* two", "1. A", "2. B",
     "| a | b |", "| :--- | ---: |", "| **cell** | <img src=x onerror=alert(1)> |",
@@ -445,7 +455,7 @@ test("context is reread at every poll and stale requests cannot restore an old c
 });
 
 test("live labels distinguish public summaries and progress from the trailing completed answers", async () => {
-  const h = pane();
+  const h = pane(true);
   const events = [
     event(1, "prompt", "request"), message(2, "note", "commentary"),
     event(3, "reasoning", "short public summary"), message(4, "partial", "partial_answer"),
@@ -473,7 +483,7 @@ test("live labels distinguish public summaries and progress from the trailing co
 });
 
 test("a process needs a successful turn, an unambiguous trailing result and some work or a plan", async () => {
-  const h = pane(), prompt = event(1, "prompt", "task"), work = event(2, "commandExecution", "work");
+  const h = pane(true), prompt = event(1, "prompt", "task"), work = event(2, "commandExecution", "work");
   const final = message(3, "result", "final_answer");
   const plan = [{ step: "check", status: "completed" }];
   await h.last().respond(snapshot(finished([prompt, final])));
@@ -512,7 +522,7 @@ test("a process needs a successful turn, an unambiguous trailing result and some
 });
 
 test("duration and steering labels use the timer's clock, valid fallback seconds and both locales", async () => {
-  const h = pane();
+  const h = pane(true);
   await h.last().respond(snapshot(null));
   for (const [times, timer, zh, en] of [
     [{ started_at: 1000, finished_at: 329990, elapsed_seconds: 777 }, "05:28", "执行过程 · 用时 5 分 28 秒", "Worked for 5m 28s"],
@@ -532,7 +542,7 @@ test("duration and steering labels use the timer's clock, valid fallback seconds
 });
 
 test("the process replaces earlier entries, keeps steering in order and retains manual states only for this task", async () => {
-  const h = pane(), prompt = event(1, "prompt", "request");
+  const h = pane(true), prompt = event(1, "prompt", "request");
   const steps = [
     event(2, "commandExecution", "first"), event(3, "fileChange", "second.js"),
     event(4, "steer", "adjust"), ...Array.from({ length: 21 }, (_, i) => event(i + 5, "reasoning", "summary-" + i)),
@@ -574,7 +584,7 @@ test("the process replaces earlier entries, keeps steering in order and retains 
   assert(!processFold(h).open && processFold(h).byClass("step-fold")[0].open);
   processFold(h).open = true;
   await refresh(h, show({ ...task, job_id: "other" }));
-  assert(!processFold(h).open && !processFold(h).querySelector(".work-group").open);
+  assert(!processFold(h).open && processFold(h).querySelector(".work-group").open);
   processFold(h).open = true;
   h.window.__ANTIGRAVITY_SIDECAR_CONFIG__.conversationId = "other-chat";
   await refresh(h, show({ ...task, job_id: "other" }));
@@ -602,7 +612,7 @@ test("followers land at the final heading on completion in either order, without
 
 test("reading history, focusing a command or selecting text keeps the process open and the same row in view", async () => {
   for (const mode of ["history", "reverse", "focus", "selection", "outside"]) {
-    const h = pane(), flags = { live_order: mode === "reverse" ? "newest_first" : "chronological" };
+    const h = pane(true), flags = { live_order: mode === "reverse" ? "newest_first" : "chronological" };
     const events = [event(1, "commandExecution", "work"), event(2, "reasoning", "summary"),
       message(3, "answer", "final_answer")];
     await h.last().respond(snapshot(job("task", events), flags));
@@ -741,11 +751,220 @@ test("waiting badges and read-only question cards use plain text for questions a
     status: "answered", source, answer: "<img src=x> [answer](https://example.org)" }));
   await refresh(h, snapshot(job("task", [...answers, event(4, "question", "Later", { status: "auto_continued_timeout" }),
     event(5, "question", "Skip", { status: "skipped" })])));
-  for (const label of [...Object.values(roles), "超时未答自动放行", "已跳过", "<img src=x>", "https://example.org"]) {
+  for (const label of [...Object.values(roles), "等待 5 分钟未收到答复", "已跳过", "<img src=x>", "https://example.org"]) {
     assert(h.events.textContent.includes(label), label);
   }
   assert.equal(h.events.byClass("question-card").length, 5);
   for (const card of h.events.byClass("question-card")) {
     assert(card.children.every(child => ["div", "small"].includes(child.tag) && !child.children.length));
+  }
+});
+
+const view = (seq, name = "view-" + seq + ".png", available = true) =>
+  ({ type: "imageView", seq, at: new Date(2020, 3, 5, 15, 16, seq).getTime(), image_id: "photo-" + seq, basename: name, available });
+
+test("briefing is the default and binds actions, failures and thumbnails to the preceding update in either order", async () => {
+  const h = pane();
+  const events = [
+    event(1, "commandExecution", "setup"),
+    message(2, "first stage", "commentary"),
+    ...Array.from({ length: 11 }, (_, i) => event(3 + i, "commandExecution", "run-" + i, { exit_code: i === 5 ? 2 : 0 })),
+    event(14, "reasoning", "public summary"), event(15, "fileChange", "a.js\nb.js"), view(16),
+    message(17, "second stage", "commentary"), event(18, "commandExecution", "other"), view(19),
+    event(20, "steer", "check again"), event(21, "question", "Confirm?", { status: "running" }),
+  ];
+  const show = (rest = {}) => snapshot(job("brief", events), rest);
+  await h.last().respond(show());
+  assert.equal(h.get("brief").textContent, "简报模式");
+  assert.equal(h.get("technical").textContent, "技术明细");
+  assert.doesNotMatch(h.events.textContent, /过程说明|公开摘要|public summary/);
+  assert.equal(h.events.byClass("brief-work").length, 1);
+  assert.equal(h.events.byClass("brief-note").length, 2);
+  const [first, second] = h.events.byClass("brief-note");
+  assert.equal(first.byClass("work-group").length, 1);
+  assert.equal(first.byClass("step-fold").length, 12);
+  assert.match(first.byClass("work-chip")[0].textContent, /11 项命令· 1 项失败/);
+  assert.match(first.byClass("work-chip")[1].textContent, /1 项改动/);
+  assert.equal(first.byClass("has-failure").length, 1);
+  assert.equal(first.byClass("thumb")[0].dataset.anchor, "image:16");
+  assert.equal(second.byClass("thumb")[0].dataset.anchor, "image:19");
+  assert(!second.byClass("has-failure").length);
+  assert(!first.querySelector(".work-group").open);
+  first.querySelector(".work-group").open = true;
+  assert.match(first.textContent, /run-5.*退出码 2.*a\.js/s);
+  await refresh(h, show({ live_order: "newest_first", ui_language: "en" }));
+  const [later, earlier] = h.events.byClass("brief-note");
+  assert.match(later.textContent, /second stage.*1 command/);
+  assert.match(earlier.textContent, /first stage.*11 commands· 1 failed.*1 edit/);
+  assert(earlier.querySelector(".work-group").open);
+  h.get("technical").onclick();
+  assert.equal(h.get("technical")["aria-pressed"], "true");
+  assert.equal(h.get("brief")["aria-pressed"], "false");
+  assert.equal(h.get("technical").textContent, "Technical details");
+  assert.match(h.events.textContent, /Confirm.*check again.*public summary.*Progress note/s);
+  assert.equal(h.events.byClass("reasoning-summary").length, 1);
+  assert.equal(h.events.byClass("thumb").length, 2);
+  assert(h.events.byClass("step-fold").every(step => step.open));
+  assert(h.events.byClass("work-group").every(group => group.open));
+  h.get("brief").onclick();
+  assert.equal(h.get("brief").textContent, "Briefing");
+  assert(h.events.byClass("brief-note")[1].querySelector(".work-group").open);
+  assert.doesNotMatch(h.events.textContent, /Progress note|public summary/);
+  assert.equal(h.events.byClass("diff").length, 0);
+});
+
+test("gallery uses authenticated blobs, keyboard navigation, zoom and close with explicit focus restoration", async () => {
+  const h = pane(), el = h.get;
+  const events = [message(1, "summary", "commentary"), view(2, "图 1.png"), view(3, "<script>name.png")];
+  await h.last().respond(snapshot(job("a", events)));
+  assert(!el("galleryButton").hidden);
+  assert.equal(el("galleryLabel").textContent, "过程图片 (2)");
+  const fetches = h.requests.filter(r => r.url === "/api/image");
+  assert.equal(fetches.length, 2);
+  for (const [index, r] of fetches.entries()) {
+    assert.equal(r.method, "POST");
+    assert.equal(r.redirect, "error");
+    assert.equal(r.headers["X-Sidecar-Token"], "injected");
+    assert.deepEqual(r.body, { job_id: "a", image_id: "photo-" + (index + 2), conversation_id: "chat1" });
+    await r.respond({ type: "image/png", name: index });
+  }
+  const thumb = h.events.byClass("thumb")[1];
+  assert.equal(thumb.children[0].src, "blob:local-1");
+  thumb.onclick();
+  await tick();
+  assert(el("gallery").open);
+  assert.equal(el("imageName").textContent, "<script>name.png");
+  assert.equal(el("imageName").children.length, 0);
+  assert.equal(el("imageIndex").textContent, "2 / 2");
+  assert.match(el("viewedAt").textContent, /15:16:03/);
+  assert.equal(el("largeImage").src, "blob:local-1");
+  el("zoom").onclick();
+  assert.equal(el("stage").dataset.zoom, "true");
+  assert.equal(el("zoom").textContent, "适应窗口");
+  const key = async key => {
+    let prevented = false;
+    el("gallery").onkeydown({ key, preventDefault: () => { prevented = true; } });
+    assert(prevented);
+    await tick();
+  };
+  await key("ArrowLeft");
+  assert.equal(el("stage").dataset.zoom, "false");
+  assert.equal(el("imageIndex").textContent, "1 / 2");
+  await key("ArrowRight");
+  assert.equal(el("largeImage").src, "blob:local-1");
+  await key("Escape");
+  assert(!el("gallery").open);
+  assert.equal(h.document.activeElement, thumb);
+  el("galleryButton").onclick();
+  await tick();
+  assert.equal(el("largeImage").src, "blob:local-0");
+  assert.equal(h.requests.length, 3);
+  await refresh(h, snapshot(job("b")));
+  assert(!el("gallery").open && el("galleryButton").hidden);
+  assert.deepEqual(h.revoked.sort(), ["blob:local-0", "blob:local-1"]);
+  assert.equal(el("largeImage").src, undefined);
+});
+
+test("missing and invalid image responses degrade locally and a previous task cannot restore an image", async () => {
+  const h = pane(), el = h.get;
+  await h.last().respond(snapshot(job("a", [view(1), view(2), view(3, "old.png", false), view(4)]), {ui_language:"en"}));
+  const requests = h.requests.filter(r => r.url === "/api/image");
+  assert.equal(requests.length, 3);
+  await requests[0].respond({}, false);
+  await requests[1].respond({ type: "image/svg+xml", name: "injected" });
+  const thumbs = h.events.byClass("thumb");
+  for (const button of thumbs.slice(0, 3)) {
+    assert(button.children[0].hidden);
+    assert.match(button.textContent, /Image unavailable/);
+  }
+  assert.equal(el("galleryLabel").textContent, "Process images (4)");
+  el("galleryButton").onclick();
+  await tick();
+  assert.equal(el("imageStatus").textContent, "Image unavailable");
+  assert(el("zoom").disabled);
+  el("closeGallery").onclick();
+  h.window.__ANTIGRAVITY_SIDECAR_CONFIG__.conversationId = "changed";
+  h.poll();
+  assert(requests[2].signal.aborted);
+  await requests[2].respond({type:"image/png", name:"late"});
+  assert.equal(thumbs[3].children[0].src, undefined);
+  assert(el("galleryButton").hidden && !el("gallery").open);
+});
+
+test("progress heartbeats update the bar and quiet-command timer without rebuilding the selected text", async () => {
+  const h = pane(), el = h.get;
+  const progress = { percent: 41.75, confidence:"medium", sample_count: 12, phase_code:"editing",
+    estimated_total_seconds: 610, eta_range_seconds: [180, 421] };
+  const task = { ...job("timed", [message(1, "keep", "commentary")]), progress };
+  await h.last().respond(snapshot(task));
+  assert(!el("progress").hidden && el("galleryButton").hidden);
+  assert.equal(el("percent").textContent, "41%");
+  assert.equal(el("track")["aria-valuenow"], "41");
+  assert.equal(el("fill").style.width, "41.75%");
+  assert.equal(el("phaseText").textContent, "修改文件");
+  assert.match(el("eta").textContent, /预计收尾.*3–8 分钟/);
+  assert.match(el("eta").title, /可信度中等.*12/);
+  const old = h.events.children[0];
+  const wait = { ...progress, percent: 42, phase_code:"waiting_command", waiting_command_seconds:92, eta_range_seconds:null };
+  await refresh(h, { unchanged:true, progress:wait });
+  assert.equal(h.events.children[0], old);
+  assert.equal(el("phaseText").textContent, "等待命令返回");
+  assert.equal(el("eta").textContent, "已等待 01:32");
+  assert.equal(el("progress").dataset.phase, "waiting_command");
+  await refresh(h, snapshot({ ...task, progress:wait }, {ui_language:"en"}));
+  assert.equal(el("phaseText").textContent, "Waiting for command");
+  assert.equal(el("eta").textContent, "Waiting time 01:32");
+  await refresh(h, { unchanged:true, progress:{...progress, phase_code:"reworking"} });
+  assert.equal(el("phaseText").textContent, "Revising");
+  assert.match(el("eta").textContent, /Estimated finish in 3–8 min/);
+  await refresh(h, {unchanged:true,progress:{...progress,phase_code:"waiting_input"}});
+  assert(el("eta").hidden);
+  await refresh(h, snapshot({ ...task, status:"completed",progress:{...progress,percent:100,phase_code:"finished"} }));
+  assert.equal(el("track")["aria-valuenow"], "100");
+  assert(el("eta").hidden);
+  await refresh(h, snapshot(job("legacy")));
+  assert(el("progress").hidden);
+});
+
+test("the image and progress UI has complete local labels, a restrictive CSP and reduced-motion styles", () => {
+  const policy = html.match(/Content-Security-Policy" content="([^"]+)"/)[1];
+  assert.match(policy, /default-src 'none'; connect-src 'self'; img-src 'self' data: blob:;/);
+  assert.doesNotMatch(policy, /https?:|\*|file:/);
+  assert.doesNotMatch(html, /innerHTML|insertAdjacentHTML|src\s*=\s*["'](?:https?:|file:)|@import/i);
+  assert.match(html, /prefers-reduced-motion: reduce/);
+  assert.match(html, /prefers-color-scheme: dark/);
+  const words = vm.runInNewContext("(" + html.match(/const words = (\{[\s\S]*?\n\});/)[1] + ")");
+  const keys = [...html.matchAll(/(?:data-i="|tr\(")(\w+)"/g)].map(m => m[1]);
+  for (const key of [...keys,"starting","exploring","planning","editingPhase","verifying","reworking",
+    "waiting_command","waiting_input","finalizing","imageView","zoom","fit","unavailable","technical","brief"]) {
+    assert(Object.hasOwn(words, key), key);
+  }
+  for (const [key, text] of Object.entries(words)) {
+    assert.equal(text.length, 2);
+    assert.match(text[0], /[a-z]/i, key);
+    assert.match(text[1], /\p{Script=Han}/u, key);
+  }
+});
+
+test("an automatic follow never switches tasks under a selection, history reader or open gallery", async () => {
+  for (const mode of ["selection","history","gallery"]) {
+    const h = pane();
+    const old = {...job("old",[message(1,"keep reading","commentary"),view(2,"photo.png",false)]),
+      current_conversation:true, started_at:1};
+    const next = {...job("latest"),current_conversation:true,started_at:2};
+    const jobs=[next,old];
+    await h.last().respond(snapshot(old));
+    if(mode==="selection") h.selection.isCollapsed=false;
+    if(mode==="history") h.window.scrollY=400;
+    if(mode==="gallery") h.get("galleryButton").onclick();
+    h.poll();
+    await h.last().respond(snapshot(next,{jobs}));
+    assert.equal(h.last().body.job_id,"old");
+    await h.last().respond(snapshot(old,{jobs}));
+    assert.equal(h.state().snapshot.job.job_id,"old");
+    assert.equal(h.state().selected,"old");
+    assert(!h.get("followHint").hidden);
+    assert.equal(h.get("followText").textContent,"有新任务运行中");
+    if(mode==="gallery") assert(h.get("gallery").open);
   }
 });

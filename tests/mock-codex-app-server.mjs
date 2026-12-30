@@ -143,6 +143,13 @@ function serve() {
       if (prompt.includes("[withdraw]")) withdraw(3);
     }
     reply({ turn, reviewThreadId: active.review ? active.threadId : undefined });
+    if (prompt.includes("[image-view]")) {
+      const item = { id: "image-1", type: "imageView", path: env.MOCK_VIEW_IMAGE };
+      activity("item/completed", { turnId: "different", item: { ...item, id: "other-turn" } });
+      activity("item/completed", { threadId: "different", item: { ...item, id: "other-thread" } });
+      activity("item/started", { item });
+      activity("item/completed", { item: { ...item, type: "ImageView" } });
+    }
     if (prompt.includes("[trace]")) {
       const reasoning = { id: "r", type: "reasoning" };
       activity("item/started", { item: reasoning });

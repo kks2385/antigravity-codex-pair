@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { randomUUID } from "node:crypto";
 import * as sdk from "sidecar_sdk";
 import { liveSidecarFile, readJson, updateJsonFile } from "../../scripts/lib/common.mjs";
-import { readLiveDiff, readLiveSnapshot } from "../../scripts/lib/live-trace.mjs";
+import { readLiveDiff, readLiveImage, readLiveSnapshot } from "../../scripts/lib/live-trace.mjs";
 
 const app = new sdk.SidecarApp();
 const instance_id = randomUUID();
@@ -17,16 +17,25 @@ function liveApi(route, handler) {
     if (!process.env.ANTIGRAVITY_SIDECAR_UI_TOKEN) {
       return { status: 401, contentType: "application/json", body: '{"error":"unauthorized"}' };
     }
-    const { job_id: jobId, etag, snapshot, conversationId: hostId = app.config?.conversationId || undefined,
-      conversation_id: conversationId = hostId } = data;
-    return handler({ jobId, conversationId, etag, snapshot });
+    const hostId = app.config?.conversationId || undefined;
+    const { job_id: jobId, image_id: imageId, etag, snapshot,
+      conversation_id: conversationId = data?.conversationId ?? hostId } = data ?? {};
+    // A caller may browse the text of older tasks. A request body cannot
+    // override a conversation binding supplied by the host for image access.
+    const includeImages = !hostId || conversationId === hostId;
+    return handler({ jobId, imageId, conversationId, includeImages, etag, snapshot });
   }, "POST");
 }
-liveApi("/api/live", ({ jobId, conversationId, etag }) => {
-  const snapshot = readLiveSnapshot({ jobId, conversationId });
-  return etag === snapshot.etag ? { unchanged: true, etag } : snapshot;
+liveApi("/api/live", ({ jobId, conversationId, includeImages, etag }) => {
+  const snapshot = readLiveSnapshot({ jobId, conversationId, includeImages });
+  return etag === snapshot.etag ? { unchanged: true, etag, progress: snapshot.job?.progress } : snapshot;
 });
 liveApi("/api/live/diff", readLiveDiff);
+liveApi("/api/image", options => {
+  const image = options.includeImages && readLiveImage(options);
+  if (!image) return { status: 404, contentType: "application/json", body: '{"error":"not_found"}' };
+  return { ...image, headers: { "Cache-Control": "private, max-age=60", "X-Content-Type-Options": "nosniff" } };
+});
 
 let registered = false, stopping = false;
 function unregister() {

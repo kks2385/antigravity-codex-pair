@@ -4,6 +4,8 @@ import path from "node:path";
 import { createHash } from "node:crypto";
 import { interfacePreferences, isPidAlive, pluginData, pluginName as draftOwner, preferencesFile, readJson, removeFile, updateJsonFile } from "./common.mjs";
 import { desktopDataDir } from "./reverse-transcript.mjs";
+import { createProgressTracker, estimateProgress, progressProfile, progressSample, readProgressStats, saveProgressSample } from "./progress-estimator.mjs";
+import { forgetImageMap, imageFromView, readMappedImage, saveImageMap, validImageId } from "./live-images.mjs";
 
 const lifetime = 3 * 24 * 60 * 60_000;
 const maxTraces = 20;
@@ -76,9 +78,15 @@ function redact(text, hidden = [], cwd) {
   }
   return text.split(/(https?:\/\/[^\s"'<>\\，。；]+)/i).map((segment, i) => {
     if (i % 2) return segment;
+    segment = segment.replace(/\bfile:\/\/[^\s"'<>，。；]+/gi, "[path]");
     if (cwd && cwd.length > 1) segment = segment.replaceAll(cwd, ".");
     return segment.replace(quotedPath, "[path]").replace(windowsPath, "[path]").replace(unixPath, "[path]");
   }).join("");
+}
+
+function imageName(name, clean = redact) {
+  const basename = typeof name === "string" ? path.win32.basename(name) : "";
+  return prefix(clean(basename).replace(/[\x00-\x1f\x7f\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, ""), 160);
 }
 
 function secrets(privateValues) {
@@ -141,7 +149,8 @@ function traces(dir) {
         if (row?.job_id !== id) continue;
         const { job_id, thread_id, conversation_id, title, mode, status, phase, owner_pid, ephemeral,
           started_at, finished_at, updated_at, cwd_name, draft_id } = row;
-        cached = { stat, summary: { job_id, thread_id, conversation_id, title, mode, status, phase, owner_pid, ephemeral,
+        const progress = cached?.summary.started_at === started_at ? cached?.progress : undefined;
+        cached = { stat, progress, summary: { job_id, thread_id, conversation_id, title, mode, status, phase, owner_pid, ephemeral,
           started_at, finished_at, updated_at, cwd_name, draft_id } };
         summaries.set(file, cached);
       }
@@ -181,8 +190,9 @@ function retainedRows(pluginDataDir, discard) {
     feed.delete(trace.job_id);
     if (!row || excluded(trace)) return trace;
     const status = !active(row) || trace.status === "starting" ? row.status : trace.status;
+    const phase = active(row) && trace.phase === "finalizing" ? trace.phase : row.phase ?? trace.phase;
     return { ...trace, status, ephemeral: row.ephemeral, thread_id: trace.thread_id || row.thread_id,
-      title: trace.title || row.title, phase: row.phase ?? trace.phase, elapsed_seconds: row.elapsed_seconds };
+      title: trace.title || row.title, phase, elapsed_seconds: row.elapsed_seconds };
   });
   let finished = 0;
   for (const row of candidates.sort((a, b) => endedAt(b) - endedAt(a) || recentFirst(a, b))) {
@@ -203,16 +213,33 @@ function retainedRows(pluginDataDir, discard) {
 }
 
 export function pruneLiveTraces(pluginDataDir = pluginData) {
-  retainedRows(pluginDataDir, file => {
-    try { removeFile(file); }
+  const retained = retainedRows(pluginDataDir, file => {
+    try {
+      removeFile(file);
+      forgetImageMap(pluginDataDir, path.basename(file, ".json"));
+    }
     catch { /* Another bridge may be writing. Retry on the next cleanup. */ }
   });
+  // Repair an interrupted two-file write, without touching a new registration
+  // that is still waiting for its first public trace.
+  const maps = path.join(pluginDataDir, "live-images");
+  for (const entry of entries(maps)) {
+    if (!entry.isFile() || !entry.name.endsWith(".json")) continue;
+    const id = entry.name.slice(0, -5);
+    if (!validId(id) || retained.has(id)) continue;
+    try {
+      if (Date.now() - fs.lstatSync(path.join(maps, entry.name)).mtimeMs >= lifetime) forgetImageMap(pluginDataDir, id);
+    } catch { /* A concurrent writer may have revoked the index. */ }
+  }
 }
 
 export function forgetThreadTraces(threadId, pluginDataDir = pluginData) {
   const dir = path.join(pluginDataDir, "live");
   for (const row of traces(dir)) {
-    if (row.thread_id === threadId) removeFile(path.join(dir, row.job_id + ".json"));
+    if (row.thread_id === threadId) {
+      removeFile(path.join(dir, row.job_id + ".json"));
+      forgetImageMap(pluginDataDir, row.job_id);
+    }
   }
 }
 
@@ -242,7 +269,7 @@ function outputTail(e, clean) {
   return Array.from(clean(raw)).slice(-maxText).join("");
 }
 
-export function createLiveTrace({ pluginDataDir = pluginData, jobId, mode, title, cwd, prompt,
+export function createLiveTrace({ pluginDataDir = pluginData, jobId, mode, title, cwd, prompt, effort, serviceTier,
   startedAt = Date.now(), privateValues = [], conversationId, ephemeral = false, deferWrite = false }) {
   if (!validId(jobId)) throw new Error("Invalid live job ID.");
   const file = path.join(pluginDataDir, "live", jobId + ".json");
@@ -250,8 +277,17 @@ export function createLiveTrace({ pluginDataDir = pluginData, jobId, mode, title
   const { hidden, protect } = secrets(privateValues);
   const clean = value => typeof value === "string" ? redact(value, hidden, cwd) : "";
   const events = new Map(), files = new Set();
+  let imagesDirty = false;
   const state = { job_id: jobId, owner_pid: process.pid, mode, status: "starting",
     started_at: startedAt, plan: [], omitted_events: 0 };
+  const tracker = createProgressTracker(startedAt);
+  const samples = ephemeral ? [] : readProgressStats(pluginDataDir);
+  let profile = progressProfile({ mode, cwd, effort, service_tier: serviceTier }), previous;
+  function progress(phase = state.phase, now = Date.now()) {
+    if (ephemeral) return;
+    return previous = estimateProgress({ profile, samples, signals: tracker.state, status: state.status,
+      phase, previous, elapsed_seconds: ((state.finished_at ?? now) - startedAt) / 1000 });
+  }
   if (validConvId(conversationId)) state.conversation_id = conversationId;
   let timer, lastWrite = 0, nextCleanup = 0, seq = 0, bytes = 0;
 
@@ -276,7 +312,16 @@ export function createLiveTrace({ pluginDataDir = pluginData, jobId, mode, title
     lastWrite = Date.now();
     try {
       const visible = [], replies = new Map();
+      if (imagesDirty) {
+        const images = [...events.values()].filter(e => e.image).map(e => e.image);
+        imagesDirty = !saveImageMap(pluginDataDir, jobId, images);
+      }
       for (const e of events.values()) {
+        if (e.image) {
+          visible.push({ type: "imageView", seq: e.seq, at: e.at, image_id: e.image.image_id,
+            basename: imageName(e.image.file, clean), available: !imagesDirty });
+          continue;
+        }
         let key;
         if (e.type === "agentMessage") {
           key = e.truncated ? e.fullKey ?? e.seq : e.text.trim();
@@ -302,6 +347,8 @@ export function createLiveTrace({ pluginDataDir = pluginData, jobId, mode, title
       }
       updateJsonFile(file, () => ({
         ...state, updated_at: lastWrite, title: prefix(clean(title), 120),
+        progress: progress(state.phase, lastWrite),
+        progress_input: active(state) ? { profile, signals: tracker.state } : undefined,
         cwd_name: clean(sourceName), files: [...files], events: visible,
       }));
       if (lastWrite >= nextCleanup || !active(state)) {
@@ -424,7 +471,7 @@ export function createLiveTrace({ pluginDataDir = pluginData, jobId, mode, title
       let victim, priority = Infinity;
       for (const item of events.values()) {
         if (item.status === "running" || item.type === "prompt" || protectedReply(item)) continue;
-        const rank = item.type !== "agentMessage" && item.type !== "steer" ? 0 :
+        const rank = item.image ? 2 : item.type !== "agentMessage" && item.type !== "steer" ? 0 :
           ["commentary", "partial_answer"].includes(item.phase) ? 1 : 2;
         if (rank < priority) { priority = rank; victim = item; }
         if (!rank) break;
@@ -446,6 +493,7 @@ export function createLiveTrace({ pluginDataDir = pluginData, jobId, mode, title
         }
       }
       events.delete(victim.id);
+      if (victim.image) imagesDirty = true;
       bytes -= victim.bytes;
       state.event_limit_reached ||= count > eventLimit;
       count--;
@@ -454,6 +502,7 @@ export function createLiveTrace({ pluginDataDir = pluginData, jobId, mode, title
   }
   function record(method, params) {
     if (!active(state)) return;
+    if (!ephemeral) tracker.observe(method, params);
     if (method === "turn/plan/updated" && Array.isArray(params.plan)) {
       const plan = params.plan.slice(0, 20).map(item => ({
         step: prefix(clean(item?.step), maxText),
@@ -486,6 +535,26 @@ export function createLiveTrace({ pluginDataDir = pluginData, jobId, mode, title
     }
     const item = displayAsyncQuestion(params.item);
     const done = method === "item/completed";
+    if ((done || method === "item/started") && (item?.type === "imageView" || item?.type === "ImageView")) {
+      if (typeof item.id !== "string" || !item.id) return;
+      const prior = events.get(item.id);
+      if (prior && !prior.image) return;
+      const failed = ["failed", "rejected", "declined", "cancelled", "interrupted"].includes(item.status);
+      const image = !failed && imageFromView(jobId, item, cwd);
+      if (!image || (prior && prior.image.image_id !== image.image_id)) {
+        if (!prior || !done || (!failed && item.path == null)) return;
+        events.delete(item.id);
+        bytes -= prior.bytes;
+      } else {
+        if (prior) return;
+        const e = event(item.id, "imageView");
+        e.image = image;
+        e.status = "completed";
+        bound(e);
+      }
+      imagesDirty = true;
+      return schedule();
+    }
     if ((!done && method !== "item/started") || !types.has(item?.type)) return;
     const review = item.type === "exitedReviewMode";
     if (review && (typeof item.review !== "string" || !item.review.trim())) return;
@@ -551,6 +620,10 @@ export function createLiveTrace({ pluginDataDir = pluginData, jobId, mode, title
   if (!deferWrite) flush();
   return {
     record,
+    progress,
+    settings({ effort, serviceTier }) {
+      profile = progressProfile({ ...profile, effort: effort ?? profile.effort, service_tier: serviceTier ?? profile.service_tier });
+    },
     protect(value) {
       protect(value);
       // Unconfirmed steering can mark text private after a command finished.
@@ -564,15 +637,22 @@ export function createLiveTrace({ pluginDataDir = pluginData, jobId, mode, title
       clearTimeout(timer);
       events.clear();
       hidden.clear();
+      forgetImageMap(pluginDataDir, jobId);
       try { removeFile(file); } catch { /* Expiry still applies if the file is busy. */ }
     },
-    start({ workdir, draftId, name, threadId }) {
+    start({ workdir, draftId, name, threadId, projectDir }) {
       cwd = workdir || cwd;
+      profile = progressProfile({ ...profile, cwd: projectDir || cwd });
       if (!sourceName && workdir) sourceName = path.win32.basename(workdir);
       title ||= name;
       if (validId(draftId)) state.draft_id = draftId;
       if (typeof threadId === "string" && threadId) state.thread_id = threadId;
       state.status = "running";
+      schedule();
+    },
+    finalizing() {
+      if (!active(state) || ephemeral) return;
+      state.phase = "finalizing";
       schedule();
     },
     question(sequence, questions, status, entries, waiting) {
@@ -600,6 +680,7 @@ export function createLiveTrace({ pluginDataDir = pluginData, jobId, mode, title
       schedule();
     },
     finish(status, usage, exact, name) {
+      if (!active(state)) return;
       title = name || title;
       state.status = status;
       state.phase = "finished";
@@ -615,6 +696,10 @@ export function createLiveTrace({ pluginDataDir = pluginData, jobId, mode, title
         state.usage_exact = exact;
       }
       flush();
+      if (!ephemeral && status === "completed") {
+        saveProgressSample(pluginDataDir, progressSample(profile, tracker.state,
+          (state.finished_at - startedAt) / 1000, state.finished_at));
+      }
       hidden.clear();
       events.clear();
     },
@@ -827,6 +912,39 @@ function conversationJobIds(id, rows, appDataDir) {
   return new Set(cached?.matched);
 }
 
+// Re-estimate even when the writer is silent. The cache is bounded by the
+// retained trace list, and is discarded on revocation or a different launch.
+function liveProgress(dir, job, trace) {
+  if (!active(job) && trace.progress && job.status === trace.status) return trace.progress;
+  if (!Number.isFinite(job.started_at)) return;
+  const entry = summaries.get(path.join(dir, "live", job.job_id + ".json"));
+  const previous = entry?.progress?.percent > (trace.progress?.percent ?? 0) ? entry.progress : trace.progress;
+  const result = estimateProgress({
+    profile: trace.progress_input?.profile ?? { mode: job.mode }, signals: trace.progress_input?.signals ?? {},
+    samples: active(job) ? readProgressStats(dir).filter(r => r.finished_at <= job.started_at) : [],
+    phase: job.phase, status: job.status, previous,
+    elapsed_seconds: active(job) ? Math.floor((Date.now() - job.started_at) / 1000) :
+      job.elapsed_seconds ?? (job.finished_at - job.started_at) / 1000,
+  });
+  if (entry) entry.progress = result;
+  return result;
+}
+
+// Rebuild the public image fields even for a stale or partially migrated
+// trace. The private locator is never an event or a browser attribute.
+function publicEvents(events, showImages) {
+  const visible = [];
+  if (!Array.isArray(events)) return visible;
+  for (const e of events) {
+    if (typeof e?.type !== "string") continue;
+    if (e.type !== "imageView" && e.type !== "ImageView") { visible.push(e); continue; }
+    if (!showImages || !validImageId(e.image_id) || !Number.isSafeInteger(e.seq) || !Number.isFinite(e.at)) continue;
+    visible.push({ type: "imageView", seq: e.seq, at: e.at, image_id: e.image_id,
+      basename: imageName(e.basename), available: e.available === true });
+  }
+  return visible;
+}
+
 export function readLiveSnapshot(options = {}) {
   const { pluginDataDir = pluginData, jobId, conversationId, appDataDir } = options;
   const prefs = interfacePreferences(readRecord(preferencesFile(options.pluginDataDir))?.advanced);
@@ -862,11 +980,15 @@ export function readLiveSnapshot(options = {}) {
     (scoped ? jobs.find(row => row.current_conversation) : jobs[0]);
   const trace = selected && traceBody(path.join(pluginDataDir, "live"), selected.job_id) || {};
   const job = selected ? { ...selected, plan: trace.plan ?? [], files: trace.files ?? [],
-    events: trace.events ?? [], omitted_events: trace.omitted_events ?? 0, event_limit_reached: trace.event_limit_reached,
+    events: publicEvents(trace.events, options.includeImages !== false && selected.current_conversation !== false),
+    omitted_events: trace.omitted_events ?? 0, event_limit_reached: trace.event_limit_reached,
     usage: trace.usage, usage_exact: trace.usage_exact } : null;
   const draft = readDraft(pluginDataDir, job?.draft_id);
   const snapshot = { ...prefs, jobs, job, draft };
+  // The heartbeat travels separately on an etag hit. Do not resend a large
+  // transcript just because the elapsed clock or the survival curve changed.
   const etag = createHash("sha256").update(JSON.stringify(snapshot)).digest("base64url").slice(0, 16);
+  if (job) job.progress = liveProgress(pluginDataDir, job, trace);
   return { ...snapshot, etag };
 }
 
@@ -877,4 +999,16 @@ export function readLiveDiff({ pluginDataDir = pluginData, jobId, snapshot, conv
   const draft = readDraft(pluginDataDir, trace.draft_id, true);
   if (!draft?.has_diff || (snapshot !== undefined && draft.snapshot !== snapshot)) return null;
   return { snapshot: draft.snapshot, diff: draft.diff, truncated: draft.truncated };
+}
+
+export function readLiveImage({ pluginDataDir = pluginData, jobId, imageId, conversationId, appDataDir }) {
+  if (!validId(jobId) || !validImageId(imageId) || (conversationId !== undefined && !validConvId(conversationId))) return null;
+  const rows = retainedRows(pluginDataDir), row = rows.get(jobId);
+  if (!row) return null;
+  if (conversationId !== undefined && row.conversation_id !== conversationId &&
+      (row.conversation_id || !conversationJobIds(conversationId, rows, appDataDir).has(jobId))) return null;
+  const trace = traceBody(path.join(pluginDataDir, "live"), jobId);
+  if (!Array.isArray(trace?.events) || !trace.events.some(e => e?.type === "imageView" &&
+      e.available === true && e.image_id === imageId)) return null;
+  return readMappedImage(pluginDataDir, jobId, imageId) ?? null;
 }
