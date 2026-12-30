@@ -5,7 +5,7 @@
 [![CI](https://img.shields.io/github/actions/workflow/status/kks2385/antigravity-codex-pair/ci.yml?branch=main&label=CI)](https://github.com/kks2385/antigravity-codex-pair/actions/workflows/ci.yml)
 [![License: MITNC-1.0](https://img.shields.io/badge/License-MITNC--1.0-red.svg)](LICENSE)
 
-[简体中文](README.md) · [Recommended Workflow](examples/pm-codex-workflow.md) · [Install](#install-or-upgrade) · [Everyday Use](#everyday-use) · [Technical Reference](#advanced--technical-reference) · [Releases](https://github.com/kks2385/antigravity-codex-pair/releases) · [Changelog](CHANGELOG.md)
+[简体中文](README.md) · [Recommended Workflow](examples/pm-codex-workflow.md) · [Install](#install-or-upgrade) · [Everyday Use](#everyday-use) · [Technical Reference](#advanced--technical-reference) · [Releases](https://github.com/kks2385/antigravity-codex-pair/releases) · [Changelog](CHANGELOG.en.md)
 
 > **Codex Pair** (`codex-pair` · v2.5.0) lets Antigravity and Codex work together directly. Hand off tasks from Antigravity to Codex, pick models and reasoning effort per task, follow live progress without switching apps, and steer or answer questions mid-run—or start and continue Antigravity Desktop conversations from Codex.
 
@@ -110,7 +110,7 @@ To choose a version or install offline, save the script locally and pass options
 3. Disable the old plugin, install v2.5.0 using either method above, enable `codex-pair`, reload Antigravity, and check your preferences in the new console.
 4. To restore reverse access, run `node scripts/codex-app-mcp.mjs --enable-reverse` in the new `codex-pair` directory, confirm **Codex Reverse Bridge** is active in Antigravity, and reload Codex.
 
-**Upgrading from `antigravity-codex-bridge` v2.1.x, `codex-app-bridge` v2.0.0, or v1.0.0**: Apply or save pending drafts and run `--disable-reverse` in the old directory if enabled, disable the old plugin, then install and enable `codex-pair` and re-enable reverse access if needed. From v1.0.0, existing workflow choices are preserved with v2 defaults, but note three protocol changes: only `codex_app_wait` runs in the background, cancellation moved to `codex_app_control(action="cancel")`, and writer-lock conflicts prompt before forking by default (current Desktop link timing follows the [technical reference](#advanced--technical-reference) below; see [CHANGELOG.md](CHANGELOG.md) for historical notes).
+**Upgrading from `antigravity-codex-bridge` v2.1.x, `codex-app-bridge` v2.0.0, or v1.0.0**: Apply or save pending drafts and run `--disable-reverse` in the old directory if enabled, disable the old plugin, then install and enable `codex-pair` and re-enable reverse access if needed. From v1.0.0, existing workflow choices are preserved with v2 defaults, but note three protocol changes: only `codex_app_wait` runs in the background, cancellation moved to `codex_app_control(action="cancel")`, and writer-lock conflicts prompt before forking by default (current Desktop link timing follows the [technical reference](#advanced--technical-reference) below; see [CHANGELOG.en.md](CHANGELOG.en.md) for historical notes).
 
 </details>
 
@@ -351,5 +351,6 @@ node scripts/pack-release.mjs --check
 - Add `--dry-run` to verify the ZIP in memory without writing an archive. For offline installer tests, set `CODEX_PAIR_RELEASES_API` to a local releases endpoint (the installer appends `/latest` or `/tags/<version>`).
 - **Release check**: Re-reads `dist/codex-pair-2.5.0.zip` to verify every runtime file in the release manifest, decompression, CRC32, JSON manifests, README image links, and privacy constraints (excluding tests, install/build/patrol scripts, CI, and local state).
 - **Scheduled model catalog checks**: A GitHub Actions workflow checks four public Antigravity sources every Monday and Thursday at 02:17 UTC (plus manual runs) and maintains a single marked review issue. Maintainers review changes, update `catalog/reverse-models.json`, and increment `revision`. Run `node scripts/check-reverse-models.mjs` locally for a read-only report.
+- **Release & changelog convention**: Follow [docs/RELEASING.md](docs/RELEASING.md) for releases and changelog updates—GitHub Releases use symmetric bilingual notes (Simplified Chinese first, English second) submitted via `--notes-file`, and repository history is maintained in parallel across [CHANGELOG.md](CHANGELOG.md) (Simplified Chinese) and [CHANGELOG.en.md](CHANGELOG.en.md) (English).
 
-See also: [Recommended workflow](examples/pm-codex-workflow.md) · [简体中文 README](README.md) · [Agent usage rules](rules/AGENTS.md)
+See also: [Recommended workflow](examples/pm-codex-workflow.md) · [简体中文 README](README.md) · [Release & changelog guide](docs/RELEASING.md) · [Agent usage rules](rules/AGENTS.md)

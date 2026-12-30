@@ -351,5 +351,6 @@ node scripts/pack-release.mjs --check
 - 在打包命令后加 `--dry-run` 可仅在内存中校验，不写入压缩包。离线测试安装脚本时可将 `CODEX_PAIR_RELEASES_API` 指向本地模拟服务地址（脚本会追加 `/latest` 或 `/tags/<版本标签>`）。
 - **发行包校验**：重新读取 `dist/codex-pair-2.5.0.zip`，按打包清单核对运行时文件、解压内容、CRC32、JSON 清单、README 图片链接与隐私规则（自动排除测试、安装、巡检、打包脚本、CI 与本地状态）。
 - **模型目录定期巡检**：仓库内置 GitHub Actions 工作流于每周一、周四 UTC 02:17（北京时间 10:17）自动巡检四个官方公开数据源（支持手动触发），有变化时维护同一条带固定标记的审核 Issue，由维护者核对更新 `catalog/reverse-models.json` 并递增 `revision`。本地可执行 `node scripts/check-reverse-models.mjs` 查看只读巡检报告。
+- **发版与更新日志规范**：发版或修改更新日志须遵循 [docs/RELEASING.md](docs/RELEASING.md)——GitHub Releases 固定采用“简体中文在前、English 在后”的对称双语模板并通过 `--notes-file` 提交，仓库内同步维护 [CHANGELOG.md](CHANGELOG.md)（简体中文）与 [CHANGELOG.en.md](CHANGELOG.en.md)（English）。
 
-另见：[Antigravity × Codex 推荐协作方式](examples/pm-codex-workflow.zh-CN.md) · [English README](README.en.md) · [代理内置规则](rules/AGENTS.md)
+另见：[Antigravity × Codex 推荐协作方式](examples/pm-codex-workflow.zh-CN.md) · [English README](README.en.md) · [发版与更新日志规范](docs/RELEASING.md) · [代理内置规则](rules/AGENTS.md)

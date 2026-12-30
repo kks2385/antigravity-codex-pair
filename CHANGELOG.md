@@ -1,209 +1,213 @@
-# Changelog
+# 更新日志
 
-All notable changes to **Codex Pair** (`codex-pair`) are documented in this file.
+[English](CHANGELOG.en.md) · [简体中文说明](README.md) · [发版与更新日志规范](docs/RELEASING.md)
+
+本文件记录 **Codex Pair**（`codex-pair`）的所有重要变更。
 
 ## [2.5.0] - 2026-12-30
 
-### Added
+### 新增
 
-- **Optional post-turn session hold and Desktop handoff (`advanced.keep_session_after_turn`)**: Keep the latest eligible finished Codex session open for `5m`, `10m`, `15m`, or `30m` (default `off`) so you can inspect results read-only in Codex Desktop without taking the writer lock away from Antigravity. Includes idle/safety qualification checks before retaining, automatic handoff when resuming a held thread for a follow-up or review, confirming a revert, or applying or discarding a related draft, cross-window lock and auto-fork/archive protection (`held_by_other_window`), **Release to Codex App** and **Release & open in Codex** console actions, and `codex_app_control(action="release_session", thread_id=..., hold_id=...)`.
-- **Optional continuation project verification (`expected_project_id`)**: Direct MCP callers can pass a thread's server `project_id` from a previous successful structured result to `codex_app_continue` to verify project assignment before handing off a held session, resuming, or forking, and again before sending the prompt (contributed by `@sslkl` in [#2](https://github.com/kks2385/antigravity-codex-pair/pull/2), refined with preflight `thread/read` verification, whitespace normalization, failure text alignment, and unsubmitted Live trace cleanup).
+- **可选任务完成后保留会话与桌面端交还（`advanced.keep_session_after_turn`）**：支持在最新一条符合条件的 Codex 任务完成后将连接保持 `5m`、`10m`、`15m` 或 `30m`（默认 `off`），便于在 Codex 桌面端只读查看结果而不抢走 Antigravity 的写入锁。包含保留前的空闲与安全资格核查；在恢复保留线程续聊、发起审查、确认撤回或应用/丢弃关联草稿时自动交还；提供跨窗口锁与防自动分叉/归档保护（`held_by_other_window`）、控制台**交还给 Codex 桌面端**与**交还并在 Codex 中打开**按钮，以及 `codex_app_control(action="release_session", thread_id=..., hold_id=...)`。
+- **可选续聊项目归属核对（`expected_project_id`）**：直接调用 MCP 时，可将此前同一线程成功回执中的服务端 `project_id` 传入 `codex_app_continue`，在交还保留会话、恢复或分叉前先核对原线程项目归属，并在发送提示词前再次核对目标线程（由 `@sslkl` 在 [#2](https://github.com/kks2385/antigravity-codex-pair/pull/2) 贡献，进一步完善了前置 `thread/read` 核验、空白规范化、失败提示对齐与未提交 Live 轨迹清理）。
 
-### Changed
+### 变更
 
-- **Documentation overhaul & Simplified Chinese default homepage**: Made Simplified Chinese the default repository homepage (`README.md`) and moved English to `README.en.md` (replacing `README.zh-CN.md`). Reordered core capabilities around bidirectional collaboration, in-Antigravity live progress, per-task tier selection, project matching, and optional mid-turn question handoff; highlighted the Antigravity + Codex iterative debate and defensive execution workflow; folded legacy migration instructions; and separated everyday usage from the advanced MCP technical reference. Updated `examples/pm-codex-workflow.zh-CN.md` and `examples/pm-codex-workflow.md` accordingly.
+- **文档改版与简体中文默认首页**：将仓库默认首页（`README.md`）切换为简体中文，英文文档迁至 `README.en.md`（替代 `README.zh-CN.md`）。围绕双向协作、Antigravity 内实时进度、按任务选型、项目匹配与可选中途提问重排核心能力；突出 Antigravity + Codex 反复争辩与严谨兜底的协作方式；折叠旧版迁移步骤；将日常使用与进阶 MCP 技术参考分层；同步更新 `examples/pm-codex-workflow.zh-CN.md`、`examples/pm-codex-workflow.md` 以及 v2.5.0 双语 4K 控制台与 Codex Live 截图（`docs/media/console-live-zh.png`、`docs/media/console-live-en.png`）。
 
 ## [2.4.0] - 2026-12-26
 
-### Added
+### 新增
 
-- Codex can ask questions during a turn. The console offers four policies under `advanced.question_policy`. Pending groups wake the current waiter and accept an answer or a skip through `codex_app_control`. The read-only Live pane shows redacted questions, responses and their sources. The bridge skips entire groups marked secret and disables questions for native review.
-- Each unanswered group expires after five minutes. Codex receives an empty answer and can continue. Unclaimed completed or failed results from these jobs remain available for 12 hours in the original bridge process, until collected by `codex_app_wait`.
-- New persistent tasks and new review threads check the local project registry before launch. The default aligns a subdirectory to its registered root and passes a verified server project ID when available. `use_cwd` keeps an exact directory. `none` uses a managed empty folder for read-only tasks.
-- `project_policy="create_project"` can create the last folder and opens Codex Desktop once via `codex://threads/new?path=...` to register a new project. Desktop groups previously unassigned conversations from that directory. Existing roots are reused and independent nested Git repositories can be registered separately. An unconfirmed request proceeds in the requested directory with `create_project_pending`.
-- Project confirmation uses `can_create_project` to recommend creation only for eligible folders. With no working folder, read-only users can choose standalone mode. For multiple folders, select the primary one. **Other** accepts a full path or a short name for case-insensitive name and root matching via `codex_app_inspect(action="projects", search=...)`.
+- **4 档中途提问接力（`advanced.question_policy`）**：Codex 执行中可通过 `item/tool/requestUserInput` 提出结构化问题，控制台**协作与超时**中提供 `ask_user`（默认）、`agent_triage`、`agent_auto` 与 `off` 四档策略（原生代码审查始终关闭）。待答问题会唤醒当前 `codex_app_wait` 并通过 `codex_app_control(action="answer", ...)` 提交回答或跳过，只读 **Codex Live** 侧栏展示脱敏后的问题、回答与来源标记；包含敏感标记的整组问题会自动跳过。
+- **5 分钟未答自动继续与 12 小时结果保留**：每组中途问题超过 5 分钟无人作答时自动向 Codex 返回空答复以继续执行，避免长任务停滞；此类任务若产生无人领取的完成或失败结果，原桥接进程保留 12 小时直至被 `codex_app_wait` 领取。
+- **Codex 桌面端项目对齐与项目查询（`codex_app_inspect(action="projects")`）**：新建持久任务与无线程原生代码审查在启动前先查本机项目登记库。默认 `project_policy="auto"` 将子目录对齐到已登记项目根目录并在可用时传入已核实的服务端项目 ID；`use_cwd` 保持在精确目录运行；`none` 使用托管空目录执行独立只读任务。
+- **一键在 Codex 桌面端新建项目（`project_policy="create_project"`）**：支持补建最后一级目录并通过 `codex://threads/new?path=...` 唤起 Codex 桌面端登记新项目，桌面端会自动归拢该目录此前未归属的对话；已有根目录直接复用，独立嵌套 Git 仓库可单独登记；超时未确认时返回 `create_project_pending` 并在指定目录继续。
+- **分场景项目确认与「其他」快捷搜索**：通过 `can_create_project` 仅对合格目录推荐建项；无工作目录时只读用户可选独立模式；多目录工作区可指定主目录；**其他**选项支持输入完整路径或项目简称，通过 `codex_app_inspect(action="projects", search=...)` 不区分大小写匹配名称与根路径。
 
-### Changed
+### 变更
 
-- Supply an absolute workspace path for persistent dispatches or explicitly choose standalone read-only work. Handle `project_confirmation_needed` before retrying. A verified empty registry allows ordinary directories directly.
-- New Git draft threads inherit their isolated child directory. The bridge verifies the effective working directory and sandbox before starting the turn, avoiding automatic trust entries for new draft paths on supported Codex versions.
+- **工作区路径规则与隔离草稿信任记录清理**：持久任务须提供真实绝对工作区路径或显式选择独立只读模式，收到 `project_confirmation_needed` 后须确认再重试；确认无登记项目时允许直接使用普通目录。新建隔离 Git 草稿线程继承其隔离工作目录，并在启动前校验有效 `cwd` 与沙箱权限，在支持的 Codex 版本上避免向 `~/.codex/config.toml` 写入临时草稿路径信任条目。
+- **共享工作区文档**：在双语 README 与 `examples/pm-codex-workflow*.md` 中补充 Antigravity 与 Codex 桌面端共用项目目录的建议。
 
 ## [2.3.2] - 2026-12-24
 
-### Improved
+### 改进
 
-- **Reliable Codex Live button on dispatch**: `sidecars/live/main.mjs` now registers a one-shot runtime entry (`live-sidecar.json` with `pid`, `port`, `instance_id` and `started_at`, without storing UI tokens) once listening with a valid token, and exposes a lightweight `GET /healthz` probe while keeping `/api/live` and `/api/live/diff` strictly POST + token-authenticated. `scripts/codex-app-mcp.mjs` verifies the live instance on demand for confirmed active persistent dispatches, returns `live_link` in both text and `structuredContent`, and guides the agent via `next_action` and `rules/AGENTS.md` to call `codex_app_wait` and surface `[Codex Live](sidecar://codex-pair/live/)` in the final user-facing waiting reply rather than only inside a collapsed pre-tool step.
-- **Unified 3-day / 20-task Codex Live retention**: Decoupled Codex Live trace retention from the 30-minute MCP in-memory result cache. Finished traces are now kept for 72 hours (`finished_at`), capped at the 20 most recently finished tasks across all conversations (active tasks do not count toward the cap, and ephemeral or trace-less summaries are excluded). Disk pruning, snapshot listing and draft diff reads share one retention rule, and the side pane states the rule in both the empty state and footer.
-- **200,000-character responses & 4 MiB event budget**: Raised `agentMessage` and native review display limits from 16,000 to 200,000 characters and per-task event budgets from 1 MiB to 4 MiB. Protected the latest final response and review from budget eviction, kept growing prefixes instead of clearing streaming replies on budget cuts, safeguarded redaction across truncation boundaries, and added incremental byte/char tracking, cached trace summaries and DOM reuse when only the task list changes.
-- **Multi-dispatch auto-follow & same-thread numbering**: Ordered tasks within the current conversation strictly by `started_at` descending so finishing a newer concurrent task no longer jumps back to an older running one. Fixed `conversationJobIds()` negative-match caching, expanded cold-start transcript backfill to 8 MiB, and supported forked receipts and fork title inheritance. Added local start timestamps (with dates across days and seconds on same-minute collisions), `-1` / `-2` / `-3` turn suffixes whenever a Codex thread has multiple turns in the same conversation (no suffix on single-turn threads), current-conversation counts, an inline **Back to latest** prompt when browsing earlier tasks or receiving a quick completion, 2-second visible idle polling, and unfocused-pane stale-focus handling.
+- **派单时稳定提供 Codex Live 入口**：`sidecars/live/main.mjs` 在携带有效令牌监听后写入单次运行态记录（`live-sidecar.json`，仅含 `pid`、`port`、`instance_id` 与 `started_at`，不存 UI 令牌）并暴露轻量 `GET /healthz` 探针，`/api/live` 与 `/api/live/diff` 继续严格校验 POST 与令牌。`scripts/codex-app-mcp.mjs` 对确认活动的持久派单按需核验实例存活，在文本与 `structuredContent` 中返回 `live_link`，并通过 `next_action` 与 `rules/AGENTS.md` 引导代理在调用 `codex_app_wait` 后把 `[Codex Live](sidecar://codex-pair/live/)` 放到最终面向用户的等待回复中，而非只停留在折叠的工具调用步骤内。
+- **统一 Codex Live 3 天 / 20 条保留规则**：将 Codex Live 轨迹保留周期与 30 分钟 MCP 内存结果缓存解耦。已结束轨迹自 `finished_at` 起保留 72 小时，全对话合计最多保留最近结束的 20 条（活动任务不计入上限，排除临时任务与无轨迹摘要）。磁盘清理、列表读取与草稿差异预览共用同一保留规则，侧栏空状态与页脚同步注明。
+- **200,000 字符回复与 4 MiB 单任务预算**：将 `agentMessage` 与原生审查展示上限由 16,000 字符提升至 200,000 字符，单任务事件预算由 1 MiB 提升至 4 MiB。预算裁剪时保护最新最终回复与审查结论，保留已流式输出的增长前缀而非清空内容，跨截断边界保护脱敏逻辑，并加入增量字节/字符计数、轨迹摘要缓存与仅任务列表变化时的 DOM 复用。
+- **多派单自动跟随与同线程轮次编号**：当前对话任务严格按 `started_at` 倒序排列，较新的并发任务结束时不再跳回更早的运行中任务。修复 `conversationJobIds()` 负匹配缓存，将冷启动日志回溯扩大至 8 MiB，支持分叉回执与分叉标题继承。新增本地开始时间（跨日显示日期、同分钟冲突显示秒数）、同对话内同线程多轮 `-1` / `-2` / `-3` 编号（单轮线程不加后缀）、当前对话计数、浏览早期任务或收到快速完成时的行内**回到最新**提示、可见态 2 秒空闲轮询与失焦面板焦点防滞留处理。
 
-### Fixed
+### 修复
 
-- **Windows installer directory lock fallback**: `scripts/install.ps1` now falls back to in-place file updates with staging and rollback when Antigravity holds a lock on the plugin directory during an upgrade.
+- **Windows 安装脚本目录占用回退**：升级期间若 Antigravity 占用插件目录导致无法重命名，`scripts/install.ps1` 自动回退为带临时暂存与失败回滚的原地文件更新。
 
 ## [2.3.1] - 2026-12-21
 
-### Changed
+### 变更
 
-- **Dispatch progress & writer-lock avoidance**: Updated `rules/AGENTS.md`, `plugin.json`, READMEs and workflow examples so active persistent dispatches (including after a fork) share `[Codex Live](sidecar://codex-pair/live/)` on each dispatch when the sidecar is running, while holding the Codex Desktop `deep_link` until the completion or timeout report (unless requested upfront) to avoid accidentally taking a Codex Desktop writer lock mid-run. Ephemeral checks omit both Codex Live and Desktop links.
+- **派单进度展示与避免桌面端抢占写入锁**：更新 `rules/AGENTS.md`、`plugin.json`、双语 README 与协作示例——每次派发活动中的持久任务（含分叉后），在 sidecar 运行时于派单阶段提供只读的 `[Codex Live](sidecar://codex-pair/live/)` 入口；默认将 `codex://threads/…` 桌面端线程链接延后至完成或超时汇报时给出（用户明确提前要求时仍立即提供），避免中途打开桌面端意外占用写入锁。临时只读检查两类链接均省略。
 
 ## [2.3.0] - 2026-12-21
 
-### Changed
+### 变更
 
-- Renamed the plugin from `antigravity-codex-pair` to `codex-pair` for Antigravity Marketplace. The MCP prefix is now `mcp_codex-pair_codex-app_`, leaving 39 characters for each tool name. The display name, `codex-app` server key, tool names and GitHub repository are unchanged.
-- Added the official manifest schema, license and search keywords, and shortened the Marketplace description. The release archive is now `codex-pair-2.3.0.zip`.
-- Updated the console URI to `ui://codex-pair/console.html` and the Codex Live link to `sidecar://codex-pair/live/`. Codex Live still recognizes the previous server names in conversation logs.
+- **面向 Antigravity Marketplace 重命名为 `codex-pair`**：插件标识由 `antigravity-codex-pair` 精简为 `codex-pair`，MCP 前缀变为 `mcp_codex-pair_codex-app_`，为每个工具名留足 39 字符余量（通过 `agy plugin validate --strict`，0 错误 0 警告）。显示名（**Codex Pair**）、`codex-app` 服务键、工具名与 GitHub 仓库不变。
+- **补齐官方市场清单字段**：在 `plugin.json` 中补充 `$schema`、`license`（`LicenseRef-MITNC-1.0`）、`keywords` 及精简版市场卡片简介；发行压缩包命名变为 `codex-pair-2.3.0.zip`。
+- **更新插件 URI**：控制台地址更新为 `ui://codex-pair/console.html`，Codex Live 入口更新为 `sidecar://codex-pair/live/`；Codex Live 仍兼容识别对话日志中的旧服务名。
 
-### Added
+### 新增
 
-- PowerShell and POSIX shell installers download GitHub Release assets or use a local ZIP. They validate the package before replacing an installation, restore the backup if the switch fails and leave older plugin directories in place.
-- Added Gemini Helium to the reverse model picker with four effort levels and a default of `high`. Gemini Neon, Carbon, Hydrogen and Argon retain their previous Gemini 4 names as aliases and keep their existing API IDs.
+- **跨平台一键安装脚本与 CLI 安装**：新增 PowerShell（`scripts/install.ps1`）与 POSIX Shell（`scripts/install.sh`）安装脚本，支持拉取 GitHub Release 资产或使用本地 ZIP，替换前校验清单、失败时还原备份、保留旧版插件目录并自动执行 `--doctor` 体检；同时支持 `agy plugin install https://github.com/kks2385/antigravity-codex-pair`。
+- **反向模型目录新增 Gemini Helium（`revision: 2`）**：新增 **Gemini Helium**（四档推理强度，默认 `high`，支持 `Helium` / `氦` 别名）；Gemini Neon、Carbon、Hydrogen 与 Argon 保留原 Gemini 4 别名及既有接口 ID。
 
-### Upgrading from `antigravity-codex-pair` 2.2.x
+### 从 `antigravity-codex-pair` 2.2.x 升级
 
-1. Finish active jobs and apply or save pending drafts with the old plugin. Keep the old data directory. The new plugin stores data separately under `~/.gemini/antigravity/plugin_data/codex-pair`.
-2. If reverse access is enabled, run `node scripts/codex-app-mcp.mjs --disable-reverse` in the old directory. The new plugin detects the old registration without rewriting it.
-3. Disable the old plugin, install and enable `codex-pair`, reload Antigravity and check your preferences. To restore reverse access, run `node scripts/codex-app-mcp.mjs --enable-reverse` in the new directory, enable **Codex Reverse Bridge** under **Automations / Sidecars** and reload Codex.
+1. 用旧版插件等待活动任务结束，并应用或另存未处理的隔离 Git 草稿；保留旧数据目录（新版数据独立存放于 `~/.gemini/antigravity/plugin_data/codex-pair`）。
+2. 如曾启用反向调用，先在旧版插件目录运行 `node scripts/codex-app-mcp.mjs --disable-reverse`（新版会检测旧注册而不主动改写）。
+3. 停用旧版插件，安装并启用 `codex-pair`，重载 Antigravity 后在控制台确认偏好设置。如需恢复反向调用，在新目录运行 `node scripts/codex-app-mcp.mjs --enable-reverse`，在 **Automations / Sidecars** 中启用 **Codex Reverse Bridge** 并重载 Codex。
 
 ## [2.2.1] - 2026-12-18
 
-### Improved
+### 改进
 
-- **Codex Live completion hierarchy**: Preserves `agentMessage.phase` (`commentary`, `partial_answer`, `final_answer`) and independent `review` flags across bidirectional deduplication, renders non-empty public reasoning summaries directly inline in a quieter secondary style, and collapses intermediate steps plus the completed plan into an expandable **Worked for … / 执行过程 · 用时 …** summary above the final response once a turn finishes with an unambiguous final result.
-- **Reading & scroll protection**: Auto-collapses and scrolls to the start of the final response when following a live run to completion, keeps the process expanded and preserves scroll position, focus and text selection if the user is reading earlier steps, and keeps manual toggle state across polls.
-- **Expandable long histories & retention**: Stopped storing empty completed `reasoning` and `plan` placeholders, released raw command output buffers after completion, raised trace retention to `500` real events / `1 MiB` (reclaiming oldest command outputs before dropping any step), and replaced the unclickable earlier-omitted notice on long running/unfolded timelines with a clickable **Show/Hide N earlier entries** fold (mutually exclusive with the completed process fold).
-- **Multi-turn switching & round labels**: Same-title tasks now display chronological round numbers with local start times (`Title (Turn 1 · HH:MM)` / `标题（第 1 轮 · HH:MM）`) instead of 8-character job IDs, newly started active turns in the current conversation auto-switch once without fighting manual switches back to earlier turns, and the task switcher remains visible whenever more than one task exists.
+- **Codex Live 完成态过程折叠与内联推理摘要**：在双向去重中保留 `agentMessage.phase`（`commentary`、`partial_answer`、`final_answer`）与独立的 `review` 标记；非空公开推理摘要以柔和次级样式内联展示；任务以明确最终结果结束后，将中间步骤与已完成计划折叠为最终回复上方的可展开摘要栏（**执行过程 · 用时 … / Worked for …**），同时保持已编辑文件与草稿差异独立展示。
+- **阅读与滚动位置保护**：实时跟随任务至完成时自动折叠过程并滚至最终回复开头；若用户正在翻阅早期步骤，则保持展开并保留滚动位置、焦点与文本选中状态；手动展开/折叠状态在轮询刷新期间保持不变。
+- **长历史可展开折叠与事件保留**：不再写入空的已完成 `reasoning` / `plan` 占位项，命令完成后释放原始输出缓存，单任务轨迹保留提升至 `500` 条真实事件 / `1 MiB`（超限时优先回收最早的命令输出再淘汰步骤），并将长运行态不可点击的省略提示替换为可点击的**展开/收起更早 N 条**折叠块（与完成态过程折叠互斥）。
+- **多轮切换与轮次标签**：同标题任务改用按时间排序的轮次与本地开始时间（`标题（第 1 轮 · HH:MM）` / `Title (Turn 1 · HH:MM)`）替代 8 位任务 ID；当前对话新启动活动轮次时自动切换一次而不干扰用户手动回看旧轮次；存在多条任务时始终显示任务切换器。
 
-### Fixed
+### 修复
 
-- **Conversation binding in real Antigravity transcripts**: Decodes per-field JSON-encoded `ToolName`, `ServerName` and `Arguments` in compact `transcript.jsonl` logs, pairs anonymous `GENERIC` dispatch receipts and background `codex_app_wait` rows strictly by planner step slots and trusted server names (rejecting shell `exit_code` outputs and prompt text references), and performs bounded backward backfill (up to `4 MiB`) on cold starts for transcripts larger than `512 KiB`.
-- **Dropdown chevron spacing**: Wrapped all 10 `<select>` controls across Codex Live and the MCP App console in a CSP-safe pure CSS `.select-wrap` with an inset `::after` chevron (`13px` from the right edge, `34px` text clearance, disabled opacity styling and synchronized `#jobsWrap` visibility).
+- **真实 Antigravity 对话日志绑定**：正确解码精简版 `transcript.jsonl` 中逐字段 JSON 编码的 `ToolName`、`ServerName` 与 `Arguments`，严格按规划器步骤槽位与受信任服务名配对匿名 `GENERIC` 派单回执及后台 `codex_app_wait` 记录（排除 shell `exit_code` 输出与提示词引用），对大于 `512 KiB` 的日志在冷启动时向前回溯最多 `4 MiB`。
+- **下拉框箭头间距样式**：为 Codex Live 与 MCP App 控制台中的全部 10 个 `<select>` 控件统一包裹 CSP 安全的纯 CSS `.select-wrap`（右内缩 `13px` 箭头、`34px` 文本留白、禁用态透明度及同步 `#jobsWrap` 显隐）。
 
 ## [2.2.0] - 2026-12-17
 
-### Added
+### 新增
 
-- Added the optional read-only **Codex Live** auxiliary side-pane sidecar (`sidecars/live/`), powered by bounded local live traces (`scripts/lib/live-trace.mjs`), to follow the active conversation's Antigravity prompts, plans, reasoning summaries, collapsible commands, steering messages, responses, edited files and saved draft diffs inside Antigravity without taking a Codex Desktop writer lock.
-- Added `advanced.max_concurrent_tasks` (integer `1–20`, default `10`, previously fixed at `3`), `advanced.ui_language` (`null` for auto, `"zh-CN"`, or `"en"`), and `advanced.live_order` (`"chronological"` default or `"newest_first"`) to the MCP preference schema and the console's **Advanced settings**, sharing interface preferences across both the console and **Codex Live**.
+- **原生只读 Codex Live 侧栏边车（`sidecars/live/`）**：由有界本地轨迹（`scripts/lib/live-trace.mjs`）驱动，可在 Antigravity 内实时只读追踪当前对话的派单指令、计划、推理摘要、可折叠命令输出、追加指令、回复、修改文件与已保存草稿差异，无需抢占 Codex 桌面端写入锁。
+- **控制台与 Live 共享高级偏好**：在 MCP 偏好模式与控制台**高级设置**中新增 `advanced.max_concurrent_tasks`（整数 `1–20`，默认 `10`，此前固定为 `3`）、`advanced.ui_language`（`null` 自动 / `"zh-CN"` / `"en"`）与 `advanced.live_order`（默认 `"chronological"` 正序或 `"newest_first"` 倒序），控制台与 **Codex Live** 共用界面偏好。
 
-### Changed
+### 变更
 
-- Unified the plugin package, repository, install directory, default data directory, draft owner, console URI (`ui://antigravity-codex-pair/console.html`), online catalog URL, reverse MCP managed block markers and model patrol issue markers under `antigravity-codex-pair`. The release archive is `antigravity-codex-pair-2.2.0.zip`.
-- Updated the marketplace-ready `displayName`, console title and MCP client title to **Codex Pair** (`plugin.json` description now also reflects Antigravity/Gemini and Codex/GPT bidirectional pairing). The `codex-app` service key and all `codex_app_*` / `antigravity_*` tool names remain unchanged.
-- Redesigned the plugin icon (`assets/logo.svg`) and the bilingual MCP App console (`assets/console.html`) across light and dark themes, adding syntax-colored draft diff rendering and clarifying the quota heading as **Codex quota remaining** / **Codex 剩余额度**.
-- Reorganized the top section of `README.md` and `README.zh-CN.md` around the four core capabilities and an optional recommended collaboration workflow, and rewrote `examples/pm-codex-workflow.md` and `examples/pm-codex-workflow.zh-CN.md` with role division, an end-to-end example and a copyable rules snippet.
+- **统一品牌与标识为 `antigravity-codex-pair` / Codex Pair**：统一插件包名、仓库、默认安装目录、默认数据目录、草稿归属者、控制台 URI（`ui://antigravity-codex-pair/console.html`）、在线模型目录地址、反向 MCP 托管块标记与模型巡检 Issue 标记；发行包为 `antigravity-codex-pair-2.2.0.zip`。
+- **更新展示名称**：市场显示名 `displayName`、控制台标题与 MCP 客户端标题统一为 **Codex Pair**（`plugin.json` 描述同步体现 Antigravity/Gemini 与 Codex/GPT 双向搭档）；`codex-app` 服务键及所有 `codex_app_*` / `antigravity_*` 工具名保持不变。
+- **重绘插件图标与双语控制台**：在浅色与深色主题下重设计 `assets/logo.svg` 与 `assets/console.html`，为草稿差异加入语法着色，并将配额标题明确为**Codex 剩余额度** / **Codex quota remaining**。
+- **重构双语 README 与推荐协作指南**：围绕四大核心能力与可选推荐协作流程重写 `README.md` 与 `README.zh-CN.md` 顶部结构，并重写 `examples/pm-codex-workflow.md` 与 `examples/pm-codex-workflow.zh-CN.md`（含分工、端到端示例与可复制规则片段）。
 
-### Fixed
+### 修复
 
-- Codex Live follows the current conversation until the user selects another task. It authenticates both POST endpoints through the sidecar SDK and reads redacted draft previews only on demand.
-- Public replies and native reviews now stream into bounded traces with stable step numbers. Temporary threads leave no Live history, and reverting a thread clears its traces across bridge processes.
-- Changing the interface language or activity order preserves first-run setup. The console ignores stale preference reads and saves only the timeout and concurrency values the user changed.
-- Both READMEs use absolute links to the four repository images so the release ZIP stays small.
-- Enabled repository-local `core.longpaths=true` when cloning isolated Git drafts on Windows so nested draft packs do not fail on `MAX_PATH`.
+- Codex Live 默认仅跟随当前对话直至用户主动切换任务；两个 POST 接口均通过 sidecar SDK 鉴权，草稿预览仅按需脱敏读取。
+- 公开回复与原生审查以稳定步骤号流式写入有界轨迹；临时线程不留 Live 历史，撤回线程会跨桥接进程清理对应轨迹。
+- 切换界面语言或动态顺序不再跳过首次引导设置；控制台忽略过期的偏好读取响应，仅保存用户修改过的超时与并发项。
+- 双语 README 统一使用仓库四张配图的绝对链接，保持发行 ZIP 精简。
+- 在 Windows 上克隆隔离 Git 草稿时启用仓库级 `core.longpaths=true`，避免深层路径触发 `MAX_PATH` 失败。
 
-### Upgrading from `antigravity-codex-bridge` 2.1.x
+### 从 `antigravity-codex-bridge` 2.1.x 升级
 
-1. Let active jobs finish and apply or save any pending isolated Git drafts under `antigravity-codex-bridge` (the new version checks for `antigravity-codex-pair` as the draft owner).
-2. If you enabled the reverse bridge, run `node scripts/codex-app-mcp.mjs --disable-reverse` in the old plugin directory first.
-3. Install `antigravity-codex-pair` into `~/.gemini/config/plugins/antigravity-codex-pair`, disable the old plugin and enable the new one, then reload Antigravity. To restore reverse access, run `node scripts/codex-app-mcp.mjs --enable-reverse` in the new directory, confirm **Codex Reverse Bridge** is enabled under **Automations / Sidecars** and reload Codex.
+1. 等待活动任务结束，并在旧版 `antigravity-codex-bridge` 中应用或另存未处理的隔离 Git 草稿（新版会核验 `antigravity-codex-pair` 为草稿归属者）。
+2. 如曾启用反向桥接，先在旧插件目录运行 `node scripts/codex-app-mcp.mjs --disable-reverse`。
+3. 将 `antigravity-codex-pair` 安装至 `~/.gemini/config/plugins/antigravity-codex-pair`，停用旧插件并启用新插件，然后重载 Antigravity。如需恢复反向调用，在新目录运行 `node scripts/codex-app-mcp.mjs --enable-reverse`，确认 **Automations / Sidecars** 中已启用 **Codex Reverse Bridge** 并重载 Codex。
 
 ## [2.1.2] - 2026-12-16
 
-### Compatibility
+### 兼容性说明
 
-- `codex_app_draft(action="apply")` now requires the `snapshot` returned by the reviewed `diff`, along with `draft_id` and `confirm=true`. Direct MCP callers that omitted it must update their calls. The console already supplies it. Review and confirm again after `stale_preview`.
+- `codex_app_draft(action="apply")` 现要求传入经核阅的 `diff` 返回的 `snapshot`，与 `draft_id` 及 `confirm=true` 一并校验。直接调用 MCP 且此前未传 `snapshot` 的调用方需更新参数；内置控制台已自动携带。返回 `stale_preview` 时需重新查看差异并再次确认。
 
-### Fixed
+### 修复
 
-- An isolated write can start a new draft in the original working directory after application, cleanup or confirmed discard. An expired draft ID or an unresolved recovery still stops the request. Read-only follow-ups never switch workspaces implicitly.
-- Draft patches preserve the reviewed bytes across source line-ending rules. They include tracked draft additions covered by later ignore rules and exclude ignored untracked files. On POSIX systems, existing files retain their original read and write permissions.
-- A Desktop interruption ends the current reverse wait without exposing an unconfirmed reply or blocking future turns. Recovery and full-log lookups stay within the marked turn. A final planner error clears earlier answer candidates.
-- `thread_read` includes native review results. Failed archive attempts move to the end of the queue.
-- Steering waits up to ten seconds for acknowledgement. A timeout or mismatched turn returns `uncertain`. The console explains how to avoid duplicate instructions.
-- The plugin manifest now uses a string repository URL to match the Antigravity schema.
+- **隔离草稿续建与安全边界**：草稿应用、清理或确认丢弃后，隔离写入可在原工作目录开启新草稿；过期的草稿 ID 或未解决的恢复状态仍会阻断操作；只读续聊不会隐式切换工作区。
+- **换行符、忽略规则与 POSIX 文件权限**：草稿补丁跨源文件换行规则保持经核阅的字节内容，纳入被后续 `.gitignore` 规则匹配的已跟踪新增文件、排除被忽略的未跟踪文件，并在 POSIX 系统上保留既有文件的读写权限。
+- **反向等待中断与恢复**：桌面端中断会干净结束当前反向等待，不暴露未确认回复也不阻塞后续轮次；日志恢复与全日志查询严格限定在标记轮次内，最终规划器报错会清空早期候选回答。
+- **线程历史与归档重试**：`thread_read` 现包含原生代码审查结果；失败的归档尝试移至重试队列末尾。
+- **运行中追加指令确认**：追加指令最多等待 10 秒确认，超时或轮次不匹配时返回 `uncertain`；控制台补充了避免重复发指令的提示。
+- **插件清单合规**：`plugin.json` 的 `repository` 字段改为字符串 URL 以匹配 Antigravity 插件模式。
 
-### Changed
+### 变更
 
-- Shortened the always-on bridge rules while retaining the workflow, permission and reporting requirements.
+- 精简常驻桥接规则（`rules/AGENTS.md`），完整保留协作流程、权限确认与回执汇报要求。
 
 ## [2.1.1] - 2026-12-16
 
-### Changed
+### 变更
 
-- Reverse MCP instructions, tool descriptions and `next_action` now guide Codex to reuse `conversation_id` for follow-ups and wait with each turn's `job_id`. The recursion guard suppresses the instructions along with the tools.
-- Reverse history stores short titles and shows recent activity first, including project subdirectories when available. An unverifiable legacy project no longer blocks the rest of the list.
+- 反向 MCP 说明、工具描述与 `next_action` 明确引导 Codex 在续聊时复用 `conversation_id` 并按每轮 `job_id` 等待回复；递归保护触发时会连同工具一并隐藏反向说明。
+- 反向会话历史记录简短标题并按最近活动倒序排列（可用时附带项目子目录），无法核验的旧项目记录不再阻塞其余列表展示。
 
-### Fixed
+### 修复
 
-- `antigravity_continue` reports all creation-only arguments together before sending a message. Busy chats identify a waitable job only when the sidecar can confirm it is running.
-- Confirmed failures to launch `agentapi` restore the previous conversation record. Possible deliveries remain protected against automatic resubmission. Unknown jobs and conversations now have distinct recovery guidance.
+- `antigravity_continue` 在发消息前一次性汇总报告所有仅限新建会话的参数；忙碌对话仅在边车确认任务运行中时才返回可等待的 `job_id`。
+- 确认启动 `agentapi` 失败时恢复既有对话记录，同时对送达状态不确定的请求维持防自动重发保护；未知任务与未知对话现给出区分明确的恢复指引。
 
 ## [2.1.0] - 2026-12-16
 
-### Changed
+### 变更
 
-- Renamed **Codex App Bridge** to **Antigravity Codex Bridge**. The plugin and [repository](https://github.com/kks2385/antigravity-codex-bridge) now use `antigravity-codex-bridge`. The release archive is `antigravity-codex-bridge-2.1.0.zip`.
-- The plugin installs in `~/.gemini/config/plugins/antigravity-codex-bridge`. When `PLUGIN_DATA` is unset, the default data directory is `~/.gemini/antigravity/plugin_data/antigravity-codex-bridge`. New Git drafts record `antigravity-codex-bridge` as their owner.
-- The MCP App console now opens at `ui://antigravity-codex-bridge/console.html`. The `codex-app` service key and all forward and reverse tool names remain unchanged.
-- The `mcp_servers.antigravity_bridge` block in Codex now uses `# BEGIN antigravity-codex-bridge managed reverse MCP` and `# END antigravity-codex-bridge managed reverse MCP`. The model catalog workflow marks its review issue with `<!-- antigravity-codex-bridge:reverse-models -->` and `<!-- /antigravity-codex-bridge:reverse-models -->`.
-- On-demand model refreshes now read the [online catalog](https://raw.githubusercontent.com/kks2385/antigravity-codex-bridge/main/catalog/reverse-models.json) by default.
-- Reorganized the English and Simplified Chinese READMEs. Both open with eight key features, cover installation and everyday use first, and group advanced settings and technical reference material in the second half.
+- **更名为 `antigravity-codex-bridge`（Antigravity Codex Bridge）**：插件标识与[仓库](https://github.com/kks2385/antigravity-codex-bridge)切换为 `antigravity-codex-bridge`，发行压缩包为 `antigravity-codex-bridge-2.1.0.zip`。
+- **更新路径与托管标记**：插件安装路径为 `~/.gemini/config/plugins/antigravity-codex-bridge`，未设 `PLUGIN_DATA` 时默认数据目录为 `~/.gemini/antigravity/plugin_data/antigravity-codex-bridge`，新建 Git 草稿归属者记录为 `antigravity-codex-bridge`。
+- **更新控制台 URI**：MCP App 控制台地址更新为 `ui://antigravity-codex-bridge/console.html`；`codex-app` 服务键与全部正向/反向工具名保持不变。
+- **更新反向配置与巡检标记**：Codex 中 `mcp_servers.antigravity_bridge` 托管块标记更新为 `# BEGIN antigravity-codex-bridge managed reverse MCP` / `# END antigravity-codex-bridge managed reverse MCP`，模型巡检审核 Issue 标记同步更新。
+- **默认在线模型目录地址**：按需刷新模型默认读取新仓库路径下的 [在线目录](https://raw.githubusercontent.com/kks2385/antigravity-codex-bridge/main/catalog/reverse-models.json)。
+- **重构双语 README**：开篇提炼八大核心能力，先讲安装与日常使用，后半部分集中收纳高级设置与技术参考。
 
-### Upgrading from `codex-app-bridge` 2.0.0
+### 从 `codex-app-bridge` 2.0.0 升级
 
-1. Let active jobs finish and back up plugin data and recovery files. Apply or save pending draft changes with the old plugin because the new version checks for the new draft owner.
-2. If you enabled the reverse bridge, run `node scripts/codex-app-mcp.mjs --disable-reverse` in the old plugin directory before replacing it.
-3. Replace the old plugin directory with `antigravity-codex-bridge`, enable the new plugin and reload Antigravity. To restore reverse access, run `node scripts/codex-app-mcp.mjs --enable-reverse` in the new directory, enable **Codex Reverse Bridge** under **Automations / Sidecars** and reload Codex.
+1. 等待活动任务结束并备份插件数据与恢复文件；在旧版插件中应用或另存未处理的草稿（新版会检查新草稿归属者）。
+2. 如曾启用反向桥接，替换前先在旧目录运行 `node scripts/codex-app-mcp.mjs --disable-reverse`。
+3. 以 `antigravity-codex-bridge` 替换旧插件目录，启用新版插件并重载 Antigravity。如需恢复反向调用，在新目录运行 `node scripts/codex-app-mcp.mjs --enable-reverse`，在 **Automations / Sidecars** 中启用 **Codex Reverse Bridge** 并重载 Codex。
 
 ## [2.0.0] - 2026-12-15
 
-### Upgrading from 1.0.0
+### 从 1.0.0 升级
 
-- Start, continue and native review now return in the foreground at the handshake or after the startup window. Post the confirmed Desktop link immediately. Attach one background `codex_app_wait` to a still-active job and end the turn. Omitting `wait_seconds` on that waiter waits for completion.
-- Replace `codex_app_cancel` with `codex_app_control(action="cancel", job_id=…)`. Use `codex_app_inspect(action="jobs")` for foreground status. The primary unbounded waiter owns cancellation by default.
-- A writer lock prompts by default. Choose retry or fork explicitly, or set `on_writer_lock` to `auto_fork_and_archive` to restore automatic handling. Use `fork_policy` for new calls. A locked or uncertain archive can be retried after subsequent jobs if the original thread is still eligible.
-- Existing workflow choices load with v2 advanced defaults. The next preference update saves schema version 2. Isolated writes and reverse registration remain opt-in.
+- 启动、续聊与原生审查改为在握手完成或启动窗口后即于前台返回，立即提供已确认的桌面端链接；对仍在运行的任务附加一次后台 `codex_app_wait` 并结束当前轮次（省略 `wait_seconds` 即等待至结束）。
+- 将 `codex_app_cancel` 替换为 `codex_app_control(action="cancel", job_id=…)`，前台查状态改用 `codex_app_inspect(action="jobs")`，默认由主无限等待方拥有取消权。
+- 遇到写入锁默认先询问选择重试或分叉；设置 `on_writer_lock` 为 `auto_fork_and_archive` 可恢复自动处理，新调用支持 `fork_policy`；被锁或状态不确定的归档会在后续任务完成后且原线程仍合格时重试。
+- 原有工作流选择会自动加载并补齐 v2 高级默认项，下次更新偏好时升级为 Schema v2；隔离写入与反向注册默认保持关闭，按需开启。
 
-### Added
+### 新增
 
-- A self-contained English and Simplified Chinese MCP App console for settings, diagnostics, quota, progress, job controls and Git drafts. UI clients receive the console in addition to the nine core tools.
-- Bounded, atomically updated job summaries across local processes. The originating process handles steering, cancellation and full results. The native opener validates persistent thread ownership.
-- Native inline review, mid-turn steering and a previewed latest-turn revert. **Revert changes conversation history only. Files on disk remain unchanged.**
-- Isolated Git drafts that capture visible local edits, compare changes against a private baseline and check for conflicting edits before applying a patch. Recovery copies and staged content are preserved during integration.
-- Optional Codex-to-Antigravity Desktop conversations via the Codex Reverse Bridge sidecar, managed Codex registration and recursion guards. Cancelling the reverse wait leaves any submitted Desktop work under Desktop control.
-- Reverse calls support standalone conversations, ordinary and Git folders, multi-root project matching, explicit project selection and a required-project option. Project inspection reports skipped entries. Replies identify the conversation scope and requested model.
-- Three workflow cards show the differences between **Choose per task**, **Standard defaults** and **Minimal defaults** before selection.
-- New Desktop conversations accept English or Chinese model names and thinking levels, explicit IDs and API aliases. Automatic selection uses Desktop Pro routing. Receipts identify the selection source, exact match, mismatch, automatic routing or missing report, along with observed models and final-step token counts.
-- The bundled Claude Opus 5.5 and Sonnet 5.5 choices match the tested Desktop list of Low, Medium (default) and High. The resolver and console retain separate support for Max (`max`) and Extra (`xhigh`) when listed for a model.
-- The sidecar recognizes semicolon-delimited unknown-model errors and preserves up to 1,200 characters of sanitized Desktop error text, including available model IDs.
-- The console and both inspect tools share a versioned family catalog. An explicit refresh checks the repository snapshot and optional CLI. Bounded history scans are opt-in. Only exact initial replies verify new models. Older confirmations become observations. Reference models stay collapsed and internal routes stay out of the picker.
-- A twice-weekly maintenance workflow checks four public Antigravity sources and maintains one review issue. The plugin uses the reviewed JSON catalog independently of this workflow.
-- Desktop follow-ups use the target project's environment and verify uncertain deliveries before continuing. The bridge recovers shortened final replies from matching full transcript steps, preserves answers across checkpoints and flags replies over 200,000 characters.
-- Offline protocol, UI, multi-process, Git integration and release archive tests. The release check validates the packaged runtime, manifests and privacy constraints.
+- **独立中英双语 MCP App 控制台**：集设置、诊断、配额、任务进度、任务控制与 Git 草稿管理于一体；支持 UI 的客户端除九个核心工具外自动获得控制台。
+- **跨进程任务摘要与原生链接校验**：本机进程间以原子方式共享有界任务摘要，发起进程负责追加指令、取消与完整结果返回，原生打开器校验持久线程归属。
+- **原生代码审查、运行中追加指令与仅撤回历史**：支持原生内联审查、运行中 Steer 与两步预览确认撤回最近一轮对话（**撤回只改对话历史，磁盘文件保持原样**）。
+- **隔离 Git 草稿**：捕获可见本地改动，基于私有基线对比差异，应用前检查冲突并在集成期间保护恢复副本与原有暂存区。
+- **可选双向反向调用（Codex → Antigravity）**：通过 **Codex Reverse Bridge** 边车、托管 Codex 注册与防递归保护，实现在 Codex 中发起与续聊 Antigravity 桌面端对话；取消反向等待后，已提交至桌面端的工作仍由桌面端继续。
+- **反向工作区匹配与项目检查**：支持独立对话、普通/Git 目录、多根项目匹配、显式选项目与 `require_project` 必选项目模式；项目巡检报告跳过项，回复标明会话范围与请求模型。
+- **三张工作流预设卡片**：选定前清晰对比**按任务选择**、**标准默认**与**精简默认**三档差异。
+- **自然语言选模型与结构化回执**：新桌面对话支持中英文模型名与思考等级、显式 ID 及 API 别名（自动选择走 Desktop Pro 路由）；回执标明选型来源、精确匹配/不匹配/自动路由/未上报状态、实测模型与末步令牌数。
+- **Claude 5.5 思考等级支持**：内置 Claude Opus 5.5 与 Sonnet 5.5 选项匹配桌面端实测的 Low / Medium（默认）/ High，解析器与控制台同时保留对 `max` 与 `xhigh` 的独立支持。
+- **更清晰的桌面端报错透传**：边车识别分号分隔的未知模型错误，保留最多 1,200 字符脱敏报错信息（含可用模型 ID）。
+- **独立可刷新的版本化模型目录**：控制台与两类检查工具共用版本化模型家族目录，显式刷新时检查仓库快照与可选 CLI，有界历史扫描默认按需开启；仅首轮精确回复校验新模型，较早确认降为观察项，参考模型默认折叠、内部路由不入选择器。
+- **每周两次模型目录巡检工作流**：内置 GitHub Actions 定期巡检四个公开数据源并维护单条审核 Issue，插件本身不依赖该工作流独立读取经审核的 JSON 目录。
+- **反向续聊保护与长回复补回**：桌面端续聊使用目标项目环境并在继续前核实不确定送达；从匹配的全量日志步骤补回被截断的最终回复，跨检查点保留回答并标记超过 200,000 字符的截断。
+- **全套离线测试与发行包校验**：覆盖协议、UI、多进程、Git 集成与发行压缩包测试，校验打包运行时文件、清单与隐私约束。
 
 ## [1.0.0] - 2026-12-14
 
-First public open-source release (evolved from internal `codex-bridge` v1.0.0–v1.6.0).
+首个公开开源版本（由内部版本 `codex-bridge` v1.0.0–v1.6.0 演进而来）。
 
-### Added
-- **First-use preference onboarding (`codex_app_preferences`)**: Pure local JSON preference persistence (`${PLUGIN_DATA}/preferences.json`) without spawning Codex, supporting `interactive`, `default_fast`, `minimal`, and custom presets (`tier_prompt`, `receipt_card`, `confirm_before_write`).
-- **One-command diagnostics (`--doctor`)**: Run `node scripts/codex-app-mcp.mjs --doctor` to verify Node.js runtime, resolved Codex CLI binary, `codex app-server` handshake, active defaults, and model catalog availability.
-- **Expanded cross-platform CLI discovery**: Added automatic path detection for `nvm`, `fnm`, `volta`, `mise`, and `asdf` alongside npm, PATH, and Homebrew.
-- **Bilingual documentation & optional workflow templates**: Added English (`README.md`) and Simplified Chinese (`README.zh-CN.md`) docs, plugin vector logo (`assets/logo.svg`), and optional PM—Codex collaboration templates under `examples/`.
-- **Automated test suite, release packager & CI**: Added zero-dependency mock `codex app-server` regression tests (`tests/`), clean release bundle packager (`scripts/pack-release.mjs`), and GitHub Actions workflow across Windows, macOS, and Linux.
+### 新增
 
-### Changed
-- Renamed public plugin and repository to `codex-app-bridge` (`Codex App Bridge`) to avoid namespace collision and reflect direct `codex app-server` protocol integration.
-- Internationalized MCP tool descriptions, parameter schemas, and diagnostic errors to concise English.
-- Split personal domain skills and host-specific preferences out of the core bridge plugin.
+- **首次使用偏好引导（`codex_app_preferences`）**：无需启动 Codex 的纯本地 JSON 偏好持久化（`${PLUGIN_DATA}/preferences.json`），支持 `interactive`、`default_fast`、`minimal` 与自定义预设（`tier_prompt`、`receipt_card`、`confirm_before_write`）。
+- **一键环境诊断（`--doctor`）**：运行 `node scripts/codex-app-mcp.mjs --doctor` 检查 Node.js 运行环境、解析到的 Codex CLI 路径、`codex app-server` 握手、当前默认项与模型目录可用性。
+- **扩展跨平台 CLI 探测**：在 npm、PATH 与 Homebrew 之外，新增 `nvm`、`fnm`、`volta`、`mise` 与 `asdf` 自动路径识别。
+- **中英双语文档与可选协作模板**：提供英文（`README.md`）与简体中文（`README.zh-CN.md`）文档、插件矢量图标（`assets/logo.svg`）以及 `examples/` 下的可选 PM—Codex 协作模板。
+- **自动化测试套件、发行打包器与 CI**：新增零依赖模拟 `codex app-server` 回归测试（`tests/`）、纯净发行打包脚本（`scripts/pack-release.mjs`）以及覆盖 Windows、macOS 与 Linux 的 GitHub Actions 工作流。
+
+### 变更
+
+- 公开插件与仓库更名为 `codex-app-bridge`（**Codex App Bridge**），避免命名冲突并体现直连 `codex app-server` 协议的定位。
+- 将 MCP 工具描述、参数 Schema 与诊断错误提示统一精简为英文。
+- 将个人业务技能与宿主专属偏好从核心桥接插件中拆分剥离。
 
 ---
 
-## Internal Evolution History (pre-public `codex-bridge` v1.0.0–v1.6.0)
+## 内部演进历史（公开发布前 `codex-bridge` v1.0.0–v1.6.0）
 
-- **v1.6.0**: Added three-stage job timeout management (startup handshake 120s, inactivity idle timeout 60–7200s default 1200s, total timeout up to 43200s), progress tracking, and clean process-tree teardown on cancel/shutdown.
-- **v1.5.0**: Added `service_tier` (`default` / `priority` / `ultrafast`), foreground `codex_app_inspect` (`models`, `rate_limits`, `threads`, `thread_read`), single-line persistent thread `title`, local `images` attachments, and structured usage/quota receipt reporting.
-- **v1.4.0–v1.4.1**: Migrated `codex_app_start` and `codex_app_continue` to Antigravity native background tools (`background: "always"`) and added `${PLUGIN_ROOT}` / `${PLUGIN_DATA}` cross-platform portable layout.
-- **v1.3.0–v1.3.1**: Added hybrid `wait_seconds`, `codex_app_wait`, `codex_app_cancel`, `client_request_key` idempotency, cancel decoupling, and atomic state-file locking.
-- **v1.0.0–v1.2.0**: Replaced `codex mcp-server` with a zero-dependency Node.js ESM MCP server speaking official `codex app-server --listen stdio://`, adding `ephemeral` vs. persistent thread routing, `codex://threads/<id>` deep links, automatic `thread/fork` on writer-lock conflict, and safe bridge-owned thread archiving.
+- **v1.6.0**：新增三段式任务超时管理（启动握手 120 秒、无活动空闲超时 60–7200 秒默认 1200 秒、总超时最长 43200 秒）、进度追踪，以及取消/关闭时的整棵进程树清理。
+- **v1.5.0**：新增 `service_tier`（`default` / `priority` / `ultrafast`）、前台 `codex_app_inspect`（`models`、`rate_limits`、`threads`、`thread_read`）、单行持久线程 `title`、本地 `images` 图片附件及结构化用量与配额回执。
+- **v1.4.0–v1.4.1**：将 `codex_app_start` 与 `codex_app_continue` 迁移至 Antigravity 原生后台工具（`background: "always"`），并改用 `${PLUGIN_ROOT}` / `${PLUGIN_DATA}` 跨平台便携路径布局。
+- **v1.3.0–v1.3.1**：新增混合 `wait_seconds`、`codex_app_wait`、`codex_app_cancel`、`client_request_key` 幂等保护、取消解耦与原子状态文件锁。
+- **v1.0.0–v1.2.0**：以零依赖 Node.js ESM MCP 服务替代 `codex mcp-server`，直连官方 `codex app-server --listen stdio://`，加入临时与持久线程分流、`codex://threads/<id>` 直达链接、写入锁冲突自动 `thread/fork` 与仅限桥接自有线程的安全归档。

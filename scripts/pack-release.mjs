@@ -8,7 +8,7 @@ import { deflateRawSync, inflateRawSync } from "node:zlib";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
 export const files = [
-  "plugin.json", "mcp_config.json", "README.md", "README.en.md", "CHANGELOG.md", "LICENSE",
+  "plugin.json", "mcp_config.json", "README.md", "README.en.md", "CHANGELOG.md", "CHANGELOG.en.md", "LICENSE",
   "assets/logo.svg", "assets/console.html", "catalog/reverse-models.json", "rules/AGENTS.md", "scripts/codex-app-mcp.mjs",
   "scripts/antigravity-mcp.mjs", "scripts/lib/common.mjs", "scripts/lib/console.mjs", "scripts/lib/job-snapshots.mjs",
   "scripts/lib/session-hold.mjs",
