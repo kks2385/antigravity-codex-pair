@@ -2907,7 +2907,8 @@ function formatJobText(job, data, { forCancel = false, dispatch = false } = {}) 
     if (data.live_link) lines.push(`live_link: ${data.live_link}`);
     if (job.forkedFrom) lines.push(`forked_from: ${job.forkedFrom}`);
     lines.push(`status: ${data.status}`, `phase: ${job.phase}`);
-    const card = data.inline_card_recommended ? `Call codex_app_monitor_card(job_id="${job.jobId}") once. ` : "";
+    if (data.inline_card_recommended === true) lines.push("inline_card_recommended: true");
+    const card = data.inline_card_recommended === true ? `Call codex_app_monitor_card(job_id="${job.jobId}") once. ` : "";
     if (data.needs_input) {
       lines.push("needs_input: true", "question_policy: " + job.questionPolicy);
       if (data.pending_input) {

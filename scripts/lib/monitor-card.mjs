@@ -16,7 +16,7 @@ export function readMonitorCard() {
 const job_id = { type: "string", format: "uuid" };
 export const monitorTool = {
   name: "codex_app_monitor_card",
-  description: "Display one in-chat progress card only when dispatch returns inline_card_recommended=true. Then follow the original wait instructions.",
+  description: "Display one in-chat progress card when the dispatch receipt shows inline_card_recommended: true or next_action requests this tool. Then follow the original wait instructions.",
   inputSchema: { type: "object", additionalProperties: false, required: ["job_id"], properties: { job_id } },
   _meta: { ui: { resourceUri: uri } },
 };
@@ -114,6 +114,7 @@ export async function callMonitor(args, context) {
       } catch { return result({ status: "open_failed" }); }
     }
     return result({ ...state, can_open: !!target, summary: running(status) ? trace?.summary || "" : "",
+      ...(running(status) && trace?.report ? { report: trace.report } : {}),
       image_count: trace?.image_count ?? 0, images: running(status) ? trace?.images ?? [] : [] }, "Codex Pair · " + status);
   }
   if (args.action === "image") {

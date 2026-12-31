@@ -1,4 +1,6 @@
 import assert from "node:assert/strict";
+import childProcess from "node:child_process";
+import { EventEmitter } from "node:events";
 import fs from "node:fs";
 import path from "node:path";
 import test from "node:test";
@@ -6,6 +8,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { pathToFileURL } from "node:url";
 import vm from "node:vm";
 import { fixture, identity, readJson, root } from "./fixture.mjs";
+import { cardImage } from "../scripts/lib/live-images.mjs";
 import { readLiveImage, readLiveSnapshot } from "../scripts/lib/live-trace.mjs";
 
 const ui = { extensions: { "io.modelcontextprotocol/ui": {} } };
@@ -29,7 +32,7 @@ async function render(c, job_id, options) {
     const first = response._meta.initial_snapshot;
     assert.equal(first.job_id, job_id);
     assert.equal(first.status, status);
-    assert.doesNotMatch(JSON.stringify(response._meta), /"summary"|"images?"|image_id|data_uri|thread_id|private prompt|Working/);
+    assert.doesNotMatch(JSON.stringify(response._meta), /"summary"|"report"|"images?"|image_id|data_uri|thread_id|private prompt|Working/);
   } else {
     assert.equal(response._meta?.initial_snapshot, undefined);
   }
@@ -95,13 +98,16 @@ test("start, continue and review recommend one card before one wait, never when 
     assert.equal(next_action.split("codex_app_wait(").length, 2);
     assert(next_action.includes('codex_app_wait(job_id="' + job_id + '") once without wait_seconds.'));
     assert(r.content[0].text.includes("next_action: " + next_action));
+    assert.equal(r.content[0].text.split("\n").includes("inline_card_recommended: true"), enabled);
     if (enabled) {
       assert(next_action.startsWith('Call codex_app_monitor_card(job_id="' + job_id + '") once. Then call codex_app_wait'));
       const card = await render(c, job_id);
       assert.deepEqual(Object.keys(card).sort(), ["job_id", "status", "ui_language"]);
       assert.equal(card.status, "running");
       if (args.client_request_key) {
-        const retry = await c.data(name, args);
+        const repeated = await c.rpc("tools/call", { name: "codex_app_" + name, arguments: args });
+        assert.doesNotMatch(repeated.content[0].text, /inline_card_recommended:|codex_app_monitor_card/);
+        const retry = repeated.structuredContent;
         assert.equal(retry.inline_card_recommended, false);
         assert.doesNotMatch(retry.next_action, /monitor_card/);
       }
@@ -143,6 +149,9 @@ test("card and inspector share native progress, card actions stay scoped to one 
   const state = await snapshot(c, job_id, s => !!s.summary, { meta });
   assert.equal(state.title, "Verify");
   assert.equal(state.summary, "Working");
+  assert.equal(state.report.current, "Working");
+  assert(Number.isSafeInteger(state.report.seq));
+  assert.deepEqual(Object.keys(state.report).sort(), ["current", "previous", "segment_id", "seq", "streaming", "truncated"]);
   assert.equal((await snapshot(c, job_id)).summary, "Working");
   assert(!JSON.stringify(readLiveSnapshot({ pluginDataDir: f.env.PLUGIN_DATA, jobId: job_id })).includes(views.get(job_id)));
   assert.deepEqual([state.progress.command_count, state.progress.failed_command_count, state.progress.edit_count], [1, 0, 1]);
@@ -175,6 +184,7 @@ test("card and inspector share native progress, card actions stay scoped to one 
   assert.equal(complete.progress.phase_code, "finished");
   assert.equal(complete.progress.plan_done, 0);
   assert.equal(complete.summary, "");
+  assert(!("report" in complete));
   assert(!complete.can_cancel && complete.can_open);
   assert.equal((await control("open_in_codex")).status, "opened");
   assert.equal(fs.readFileSync(log, "utf8"), "codex://threads/" + thread);
@@ -226,6 +236,16 @@ test("pending input and review support only freshly confirmed cancellation of th
   assert.equal(f.events("turn/interrupt").length, 2);
 });
 
+// Like the visible card, defer a busy decoder once. A second busy response
+// still fails the calling test's exact result and payload checks.
+async function imageWithRetry(request) {
+  const result = await request();
+  if (result.status !== "retry_later") return result;
+  assert.deepEqual(result, { status: "retry_later" });
+  await delay(2000);
+  return request();
+}
+
 test("card images are the four recent verified ImageView events, bound to job and conversation and below the MCP limit", async t => {
   const f = fixture(t);
   const files = ["first", "small", "limit", "large", "unviewed", "latest"].map((name, i) => {
@@ -263,7 +283,7 @@ test("card images are the four recent verified ImageView events, bound to job an
     arguments: { job_id, view_id: views.get(job_id), action: "image", image_id: limit.image_id } });
   assert.equal(Buffer.from(response.structuredContent.data_uri.split(",")[1], "base64").length, 524288);
   assert(Buffer.byteLength(JSON.stringify(response)) < 1024 * 1024);
-  assert.deepEqual(await image(large), { status: "unavailable" });
+  assert.deepEqual(await imageWithRetry(() => image(large)), { status: "unavailable" });
   assert.equal(readLiveImage({ pluginDataDir: f.env.PLUGIN_DATA, jobId: job_id, imageId: large.image_id,
     conversationId: meta.conversationId }).body.length, 524289);
   fs.appendFileSync(files[1], "changed");
@@ -271,6 +291,26 @@ test("card images are the four recent verified ImageView events, bound to job an
   for (const id of [another.job_id, job_id]) await c.data("control", { action: "cancel", job_id: id }, { meta });
   fs.unlinkSync(traceFile(f, job_id));
   assert.equal((await image(limit)).status, "expired");
+});
+
+test("a closed Windows image pipe preserves the decoder timeout, but never revives a revoked file", {
+  skip: process.platform !== "win32",
+}, async t => {
+  let killed = true;
+  t.mock.method(childProcess, "execFile", (file, args, options, done) => {
+    const stdin = new EventEmitter();
+    stdin.end = () => {
+      stdin.emit("error", Object.assign(new Error("pipe closed"), { code: "EOF" }));
+      done(Object.assign(new Error("decoder stopped"), { killed }));
+    };
+    return { stdin };
+  });
+  const image = { body: Buffer.alloc(513 * 1024), contentType: "image/png" };
+  const id = "x".repeat(43);
+  assert.deepEqual(await cardImage(id, () => image), { retry: true });
+  assert.equal(await cardImage(id, verifyOnly => verifyOnly ? undefined : image), undefined);
+  killed = false;
+  assert.equal(await cardImage(id, () => image), undefined);
 });
 
 test("a real 4K ImageView is downscaled over MCP, the Live original is untouched and replacement revokes cached bytes", async t => {
@@ -284,7 +324,7 @@ test("a real 4K ImageView is downscaled over MCP, the Live original is untouched
   await render(c, job_id, { meta });
   const { images: [{ image_id }] } = await snapshot(c, job_id, s => s.image_count === 1, { meta });
   const get = () => action(c, job_id, "image", { image_id }, { meta });
-  const [a, b] = await Promise.all([get(), get()]);
+  const [a, b] = await Promise.all([imageWithRetry(get), imageWithRetry(get)]);
   if (["win32", "darwin"].includes(process.platform)) {
     assert.equal(a.status, "ok");
     assert.match(a.data_uri, /^data:image\/jpeg;base64,/);
@@ -401,18 +441,20 @@ test("the same visible card paints app-only counters synchronously and hydrates 
     assert.equal(get("phase").textContent, "Build");
     assert.equal(get("fraction").textContent, "3 / 4");
     assert.equal(get("commands").textContent, "13 commands");
-    assert.equal(get("model").textContent, "model-1 · high");
+    assert.equal(get("model").textContent, "model-1 · High");
+    assert.equal(get("cancel").disabled, early);
     assert.equal(get("elapsed").textContent, "07:14");
     assert(!get("cancel").hidden && get("summary").hidden && get("media").hidden);
     assert.equal(h.calls().length, early ? 0 : 1);
     if (early) await h.start();
+    assert(!get("cancel").disabled);
     h.mount("running", thread, first);
     h.visible(false);
     h.visible(true);
     assert.equal(h.calls("snapshot", true).length, 1);
     h.respond("snapshot", running);
     await tick();
-    assert.equal(get("summary").textContent, running.summary);
+    assert.equal(get("currentReport").textContent, running.summary);
     assert.equal(get("title").textContent, running.title);
     assert.deepEqual(visibility, []);
   }
@@ -432,6 +474,12 @@ test("a terminal first frame still refreshes once and an unrelated initial snaps
   h.visible(true);
   assert.equal(h.calls("snapshot", true).length, 1);
   assert(!h.get("open").hidden);
+  h.get("open").click();
+  h.respond("open_in_codex", { status: "unavailable" });
+  await tick();
+  assert(h.get("open").hidden);
+  h.get("open").click();
+  assert.equal(h.calls("open_in_codex", true).length, 1);
   const other = pane();
   await other.start();
   other.mount("running", thread, { ...running, job_id: view_id });
@@ -524,7 +572,7 @@ test("archive hydration runs exactly once for every terminal state and never fal
     }
     assert(h.get("body").hidden && !h.get("archive").hidden);
     assert(h.get("status").textContent);
-    assert.equal(h.get("summary").textContent, "");
+    assert.equal(h.get("currentReport").textContent, "");
     assert.equal(h.get("check").hidden, status !== "completed");
     h.get("open").click();
     assert.deepEqual(h.calls()[0].params.arguments, { job_id: thread, view_id, action: "open_in_codex" });
@@ -532,6 +580,78 @@ test("archive hydration runs exactly once for every terminal state and never fal
     await tick();
     assert.equal(h.timers.size, 0);
   }
+});
+
+test("card formats only known model tokens and effort labels without altering protocol data", async () => {
+  const h = pane();
+  await h.start();
+  h.mount("running", thread, { ...running, model: "gpt-6.3-astra", effort: "persistent" });
+  assert.equal(h.get("model").textContent, "GPT-6.3-Astra · Persistent");
+  for (const [model, effort, expected] of [
+    ["gpt-6.4-astra", "xhigh", "GPT-6.4-Astra · XHigh"],
+    ["gpt-6.1-terra", "ultra", "GPT-6.1 Terra · Ultra"],
+    ["gpt-5.4-mini", "high", "GPT-5.4-Mini · High"],
+    ["gpt-next-codex-max", "minimal", "GPT-next-Codex-Max · Minimal"],
+    ["codex-auto-review", "none", "Codex Auto Review · None"],
+    ["o3-mini", "high", "o3-mini · High"], ["o4-mini", null, "o4-mini"],
+    ["Lab.ThirdParty-MIX", "custom-X", "Lab.ThirdParty-MIX · custom-X"],
+    [undefined, "medium", "Medium"], [null, null, ""],
+  ]) {
+    if (!h.calls("snapshot").length) h.fire(2000);
+    h.respond("snapshot", { ...running, model, effort });
+    await tick();
+    assert.equal(h.get("model").textContent, expected);
+  }
+});
+
+test("streaming uses one message at a time, coalesces paragraph jumps and cancels stale transitions", async () => {
+  const h = pane(), { get } = h;
+  const swaps = [], pushes = [];
+  for (const [id, list] of [["summary", swaps], ["reportLines", pushes]]) {
+    get(id).animate = frames => {
+      const anim = { frames, cancel() { this.cancelled = true; } };
+      list.push(anim);
+      return anim;
+    };
+  }
+  await h.start();
+  h.mount();
+  const send = async (seq, segment_id, current, previous = "", streaming = true, extra = {}) => {
+    if (!h.calls("snapshot").length) h.fire(2000);
+    h.respond("snapshot", { ...running, report: { seq, segment_id, current, previous, streaming }, ...extra });
+    await tick();
+  };
+  await send(1, 1, "first");
+  await send(1, 1, "first grows");
+  assert.equal(swaps.length, 1);
+  assert.equal(get("currentReport").textContent, "first grows");
+  assert.equal(get("announcement").textContent, "first");
+  await send(1, 4, "four", "three");
+  assert.equal(pushes.length, 1);
+  assert.equal(get("previousReport").textContent, "three");
+  assert(!get("priorLine").hidden);
+  await send(1, 4, "four revised", "three", false);
+  h.dispatch({ method: "ui/notifications/host-context-changed", params: { theme: "dark" } });
+  assert.equal(pushes.length, 1);
+  assert.equal(swaps.length, 1);
+  await send(2, 1, "four revised");
+  assert.equal(swaps.length, 2);
+  await send(3, 1, "newest");
+  assert.equal(get("currentReport").textContent, "four revised");
+  swaps[1].onfinish();
+  assert.equal(get("currentReport").textContent, "newest");
+  assert(get("priorLine").hidden && !get("previousReport").textContent);
+  await send(4, 1, "stale");
+  await send(4, 1, "stale", "", true, { phase: "waiting_input" });
+  swaps.at(-1).onfinish();
+  assert(get("summary").hidden && !get("currentReport").textContent);
+  h.visible(false);
+  h.visible(true);
+  await send(5, 1, "back");
+  assert.equal(swaps.length, 4);
+  assert.equal(get("currentReport").textContent, "back");
+  await send(6, 1, "done", "", false, complete);
+  assert(get("summary").hidden && !get("announcement").textContent);
 });
 
 test("a plan-free card shimmers only active text, replaces a single report, then clears it on completion", async () => {
@@ -554,25 +674,25 @@ test("a plan-free card shimmers only active text, replaces a single report, then
   await tick();
   assert(get("phase").classList.shimmer && get("fraction").hidden && get("segments").hidden);
   assert.equal(get("phase").textContent, "验证结果");
-  assert.equal(get("summary").textContent, "Checking changes");
+  assert.equal(get("currentReport").textContent, "Checking changes");
   for (const summary of ["second", "third"]) {
     h.fire(2000);
     h.respond("snapshot", { ...sample, summary });
     await tick();
   }
   assert.equal(animations.length, 2);
-  assert.equal(get("summary").textContent, "Checking changes");
+  assert.equal(get("currentReport").textContent, "Checking changes");
   assert.equal(animations[1].frames[1].opacity, 0);
   assert.equal(animations[1].frames[1].transform, "translateY(-6px)");
   animations[1].onfinish();
-  assert.equal(get("summary").textContent, "third");
+  assert.equal(get("currentReport").textContent, "third");
   assert.equal(animations[2].frames[0].transform, "translateY(8px)");
   assert.equal(animations[2].frames[1].opacity, 1);
   h.fire(2000);
   h.respond("snapshot", { ...complete, image_count: 5 });
   await tick();
   assert.equal(get("archive").textContent, "3 / 4 步 · 07:14 · 5 张图");
-  assert.equal(get("summary").textContent, "");
+  assert.equal(get("currentReport").textContent, "");
   assert(!get("paging") && !get("steer") && !get("composer"));
 });
 
@@ -691,7 +811,7 @@ test("image callbacks are bounded, ordered, cached between polls, and lazy on hi
   archived.respond("open_in_codex", { status: "expired" });
   await tick();
   assert(archived.get("card").hidden);
-  assert.equal(archived.get("summary").textContent, "");
+  assert.equal(archived.get("currentReport").textContent, "");
   assert.equal(archived.get("notice").textContent, "任务记录已过期或已清理");
 });
 
@@ -744,6 +864,6 @@ test("a real bridge receipt drives the shipped script through wait, external ste
   await forward(restored, next, "snapshot");
   assert(restored.get("body").hidden);
   assert.equal(restored.timers.size, 0);
-  assert.equal(restored.get("summary").textContent, "");
+  assert.equal(restored.get("currentReport").textContent, "");
   assert.equal(f.events("turn/steer").length, 1);
 });

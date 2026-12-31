@@ -147,12 +147,20 @@ test("timeouts continue exactly once. Unclaimed success and failure survive unti
 test("withdrawal without turn ID, server completion, cancel and shutdown clear timers. Async messages stay readable", async t => {
   const f = fixture(t, { CODEX_BRIDGE_QUESTION_TIMEOUT_MS: "600" });
   const { data, close } = await f.connect();
-  const run = prompt => data("start", { cwd: f.dir, prompt, wait_seconds: 3 });
+  const run = async prompt => {
+    const { job_id } = await data("start", { cwd: f.dir, prompt });
+    return data("wait", { job_id });
+  };
   for (const suffix of ["[withdraw]", "[early][withdraw]", "[end]"]) {
     const job = await run("[question]" + suffix);
+    // A question can wake wait before the withdrawal or turn completion
+    // arrives in the next pipe read. Observe it clearing before collecting.
+    const pending = () => feed(f).find(row => row.job_id === job.job_id)?.phase === "waiting_input";
+    for (let i = 0; job.needs_input && i < 30 && pending(); i++) await delay(10);
     const done = await data("wait", { job_id: job.job_id });
     assert.equal(done.status, "completed");
     assert(!done.needs_input);
+    assert.equal(done.reply, suffix === "[end]" ? "Server ended the turn" : "Question withdrawn");
   }
   const async = await run("[async]");
   assert.match(async.reply, /Choose a folder\nsrc \/ lib/);
@@ -162,7 +170,7 @@ test("withdrawal without turn ID, server completion, cancel and shutdown clear t
   assert.equal(cancelled.status, "cancelled");
   assert.equal((await data("control", question(q))).status, "stale_request");
   await delay(700);
-  await run("[question]");
+  assert((await run("[question]")).needs_input);
   await close();
   assert.equal(f.events("turn/interrupt").length, 2);
   assert.deepEqual(responses(f), []);

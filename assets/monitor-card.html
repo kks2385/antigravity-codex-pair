@@ -19,7 +19,11 @@ body {
   --line: var(--color-border-secondary, color-mix(in srgb, var(--fg) 10%, transparent));
   --edge: var(--color-border-primary, color-mix(in srgb, var(--fg) 16%, transparent));
   --hover: color-mix(in srgb, var(--fg) 6%, transparent);
-  --warn: var(--color-status-warn, light-dark(#a45708, #e7ad51));
+  --warn: var(--color-text-warning, var(--color-status-warn, light-dark(#a45708, #e7ad51)));
+  --contact: 0 1px 2px light-dark(rgb(0 0 0 / 6%), rgb(0 0 0 / 28%)), 0 1px 3px light-dark(rgb(0 0 0 / 4%), rgb(0 0 0 / 20%));
+  --elevation: inset 0 1px 0 light-dark(transparent, rgb(255 255 255 / 6%)),
+    0 1px 2px light-dark(rgb(0 0 0 / 5%), rgb(0 0 0 / 16%)),
+    0 4px 12px -2px light-dark(rgb(0 0 0 / 5%), rgb(0 0 0 / 32%));
   --mono: var(--font-mono, ui-monospace, "SFMono-Regular", Consolas, monospace);
   color: var(--fg);
   font: 13px/1.55 var(--font-sans, -apple-system, BlinkMacSystemFont, "Segoe UI", "Microsoft YaHei UI", system-ui, sans-serif);
@@ -36,11 +40,15 @@ button:disabled { cursor: default; opacity: .45 }
 .ellipsis { white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
 #notice, #message { color: var(--sub); font-size: 12px; padding: 5px 0 }
 #message { margin: 5px 14px }
+#root { padding: 2px 3px 6px }
 #card {
-  background: color-mix(in srgb, var(--fg) 2.5%, transparent);
-  border: 1px solid var(--line); border-radius: 11px; transition: border-color .18s;
+  background: color-mix(in srgb, var(--fg) 2.5%, color-mix(in srgb, var(--color-background-primary, transparent) 38%, transparent));
+  border: 1px solid var(--line); border-radius: 12px; box-shadow: var(--elevation);
+  transition: border-color .18s, box-shadow .18s;
 }
-#card:hover { border-color: var(--edge) }
+#card:is(:hover, :focus-within) {
+  border-color: var(--edge); box-shadow: var(--elevation), 0 2px 6px -2px rgb(0 0 0 / 7%);
+}
 /* Reserve the header, phase and counters even before the host sends a receipt. */
 #card.active { min-height: 113px }
 .pending #phase { min-height: 1.55em }
@@ -66,14 +74,14 @@ header { gap: 9px; height: 42px; padding: 0 14px }
 #spinner { flex: none; width: 12px; height: 12px; border-radius: 50%; border: 1.5px solid var(--edge); border-top-color: var(--fg); animation: spin 1.15s linear infinite }
 @keyframes spin { to { transform: rotate(360deg) } }
 .wait #spinner { width: 6px; height: 6px; margin: 0 3px; border: 0; background: var(--warn); animation: none }
-#check { width: 14px; height: 14px; color: var(--color-status-ok, light-dark(#15803d, #4ade80)); flex: none }
+#check { width: 14px; height: 14px; color: var(--color-text-success, var(--color-status-ok, light-dark(#15803d, #4ade80))); flex: none }
 .done #title { font-weight: 520 }
 #cancel { display: grid; place-items: center; width: 22px; height: 22px; padding: 0; opacity: .28 }
 #cancel::after { content: ""; width: 7px; height: 7px; border-radius: 1.5px; background: currentColor }
 #card:hover #cancel, #card:focus-within #cancel { opacity: 1 }
 #confirm { gap: 4px; animation: reveal .18s ease-out }
 #confirm button { font-weight: 550 }
-#yes { color: var(--color-status-danger, light-dark(#b42318, #ff8f85)) }
+#yes { color: var(--color-text-danger, var(--color-status-danger, light-dark(#b42318, #ff8f85))) }
 #body { padding: 0 14px 12px }
 #plan { margin-top: 9px; gap: 10px; color: var(--sub); font-size: 12px }
 #segments { display: flex; gap: 4px; max-width: 42%; flex: none }
@@ -91,18 +99,33 @@ header { gap: 9px; height: 42px; padding: 0 14px }
 }
 @keyframes shimmer { from { background-position: 100% 0 } to { background-position: -100% 0 } }
 #summary {
-  margin: 10px 0 0; font-size: 12.5px; line-height: 1.6;
-  overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden;
+  margin-top: 10px; font-size: 12.5px; line-height: 1.6;
+  overflow-wrap: anywhere; overflow: hidden; max-height: 3lh;
 }
+#summary.streaming { height: 3lh }
+#reportLines > div { display: flex; flex-direction: column; justify-content: flex-end; overflow: hidden }
+#reportLines span { flex: none }
+#priorLine { max-height: 1lh; color: color-mix(in srgb, var(--fg) 58%, transparent) }
+#currentLine { max-height: 3lh }
+#priorLine:not([hidden]) + #currentLine { max-height: 2lh }
+#announcement { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%) }
 #media, #strip { gap: 7px }
 #media { margin-top: 11px }
-.thumb { padding: 0; width: 72px; aspect-ratio: 18 / 11; overflow: hidden; border-radius: 6px; background: var(--hover); transition: transform .16s }
+.thumb, #photo {
+  border-radius: 7px; box-shadow: var(--contact);
+  transition: transform .16s ease-out, box-shadow .16s;
+}
+.thumb { position: relative; padding: 0; width: 72px; aspect-ratio: 18 / 11; overflow: hidden; background: var(--hover) }
 .thumb img { width: 100%; height: 100%; display: block; object-fit: cover }
-button.thumb:hover { transform: translateY(-1px) }
+.thumb::after { content: ""; position: absolute; inset: 0; border-radius: inherit; box-shadow: inset 0 0 0 1px var(--edge); pointer-events: none }
+button.thumb:hover, #photo:hover { transform: translateY(-1px); box-shadow: var(--elevation) }
 .thumb[aria-expanded="true"] { outline: 1px solid var(--sub); outline-offset: 1px }
 #preview { margin-top: 10px; animation: reveal .24s ease-out }
 @keyframes reveal { from { opacity: 0; transform: translateY(4px) } to { opacity: 1; transform: translateY(0) } }
-#photo { display: block; max-width: 100%; max-height: 300px; margin: 0 auto; border-radius: 5px; object-fit: contain }
+#photo {
+  display: block; max-width: 100%; max-height: 300px; margin: 0 auto; object-fit: contain;
+  outline: 1px solid var(--edge); outline-offset: -1px;
+}
 .preview-head, footer { justify-content: space-between; gap: 10px }
 .preview-head { margin-top: 4px }
 #closePhoto { flex: none }
@@ -157,7 +180,13 @@ footer { margin-top: 10px; padding-top: 8px; border-top: 1px solid var(--color-b
         <span id="segments" aria-hidden="true" hidden></span>
         <span id="phase" class="ellipsis" dir="auto"></span><span id="wait" hidden></span>
       </div>
-      <p id="summary" dir="auto" aria-live="polite" aria-atomic="true" hidden></p>
+      <div id="summary" hidden>
+        <div id="reportLines">
+          <div id="priorLine" hidden><span id="previousReport" dir="auto"></span></div>
+          <div id="currentLine"><span id="currentReport" dir="auto"></span></div>
+        </div>
+      </div>
+      <span id="announcement" aria-live="polite" aria-atomic="true"></span>
       <div id="media" hidden><div id="strip"></div><span id="extra" hidden></span></div>
       <div id="preview" hidden>
         <img id="photo" alt="">
@@ -205,6 +234,20 @@ function showText(id, value) {
 function count(n, key) {
   return n + " " + tr(key) + (!zh && n !== 1 && key !== "failedCount" ? "s" : "");
 }
+const modelLabels = new Map([
+  ["codex-auto-review", "Codex Auto Review"], ["gpt-6.1-terra", "GPT-6.1 Terra"],
+  ...["o1", "o3", "o3-mini", "o4-mini"].map(id => [id, id]),
+]);
+const modelWords = new Set(["astra", "sol", "terra", "luna", "codex", "mini", "max", "pro", "spark", "nano", "reserve"]);
+const efforts = new Map(["None", "Minimal", "Low", "Medium", "High", "XHigh", "Max", "Ultra", "Persistent"]
+  .map(label => [label.toLowerCase(), label]));
+function modelLabel(id) {
+  if (modelLabels.has(id)) return modelLabels.get(id);
+  if (!id?.startsWith("gpt-")) return id;
+  return "GPT-" + id.slice(4).split("-").map(word =>
+    modelWords.has(word) ? word[0].toUpperCase() + word.slice(1) : word).join("-");
+}
+
 function duration(value) {
   const s = Math.max(0, Math.floor(value || 0));
   const two = n => String(n).padStart(2, "0");
@@ -329,6 +372,7 @@ async function refresh() {
       closePreview();
     }
     render();
+    resume = false;
   } catch {
     if (!connected) return;
     if (state) { problem = true; feedback = "disconnected"; }
@@ -340,35 +384,65 @@ async function refresh() {
   }
 }
 
-// A single live region and sequential animations prevent overlap. A newer
-// poll during the exit replaces the target without reviving an older line.
-let wanted = "", animation, leaving = false;
-function report(value) {
+// Only the two paragraphs of one message may share the viewport. A later
+// snapshot replaces the pending target of an exit, never queues another one.
+let displayed, wanted, animation, movement, leaving = false, resume = false;
+function paintReport(next, push = false) {
+  const same = next && displayed && next.seq != null && displayed.seq === next.seq;
+  const changedSegment = same && displayed.segment_id !== next.segment_id;
+  const wasStreaming = same && displayed.streaming;
+  const box = $("summary");
+  if (!same || changedSegment || !push) movement?.cancel();
+  text("previousReport", next?.previous || "");
+  text("currentReport", next?.current || "");
+  $("priorLine").hidden = !next?.previous;
+  box.classList.toggle("streaming", !!next?.streaming);
+  box.hidden = !next;
+  // Announce a new message or a completed paragraph, not each polling tick.
+  if (!next || !same || changedSegment || (wasStreaming && !next.streaming)) {
+    text("announcement", next ? (changedSegment && next.streaming ? next.previous : next.current) : "");
+  }
+  if (push && changedSegment && next.previous && next.segment_id > displayed.segment_id) {
+    movement = $("reportLines").animate?.([
+      { transform: "translateY(1lh)" }, { transform: "translateY(0)" },
+    ], { duration: 220, easing: "cubic-bezier(.2,.7,.2,1)" });
+  }
+  displayed = next;
+}
+function report(data, fallback = "") {
   const el = $("summary");
-  wanted = value;
-  if (!value || !el.animate || window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) {
+  const valid = Number.isSafeInteger(data?.seq) && Number.isSafeInteger(data.segment_id) &&
+    typeof data.current === "string" && typeof data.previous === "string";
+  const next = valid ? (data.current ? data : null) : fallback ? { current: fallback } : null;
+  wanted = next;
+  if (!next || resume || !visible() || !el.animate || window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) {
     animation?.cancel();
     leaving = false;
-    showText("summary", value);
+    paintReport(next);
     return;
   }
-  if (leaving || el.textContent === value) return;
+  if (leaving) return;
+  if (displayed && (valid ? displayed.seq === next.seq : displayed.seq == null && displayed.current === next.current)) {
+    paintReport(next, true);
+    return;
+  }
+  movement?.cancel();
   animation?.cancel();
   const enter = () => {
     leaving = false;
-    showText("summary", wanted);
+    paintReport(wanted);
     animation = el.animate([
       { opacity: 0, transform: "translateY(8px)" }, { opacity: 1, transform: "translateY(0)" },
     ], { duration: 300, easing: "cubic-bezier(.16, 1, .3, 1)" });
   };
-  if (!el.textContent) { enter(); return; }
+  if (!displayed) { enter(); return; }
   leaving = true;
   const exit = el.animate([
     { opacity: 1, transform: "translateY(0)" }, { opacity: 0, transform: "translateY(-6px)" },
   ], { duration: 180, easing: "ease-in", fill: "forwards" });
   animation = exit;
   exit.onfinish = () => {
-    if (animation !== exit || !leaving) return;
+    if (animation !== exit || !leaving || closed) return;
     exit.cancel();
     enter();
     resize();
@@ -493,7 +567,7 @@ function expire() {
 function controls() {
   const live = active();
   $("cancel").hidden = !live || !state.can_cancel || !!confirmation;
-  $("cancel").disabled = !!acting;
+  $("cancel").disabled = !connected || !!acting;
   $("cancel").title = tr("stop");
   $("cancel").setAttribute("aria-label", tr("stop"));
   $("confirm").hidden = !confirmation;
@@ -501,7 +575,7 @@ function controls() {
   $("fraction").hidden = !live || !state.progress?.plan_total || phaseCode() === "waiting_input" || !!confirmation;
   for (const key of ["question", "yes", "keep"]) text(key, tr(key));
   $("open").hidden = live || !state.can_open;
-  $("open").disabled = !!acting;
+  $("open").disabled = !connected || !!acting;
   $("open").title = tr("open");
   $("open").setAttribute("aria-label", tr("open"));
   text("openLabel", tr("open"));
@@ -539,7 +613,7 @@ function render() {
   if (state.status === "expired") {
     $("card").hidden = true;
     showText("notice", tr("expired"));
-    report("");
+    report(null);
     text("title", "");
     gallery();
     return;
@@ -564,13 +638,14 @@ function render() {
     text("commands", count(p.command_count || 0, "command"));
     text("changes", count(p.edit_count || 0, "change"));
     showText("failures", p.failed_command_count ? count(p.failed_command_count, "failedCount") : "");
-    showText("model", [state.model, state.effort].filter(Boolean).join(" · "));
+    showText("model", [modelLabel(state.model), efforts.get(state.effort) ?? state.effort].filter(Boolean).join(" · "));
   }
   const stepLabel = fraction && fraction + (zh ? " 步" : p.plan_total === 1 ? " step" : " steps");
   showText("archive", live ? "" : [stepLabel, duration(p.elapsed_seconds),
     state.image_count ? count(state.image_count, "image") : ""].filter(Boolean).join(" · "));
   $("archive").title = $("archive").textContent;
-  report(live && phase !== "waiting_input" ? state.summary || "" : "");
+  if (live && phase !== "waiting_input") report(state.report, state.summary);
+  else report(null);
   controls();
   gallery();
 }
@@ -597,6 +672,7 @@ async function perform(action, args) {
         confirmTimer = setTimeout(keep, 10000);
       }
     } else if (result.status !== "opened" && result.status !== "cancelled") {
+      if (action === "open_in_codex" && result.status === "unavailable") state = { ...state, can_open: false };
       feedback = ["confirmation_required", "open_failed"].includes(result.status) ? result.status : "unavailable";
     }
   } catch { feedback = "unavailable"; }
@@ -630,6 +706,8 @@ const observer = new ResizeObserver(resize);
 observer.observe($("root"));
 document.addEventListener("visibilitychange", () => {
   if (!visible()) {
+    resume = true;
+    if (displayed || leaving) report(state?.report, state?.summary);
     disarm();
     if (state) controls();
   } else if (connected) {
@@ -678,6 +756,7 @@ window.addEventListener("message", ev => {
       closed = true;
       observer.disconnect();
       animation?.cancel();
+      movement?.cancel();
       disarm();
       schedule();
       for (const task of [...pending.values(), ...queue]) {
@@ -706,6 +785,7 @@ request("ui/initialize", {
   onhostcontextchanged(host.hostContext);
   connected = true;
   send({ method: "ui/notifications/initialized", params: {} });
+  if (state) controls();
   resize();
   if (receiptReady) void refresh();
 }).catch(() => { if (!closed) { notice = "disconnected"; render(); } });

@@ -51,18 +51,42 @@ function measurePrefix(value, limit, budget = Infinity) {
   return { chars, bytes, end };
 }
 
-// Preserve web links as a unit. Spaces are legal inside directory names such as
-// Program Files, but a following URL or another drive starts a separate token.
-const unixRoot = String.raw`\/(?:Users|home|root|var|tmp|etc|opt|private|usr|bin|sbin|mnt|Volumes|Applications|Library)\/`;
-const quotedPath = new RegExp(String.raw`(["'])(?:[a-z]:[\\/]|\\\\|${unixRoot})[^\r\n"']*\1`, "gi");
-// A code span may contain spaces in any component. Keep its Markdown
-// delimiters, including when the closing delimiter has not streamed in yet.
-const inlinePath = new RegExp(String.raw`(?<=\x60)(?:[a-z]:[\\/]|\\\\|${unixRoot}|file:\/\/)[^\x60\r\n]*`, "gi");
-const unixPath = new RegExp(String.raw`(?<![\w./-])${unixRoot}[^\s\x60"'<>|,，。；;]*`, "gi");
-const part = String.raw`[^\s\x60\\/"'<>|:,，。；;]`;
-const word = String.raw`[^\s\x60\\/"'<>|:,，。；;.]`;
-const windowsPath = new RegExp(String.raw`(?<![\w./-])(?:[a-z]:[\\/]|\\\\)` +
-  String.raw`(?:${part}+(?: ${part}+)*[\\/])*(?:(?:${word}+ ){1,5}${part}+\.[\w-]+|${part}*)`, "gi");
+// Match whole paths before deciding which components may be shown. Delimited
+// paths can contain spaces, and a streamed code span may still be open.
+const windowsRoot = /^(?:[a-z]:[\\/]|[\\/]{2})/i;
+// A punctuation mark inside a name (O'Connor, repo,backup) must not
+// terminate the match at a workspace prefix and expose the suffix.
+const punctuation = String.raw`[',:;](?![a-z]:)(?=[^\s\x60\\/"'<>|:,，。；;])`;
+const part = String.raw`(?:[^\s\x60\\/"'<>|:,，。；;]|${punctuation})`;
+const word = String.raw`(?:[^\s\x60\\/"'<>|:,，。；;.]|${punctuation})`;
+const bareName = String.raw`(?:${part}+(?: ${part}+)*[\\/]+)*(?:(?:${word}+ ){1,5}${part}+\.[\w-]+|${part}*)`;
+const localPath = new RegExp([
+  // Keep the matching quotes outside the replacement, including Markdown.
+  String.raw`(?<=\x60)(?:[a-z]:[\\/]|\\\\|\/(?=[^\s\x60])|file:\/\/)[^\x60\r\n]*`,
+  String.raw`(["'])(?:[a-z]:[\\/]|\\\\|\/(?=[^\s"'])|file:\/\/)(?:(?!\1)[^\r\n\x60])*\1`,
+  String.raw`\bfile:\/\/(?:\/*[a-z]:)?[\\/]*${bareName}`,
+  String.raw`[\\/]{2}[?.][\\/](?:[a-z]:[\\/])?${bareName}`,
+  String.raw`(?:[a-z]:[\\/]+|[\\/]{2,})${bareName}`,
+  // Restrict leading slashes to token boundaries. Keep fractions, dates,
+  // relative names and ordinary prose such as "甲/乙、/丙" intact.
+  String.raw`(?<![\p{L}\p{N}_./\\<>)\]}-])\/(?=${part}+(?:\/| [^/\s]+\/)|[a-z]{2,}\b|\.[\w-])${bareName}`,
+].join("|"), "giu");
+
+function displayPath(raw, cwd) {
+  if (!cwd || /^file:\/\//i.test(raw) || /[\0\r\n]/.test(raw)) return "[path]";
+  const windows = windowsRoot.test(raw);
+  const paths = windows ? path.win32 : path.posix;
+  if (windows !== windowsRoot.test(cwd) || !paths.isAbsolute(cwd) ||
+      (windows && (/^[\\/]{2}[?.][\\/]/.test(raw) || /^[\\/]{2}[?.][\\/]/.test(cwd)))) return "[path]";
+  if (!windows && raw.includes("\\")) return "[path]";
+  const base = paths.normalize(cwd);
+  // A drive, share or filesystem root is too broad to disclose descendants.
+  if (base === paths.parse(base).root) return "[path]";
+  const relative = paths.relative(base, raw);
+  if (!relative) return ".";
+  if (paths.isAbsolute(relative) || /^(?:\.\.(?:[\\/]|$)|[a-z]:)/i.test(relative)) return "[path]";
+  return "." + paths.sep + relative;
+}
 
 function redact(text, hidden = [], cwd) {
   text = text.replace(/\x1b\[[0-9;]*[a-z]/gi, "")
@@ -81,9 +105,16 @@ function redact(text, hidden = [], cwd) {
   }
   return text.split(/(https?:\/\/[^\s\x60"'<>\\，。；]+)/i).map((segment, i) => {
     if (i % 2) return segment;
-    if (cwd && cwd.length > 1) segment = segment.replaceAll(cwd, ".");
-    segment = segment.replace(inlinePath, "[path]").replace(/\bfile:\/\/[^\s\x60"'<>，。；]+/gi, "[path]");
-    return segment.replace(quotedPath, "[path]").replace(windowsPath, "[path]").replace(unixPath, "[path]");
+    return segment.replace(localPath, (raw, quote, at) => {
+      if (quote) return quote + displayPath(raw.slice(1, -1), cwd) + quote;
+      if (at && /[\w./\\-]/.test(segment[at - 1])) return "[path]";
+      // Do not consume the closing delimiter of a Markdown link or a
+      // parenthesized path. A balanced "(x86)" remains part of the name.
+      if (raw.endsWith(")") && !raw.includes("(") && segment[at - 1] !== "\x60") {
+        return displayPath(raw.slice(0, -1), cwd) + ")";
+      }
+      return displayPath(raw, cwd);
+    });
   }).join("");
 }
 
@@ -135,7 +166,7 @@ function readRecord(file) {
 // Retain only metadata for the list and at most one selected task's body.
 const summaries = new Map();
 let selectedTrace;
-function traces(dir) {
+function traces(dir, verifyId) {
   const rows = [];
   const present = new Set();
   for (const entry of entries(dir)) {
@@ -147,7 +178,11 @@ function traces(dir) {
       const stat = fs.lstatSync(file);
       if (!stat.isFile() || stat.nlink !== 1) continue;
       let cached = summaries.get(file);
-      if (!cached || ["ino", "dev", "size", "mtimeMs"].some(k => stat[k] !== cached.stat[k])) {
+      // In-place rewrites of an archive can share both size and timestamps on
+      // Windows. Recheck the requested archive before trusting its access or
+      // retention fields. The list and running polls keep their normal cache.
+      const verifyArchive = id === verifyId && cached && !active(cached.summary);
+      if (!cached || verifyArchive || ["ino", "dev", "size", "mtimeMs"].some(k => stat[k] !== cached.stat[k])) {
         const row = readRecord(file);
         if (row?.job_id !== id) continue;
         const { job_id, thread_id, conversation_id, title, mode, status, phase, owner_pid, ephemeral,
@@ -157,6 +192,7 @@ function traces(dir) {
           summary: { job_id, thread_id, conversation_id, title, mode, status, phase, owner_pid, ephemeral,
           started_at, finished_at, updated_at, cwd_name, draft_id } };
         summaries.set(file, cached);
+        if (id === verifyId && !excluded(row)) selectedTrace = { file, entry: cached, body: row };
       }
       present.add(file);
       rows.push(cached.summary);
@@ -172,24 +208,24 @@ function traceBody(dir, id) {
   if (!entry) return;
   if (selectedTrace?.entry === entry) return selectedTrace.body;
   const body = readRecord(file);
-  if (body?.job_id !== id || body.ephemeral || body.status === "history_changed") return;
+  if (body?.job_id !== id || excluded(body)) return;
   selectedTrace = { file, entry, body };
   return body;
 }
 
 const endedAt = row => row.finished_at ?? row.updated_at ?? row.started_at ?? 0;
-const excluded = row => row?.ephemeral === true || row?.status === "history_changed";
+const excluded = row => !!row?.ephemeral || row?.status === "history_changed";
 const abandoned = row => active(row) && row.owner_pid && !isPidAlive(row.owner_pid);
 
 // Only the bridge passes a removal callback. Sidecar reads obey the same limits without writing.
-function retainedRows(pluginDataDir, discard) {
+function retainedRows(pluginDataDir, { discard, verifyId } = {}) {
   const dir = path.join(pluginDataDir, "live"), now = Date.now();
   const jobs = readRecord(path.join(pluginDataDir, "jobs-snapshot.json"))?.jobs;
   const feed = new Map(), rows = new Map();
   for (const row of Array.isArray(jobs) ? jobs : []) {
     if (validId(row?.job_id) && !(row.expires_at <= now)) feed.set(row.job_id, row);
   }
-  const candidates = traces(dir).map(trace => {
+  const candidates = traces(dir, verifyId).map(trace => {
     const row = feed.get(trace.job_id);
     feed.delete(trace.job_id);
     if (!row || excluded(trace)) return trace;
@@ -217,13 +253,14 @@ function retainedRows(pluginDataDir, discard) {
 }
 
 export function pruneLiveTraces(pluginDataDir = pluginData) {
-  const retained = retainedRows(pluginDataDir, file => {
+  const discard = file => {
     try {
       removeFile(file);
       forgetImageMap(pluginDataDir, path.basename(file, ".json"));
     }
     catch { /* Another bridge may be writing. Retry on the next cleanup. */ }
-  });
+  };
+  const retained = retainedRows(pluginDataDir, { discard });
   // Repair an interrupted two-file write, without touching a new registration
   // that is still waiting for its first public trace.
   const maps = path.join(pluginDataDir, "live-images");
@@ -1017,7 +1054,7 @@ export function readLiveSnapshot(options = {}) {
 
 export function readLiveDiff({ pluginDataDir = pluginData, jobId, snapshot, conversationId }) {
   if (!validId(jobId) || (conversationId !== undefined && !validConvId(conversationId))) return null;
-  const trace = retainedRows(pluginDataDir).get(jobId);
+  const trace = retainedRows(pluginDataDir, { verifyId: jobId }).get(jobId);
   if (!trace) return null;
   const draft = readDraft(pluginDataDir, trace.draft_id, true);
   if (!draft?.has_diff || (snapshot !== undefined && draft.snapshot !== snapshot)) return null;
@@ -1028,7 +1065,7 @@ export function readLiveDiff({ pluginDataDir = pluginData, jobId, snapshot, conv
 // selection when a record is expired, revoked or in another conversation.
 function exactTrace(pluginDataDir, jobId, conversationId, appDataDir) {
   if (!validId(jobId) || (conversationId !== undefined && !validConvId(conversationId))) return null;
-  const rows = retainedRows(pluginDataDir), row = rows.get(jobId);
+  const rows = retainedRows(pluginDataDir, { verifyId: jobId }), row = rows.get(jobId);
   if (!row) return null;
   if (conversationId !== undefined && row.conversation_id !== conversationId &&
       (row.conversation_id || !conversationJobIds(conversationId, rows, appDataDir).has(jobId))) return null;
@@ -1057,11 +1094,94 @@ export function readMonitorTrace({ pluginDataDir = pluginData, jobId, conversati
   return { ...header, ...entry.monitor, progress: progress ?? liveProgress(row, trace) };
 }
 
-// Preserve full Markdown in Live. Only the short preview shared with the
-// card is plain text. Prefer prose to fence contents, headings and tables.
+const latestReport = events => events.findLast(e => (e.type === "agentMessage" || e.type === "exitedReviewMode") &&
+  typeof e.text === "string" && e.text.trim());
+
+// The card needs the end of the current message, even if a fence or link
+// began well before the visible window. The trace already masks private
+// values, including credentials crossing its cut. Never read raw deltas here.
+function monitorReport(event) {
+  if (!event || !Number.isSafeInteger(event.seq) || event.seq < 0) return;
+  const saved = prefix(event.text, limits.agentMessage);
+  const truncated = !!event.truncated || saved.length < event.text.length;
+  const streaming = event.status === "running" && !truncated;
+  const text = redact(saved);
+  let previous = "", current = "", segment_id = 0, boundary = true;
+  let fence, table = false, linkDepth = 0;
+  const tail = (value, limit) => Array.from(value).slice(-limit).join("").trimStart();
+  function plainText(line) {
+    // Strip targets (including a partially received or nested URL) without
+    // discarding the label. Do not turn a literal privacy mask into "path".
+    let out = "";
+    for (let i = 0; i < line.length; i++) {
+      const c = line[i];
+      if (linkDepth) {
+        if (c === "\\") i++;
+        else if (c === "(") linkDepth++;
+        else if (c === ")") linkDepth--;
+      } else if (c === "]" && line[i + 1] === "(") {
+        linkDepth = 1;
+        i++;
+      } else if (c === "[" && (line.startsWith("[path]", i) || line.startsWith("[redacted]", i))) {
+        const end = line.indexOf("]", i);
+        out += line.slice(i, end + 1);
+        i = end;
+      } else if (c !== "[" && c !== "]" && !(c === "!" && line[i + 1] === "[")) out += c;
+    }
+    return out.replace(/<[^>\n]*(?:>|$)/g, "").replace(/[*\x60]|~~|__/g, "").replace(/\s+/g, " ").trim();
+  }
+  for (let start = 0; start < text.length;) {
+    const nl = text.indexOf("\n", start);
+    let line = text.slice(start, nl < 0 ? text.length : nl).trim();
+    start = nl < 0 ? text.length : nl + 1;
+    const marker = /^(?:\x60{3,}|~{3,})/.exec(line)?.[0];
+    if (fence) {
+      if (marker?.startsWith(fence) && !line.slice(marker.length).trim()) fence = undefined;
+      continue;
+    }
+    if (!linkDepth && marker) {
+      fence = marker;
+      boundary = true;
+      continue;
+    }
+    if (!line) {
+      boundary = true;
+      table = false;
+      linkDepth = 0;
+      continue;
+    }
+    if (!linkDepth && line.includes("|")) {
+      // Wait for a complete row before committing a possible table header.
+      if (table || line.startsWith("|") || (nl < 0 && streaming) ||
+          (nl >= 0 && /^\s*\|?\s*:?-{2}/.test(text.slice(start, start + 32)))) {
+        table = boundary = true;
+        continue;
+      }
+    }
+    table = false;
+    const lead = /^(?:(?:>\s*)+)?(?:#{1,6}\s+|[-+*]\s+|\d+[.)]\s+)/.exec(line);
+    if (lead && !linkDepth) {
+      boundary = true;
+      line = line.slice(lead[0].length).replace(/^\[[ xX]\]\s+/, "");
+    }
+    if (!linkDepth && /^(?:[-_=:|*#>~\s]+|\d+[.)])$/.test(line)) continue;
+    const part = plainText(line.replace(/^>\s*/, ""));
+    if (!part) continue;
+    if (boundary) {
+      segment_id++;
+      previous = tail(current, 96);
+      current = "";
+      boundary = false;
+    }
+    current = tail(current ? current + " " + part : part, 240);
+    if (lead?.[0].includes("#")) boundary = true;
+  }
+  return { seq: event.seq, streaming, segment_id, previous, current, truncated };
+}
+
+// Keep the original short prose preview for older consumers and Live.
 function reportSummary(events) {
-  const latest = events.findLast(e => (e.type === "agentMessage" || e.type === "exitedReviewMode") &&
-    typeof e.text === "string" && e.text.trim());
+  const latest = latestReport(events);
   if (!latest) return "";
   const prose = [], fallback = [];
   let fence;
@@ -1095,6 +1215,7 @@ function monitorSummary(trace) {
   return {
     title: monitorTitle(trace),
     summary: active(trace) ? reportSummary(events) : "",
+    report: active(trace) ? monitorReport(latestReport(events)) : undefined,
     image_count: images.length, images: images.slice(-4),
   };
 }

@@ -561,7 +561,7 @@ test("release check verifies an isolated archive with only the plugin runtime an
   assert.equal(plugin.logo, "assets/logo.svg");
   assert(plugin.keywords.length && plugin.keywords.every(k => /^[a-z0-9]+(-[a-z0-9]+)*$/.test(k)));
   const rules = fs.readFileSync(path.join(dir, "rules/AGENTS.md"), "utf8");
-  assert.match(rules, /inline_card_recommended=true.*codex_app_monitor_card\(job_id=\.\.\.\).*once before waiting/);
+  assert.match(rules, /inline_card_recommended: true.*next_action.*codex_app_monitor_card\(job_id=\.\.\.\).*once before waiting/);
   for (const file of ["assets/monitor-card.html", "scripts/lib/monitor-card.mjs"]) assert(runtime.includes(file));
   assert(rules.includes(`sidecar://${plugin.name}/live/`));
   assert.match(rules, /codex_app_wait\(job_id=\.\.\.\).*waiting in the background.*non-empty `live_link`.*final user-facing reply/);

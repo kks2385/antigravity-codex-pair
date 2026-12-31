@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import os from "node:os";
-import { execFile } from "node:child_process";
+import childProcess from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { createHash } from "node:crypto";
 import { readJson, removeFile, updateJsonFile } from "./common.mjs";
@@ -163,11 +163,15 @@ $out.WriteTo([Console]::OpenStandardOutput())
 
 function convert(exe, args, input) {
   return new Promise((resolve, reject) => {
-    const child = execFile(exe, args, { cwd: path.dirname(exe), windowsHide: true, timeout: 3000,
-      killSignal: "SIGKILL", maxBuffer: thumbnailLimit, encoding: "buffer" },
-    (err, stdout) => err ? reject(err) : resolve(stdout));
-    // A decoder can exit before it consumes the whole pipe.
-    child.stdin?.on("error", reject);
+    let inputError;
+    const child = childProcess.execFile(exe, args, { cwd: path.dirname(exe), windowsHide: true, timeout: 3000,
+      killSignal: "SIGKILL", maxBuffer: thumbnailLimit, encoding: "buffer" }, (error, stdout) => {
+      // On Windows the pipe can close with EOF before the timeout callback.
+      // Prefer the process result so a busy decoder still gets its one retry.
+      if (error || inputError) reject(error || inputError);
+      else resolve(stdout);
+    });
+    child.stdin?.on("error", error => { inputError = error; });
     child.stdin?.end(input);
   });
 }

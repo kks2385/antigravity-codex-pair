@@ -5,72 +5,168 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; connect-src 'self'; img-src 'self' data: blob:; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
 <title>Codex Live</title>
+<script>
+"use strict";
+// Sidecars can be hosted in an opaque frame. Only the direct parent may
+// provide presentation tokens. Never route these messages to the Live API.
+(() => {
+  const root = document.documentElement;
+  const names = ["background", "foreground", "sidebar", "card", "border", "card-border",
+    "muted", "muted-foreground", "primary", "success", "warning", "error",
+    "code-foreground", "font-family", "editor-font-family"];
+  const color = /^(?:#[\da-f]{3,8}|black|white|transparent|(?:rgba?|hsla?|hwb|oklch|oklab|lch|lab)\([+\-.\d% ,/a-z]+\)|color\((?:srgb|display-p3) [+\-.\d% /]+\))$/i;
+  function tokens(read) {
+    const valid = {};
+    for (const name of names) {
+      const s = read("--" + name);
+      if (typeof s !== "string" || !s || s.length > 200 || /[;{}\\\x00-\x1f]|(?:url|var)\s*\(/i.test(s)) continue;
+      const value = s.trim();
+      if (name.endsWith("font-family")) {
+        if (/^[\p{L}\p{N} .,'"_+-]+$/u.test(value) && CSS.supports("font-family", value)) valid[name] = value;
+      } else if (color.test(value) && CSS.supports("color", value)) valid[name] = value;
+    }
+    return valid;
+  }
+  // Let the browser resolve supported color spaces and composite translucent
+  // surfaces before checking contrast. Sample only this private 1px swatch.
+  let swatch;
+  function sample(value, under) {
+    if (!value) return;
+    if (!swatch) {
+      const canvas = document.createElement("canvas");
+      canvas.height = canvas.width = 1;
+      swatch = canvas.getContext("2d", { willReadFrequently: true });
+    }
+    if (!swatch) return;
+    swatch.clearRect(0, 0, 1, 1);
+    for (const paint of [under, value]) if (paint) {
+      swatch.fillStyle = paint;
+      swatch.fillRect(0, 0, 1, 1);
+    }
+    const [r, g, b, a] = swatch.getImageData(0, 0, 1, 1).data;
+    if (a < 255) return;
+    const linear = n => (n /= 255) <= .04045 ? n / 12.92 : ((n + .055) / 1.055) ** 2.4;
+    return { rgb: "rgb(" + [r, g, b].join(" ") + ")", light: .2126 * linear(r) + .7152 * linear(g) + .0722 * linear(b) };
+  }
+  const contrast = (a, b) => (Math.max(a.light, b.light) + .05) / (Math.min(a.light, b.light) + .05);
+  function apply(v) {
+    const base = sample(v.background), sidebar = sample(v.sidebar, base?.rgb);
+    const ink = sample(v.foreground, sidebar?.rgb);
+    const bg = sidebar && ink && contrast(sidebar, ink) >= 4.5 ? sidebar : base;
+    if (bg) root.dataset.theme = bg.light < .18 ? "dark" : "light";
+    else delete root.dataset.theme;
+    const mapped = {
+      bg: bg?.rgb, fg: v.foreground, surface: v.card, border: v.border,
+      "card-border": v["card-border"], "muted-bg": v.muted, "muted-fg": v["muted-foreground"],
+      active: v.primary, success: v.success, warning: v.warning, danger: v.error,
+      code: v["code-foreground"], sans: v["font-family"], mono: v["editor-font-family"],
+    };
+    for (const [key, value] of Object.entries(mapped)) {
+      const property = "--live-" + key;
+      if (value) root.style.setProperty(property, value);
+      else root.style.removeProperty(property);
+    }
+  }
+  let received = {}, lastInline = "";
+  window.addEventListener("message", event => {
+    if (window.parent === window || event.source !== window.parent || event.data?.type !== "theme-change") return;
+    const data = event.data.payload?.cssVariables;
+    if (!data || typeof data !== "object" || Array.isArray(data)) return;
+    const next = tokens(key => Object.hasOwn(data, key) ? data[key] : undefined);
+    if (!Object.keys(next).length) return;
+    // A complete palette replaces stale overrides. Accept individual updates too.
+    received = next.background && next.foreground ? next : { ...received, ...next };
+    apply(received);
+  });
+  function syncInline() {
+    const raw = tokens(key => root.style.getPropertyValue(key));
+    const signature = JSON.stringify(raw);
+    if (signature === lastInline) return; // Ignore our own --live-* writes.
+    lastInline = signature;
+    apply({ ...received, ...raw });
+  }
+  syncInline();
+  new MutationObserver(syncInline).observe(root, { attributes: true, attributeFilter: ["style"] });
+})();
+</script>
 <style>
 :root {
-  color-scheme: light dark;
-  --base: #fafafa; --surface: #fff; --text: #171719;
-  --canvas: var(--host-sidebar, var(--sidebar-background, var(--background, var(--color-background-secondary, var(--color-background-primary, var(--base))))));
-  --paper: var(--color-background-primary, var(--background, var(--surface)));
-  --ink: var(--color-text-primary, var(--foreground, var(--text)));
-  --sub: var(--color-text-secondary, var(--muted-foreground, color-mix(in srgb, var(--ink) 67%, transparent)));
-  --muted: var(--color-text-tertiary, color-mix(in srgb, var(--ink) 54%, transparent));
-  --edge: var(--color-border-secondary, var(--border, color-mix(in srgb, var(--ink) 10%, transparent)));
-  --line: var(--color-border-tertiary, color-mix(in srgb, var(--ink) 7%, transparent));
-  --tint: color-mix(in srgb, var(--ink) 2.5%, transparent);
-  --hover: color-mix(in srgb, var(--ink) 6%, transparent);
-  --active: var(--color-status-active, light-dark(#2563eb, #79aafa));
-  --ok: var(--color-status-ok, light-dark(#188448, #54cb82));
-  --warn: var(--color-status-warn, light-dark(#a45708, #e6b05f));
-  --danger: var(--color-status-danger, light-dark(#ba3731, #f6857e));
-  --mono: var(--font-mono, ui-monospace, "SFMono-Regular", Consolas, monospace);
-  --inset: 16px;
-  --micro: 11.5px;
+  color-scheme: light;
+  --live-bg: light-dark(#fafafa, #0c0d0f);
+  --live-surface: light-dark(color-mix(in srgb, var(--live-bg) 65%, white), color-mix(in srgb, var(--live-bg) 97%, white));
+  --live-fg: light-dark(#191919, #f1f1f1);
+  --live-sub: color-mix(in srgb, var(--live-fg) 73%, transparent);
+  --live-muted-fg: color-mix(in srgb, var(--live-fg) 59%, transparent);
+  --live-muted-bg: color-mix(in srgb, var(--live-fg) 6%, var(--live-bg));
+  --live-border: color-mix(in srgb, var(--live-fg) 12%, transparent);
+  --live-card-border: var(--live-border);
+  --live-line: color-mix(in srgb, var(--live-fg) 8%, transparent);
+  --live-tint: color-mix(in srgb, var(--live-fg) 2.5%, transparent);
+  --live-hover: color-mix(in srgb, var(--live-fg) 6%, transparent);
+  --live-track: color-mix(in srgb, var(--live-muted-bg) 86%, var(--live-bg));
+  --live-active: var(--live-fg);
+  --live-success: light-dark(#187b47, #66c98a);
+  --live-warning: light-dark(#995909, #e6b05f);
+  --live-danger: light-dark(#ac332b, #f6857e);
+  --live-code: var(--live-fg);
+  --live-mono: ui-monospace, "SFMono-Regular", Consolas, monospace;
+  --live-sans: -apple-system, BlinkMacSystemFont, "Segoe UI", "Microsoft YaHei UI", system-ui, sans-serif;
+  --live-shadow-xs: inset 0 1px 0 light-dark(transparent, rgb(255 255 255 / 6%)),
+    0 1px 2px light-dark(rgb(0 0 0 / 6%), rgb(0 0 0 / 26%)), 0 1px 3px light-dark(rgb(0 0 0 / 4%), rgb(0 0 0 / 15%));
+  --live-shadow: inset 0 1px 0 light-dark(transparent, rgb(255 255 255 / 6%)),
+    0 1px 2px light-dark(rgb(0 0 0 / 5%), transparent), 0 2px 8px light-dark(rgb(0 0 0 / 3%), rgb(0 0 0 / 32%));
+  --live-inset: 16px;
+  --live-micro: 11.5px;
 }
+:root[data-theme="dark"] { color-scheme: dark }
+:root[data-theme="light"] { color-scheme: light }
 @media (prefers-color-scheme: dark) {
-  :root { --base: #111215; --surface: #0c0d0f; --text: #f2f3f5 }
+  :root:not([data-theme]) { color-scheme: dark }
 }
 * { box-sizing: border-box; min-width: 0 }
 [hidden] { display: none !important }
-html { background: var(--canvas); scroll-padding-top: 58px; scrollbar-width: thin; scrollbar-color: var(--edge) transparent }
+html { background: var(--live-bg); scroll-padding-top: 58px; scrollbar-width: thin; scrollbar-color: var(--live-border) transparent }
 body {
-  margin: 0; padding: 0; color: var(--ink) !important; background: var(--canvas) !important;
-  font: 13px/1.6 var(--font-sans, -apple-system, BlinkMacSystemFont, "Segoe UI", "Microsoft YaHei UI", system-ui, sans-serif) !important;
+  margin: 0; padding: 0; color: var(--live-fg); background: var(--live-bg);
+  font: 13px/1.6 var(--live-sans);
   overflow-wrap: anywhere; -webkit-font-smoothing: antialiased;
 }
 h1, h2, h3, h4, p, pre, ol, ul, blockquote { margin: 0 }
 ol, ul { list-style: none; padding: 0 }
 button, select { color: inherit; font: inherit; border: 0; padding: 0; background: transparent; cursor: pointer }
-button { color: var(--sub); border-radius: 5px; transition: color .15s, background .15s }
-button:hover { color: var(--ink); background: var(--hover) }
+button { color: var(--live-sub); border-radius: 5px; transition: color .15s, background .15s }
+button:hover { color: var(--live-fg); background: var(--live-hover) }
 button:disabled { cursor: default; opacity: .48 }
 button:focus-visible, summary:focus-visible, select:focus-visible, [tabindex="0"]:focus-visible {
-  outline: 1.5px solid var(--ink); outline-offset: 2px;
+  outline: 1.5px solid var(--live-fg); outline-offset: 2px;
 }
-summary { list-style: none; cursor: pointer; color: var(--sub) }
+summary { list-style: none; cursor: pointer; color: var(--live-sub) }
 summary::-webkit-details-marker { display: none }
-summary:hover { color: var(--ink) }
-small, .muted, #omitted, .truncation, #offline, #saved { font-size: var(--micro); color: var(--sub) }
+summary:hover { color: var(--live-fg) }
+small, .muted, #omitted, .truncation, #offline, #saved { font-size: var(--live-micro); color: var(--live-sub) }
 .row, .spread { display: flex; align-items: center; gap: 7px }
 .spread { justify-content: space-between }
 .icon { width: 14px; height: 14px; flex: none }
 time, .numeric, #meta, #stats { font-variant-numeric: tabular-nums }
-#offline, #expired { padding: 8px var(--inset); color: var(--warn) }
-#empty { padding: 40px var(--inset); text-align: center }
+#offline, #expired { padding: 8px var(--live-inset); color: var(--live-warning) }
+#empty { padding: 40px var(--live-inset); text-align: center }
 #empty h2 { font-size: 14px; margin-bottom: 6px }
 #others, #returnLatest { padding: 4px 6px; font-size: 12px; text-decoration: underline; text-underline-offset: 3px }
-.retention { display: block; margin-top: 18px; font-size: 11px; color: var(--muted) }
+.retention { display: block; margin-top: 18px; font-size: 11px; color: var(--live-muted-fg) }
 
 /* Two compact rows stay in place while the reader inspects a transcript. */
 #task {
-  position: sticky; top: 0; z-index: 5; padding: 5px var(--inset) 6px;
-  border-bottom: 1px solid var(--line); background: var(--canvas);
+  position: sticky; top: 0; z-index: 5; padding: 4px var(--live-inset) 5px;
+  border-bottom: 1px solid var(--live-line);
+  background: color-mix(in srgb, var(--live-bg) 86%, transparent);
+  backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px);
 }
-#task > .row:first-child { height: 23px }
-#status { width: 6px; height: 6px; color: transparent; flex: none; background: var(--muted); border-radius: 50%; overflow: hidden }
-#status.running, #status.starting, #status.finalizing { background: var(--active) }
-#status.completed { background: var(--ok) }
-#status.waiting_input, #status.waiting_command, #status.stopping { background: var(--warn) }
-#status.failed, #status.timed_out { background: var(--danger) }
+#task > .row:first-child { height: 25px }
+#status { width: 6px; height: 6px; color: transparent; flex: none; background: var(--live-muted-fg); border-radius: 50%; overflow: hidden }
+#status.running, #status.starting, #status.finalizing { background: var(--live-active) }
+#status.completed { background: var(--live-success) }
+#status.waiting_input, #status.waiting_command, #status.stopping { background: var(--live-warning) }
+#status.failed, #status.timed_out { background: var(--live-danger) }
 .switcher { display: flex; align-items: center; flex: 1; position: relative }
 #title, #folder, #currentStep, #usage, #promptPreview, .step-label, #imageName {
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
@@ -78,34 +174,50 @@ time, .numeric, #meta, #stats { font-variant-numeric: tabular-nums }
 #title { font-size: 13px; font-weight: 580; line-height: 1.4; letter-spacing: -.01em }
 .select-wrap { width: 20px; flex: none; display: flex; justify-content: center }
 .select-wrap::after {
-  content: ""; height: 5px; width: 5px; border: solid var(--muted); border-width: 0 1.5px 1.5px 0;
+  content: ""; height: 5px; width: 5px; border: solid var(--live-muted-fg); border-width: 0 1.5px 1.5px 0;
   transform: translateY(-1px) rotate(45deg); pointer-events: none;
 }
 #jobs { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0 }
-#jobs option, #jobs optgroup { color: var(--ink); background: var(--paper) }
-.switcher:has(select:focus-visible) { outline: 1px solid var(--sub); border-radius: 4px }
-#modes { flex: none; gap: 2px }
-#modes button { color: var(--muted); padding: 3px 7px; font-size: var(--micro); line-height: 16px; white-space: nowrap }
-#modes button[aria-pressed="true"] { color: var(--ink); background: var(--hover); font-weight: 550 }
-#meta { height: 16px; margin-top: 1px; font-size: var(--micro); color: var(--muted); white-space: nowrap; gap: 6px }
+#jobs option, #jobs optgroup { color: var(--live-fg); background: var(--live-surface) }
+.switcher:has(select:focus-visible) { outline: 1px solid var(--live-sub); border-radius: 4px }
+#modes {
+  flex: none; position: relative; isolation: isolate; display: grid; grid-template-columns: 1fr 1fr;
+  gap: 0; border-radius: 7px; padding: 2px; background: var(--live-track);
+  box-shadow: inset 0 0 0 1px var(--live-tint);
+}
+#modes::before {
+  content: ""; position: absolute; top: 2px; left: 2px; bottom: 2px; width: calc(50% - 2px);
+  border-radius: 5px; background: var(--live-surface); box-shadow: var(--live-shadow-xs);
+  transition: transform .18s ease; z-index: -1;
+}
+#modes:has(#technical[aria-pressed="true"])::before { transform: translateX(100%) }
+#modes button { padding: 2px 8px; font-size: var(--live-micro); line-height: 16px; white-space: nowrap }
+#modes button[aria-pressed="true"] { color: var(--live-fg); background: transparent; font-weight: 550 }
+#meta { height: 16px; margin-top: 1px; font-size: var(--live-micro); color: var(--live-muted-fg); white-space: nowrap; gap: 6px }
 #project { display: flex; align-items: center; flex: 0 1 auto }
-#stepMeta, #timer { flex: none }
+#timer { flex: none }
+#stepMeta { flex: none; max-width: 42%; overflow: hidden; text-overflow: ellipsis }
 #project::after, #stepMeta::after { content: "·"; margin-left: 6px }
 #usage { margin-left: auto; flex: none }
 #chatCount { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%) }
-#content { padding: 14px var(--inset) 24px }
-#content > :not([hidden]) + :not([hidden]), #focus, #plan, #activity, #edits, #draft { margin-top: 15px }
+#content { padding: 14px var(--live-inset) 24px }
+#content > :not([hidden]) + :not([hidden]), #plan, #activity, #edits, #draft { margin-top: 14px }
 #content > :first-child, #prompt { margin-top: 0 }
-.section-title, .section-title small, .section-title button { font-size: 11px; color: var(--muted) }
+.section-title, .section-title small, .section-title button { font-size: 11px; color: var(--live-muted-fg) }
 .section-title h2 { font-size: inherit; font-weight: 600; letter-spacing: .015em }
-.section-title button:hover { color: var(--ink) }
-.prompt-box { border-radius: 8px; background: var(--tint); border: 1px solid var(--edge); overflow: hidden }
+.section-title button:hover { color: var(--live-fg) }
+.prompt-box, .process-fold {
+  border-radius: 9px; border: 1px solid var(--live-card-border); background: var(--live-surface);
+  box-shadow: var(--live-shadow); overflow: hidden;
+}
+.prompt-box > summary, .process-fold > summary { transition: background .16s }
+.prompt-box > summary:hover, .process-fold > summary:hover { background: var(--live-tint) }
 .prompt-box summary { padding: 7px 10px; gap: 8px; font-size: 12px; line-height: 18px }
 .prompt-box summary:focus-visible { outline-offset: -2px }
-.prompt-box summary > :first-child, .p-toggle { color: var(--muted); font-size: 11px; flex: none }
+.prompt-box summary > :first-child, .p-toggle { color: var(--live-muted-fg); font-size: 11px; flex: none }
 #promptPreview { flex: 1 }
 .p-toggle { margin-left: auto; display: inline-flex; align-items: center; gap: 6px }
-.prompt-box summary:hover .p-toggle { color: var(--ink) }
+.prompt-box summary:hover .p-toggle { color: var(--live-fg) }
 .prompt-box[open] #promptPreview, .prompt-box[open] [data-i="expand"],
 .prompt-box:not([open]) [data-i="collapse"], #plan[open] #currentStep { display: none }
 .p-toggle::after, .brow-cmd::after, #plan summary::before, .step-fold > summary::before,
@@ -115,28 +227,35 @@ time, .numeric, #meta, #stats { font-variant-numeric: tabular-nums }
 }
 details[open] > summary::before, .p-toggle::after, .brow-cmd::after { transform: translateY(-1px) rotate(135deg) }
 .prompt-box[open] .p-toggle::after, .work-group[open] .brow-cmd::after, .brow-cmd[aria-expanded="true"]::after { transform: translateY(1px) rotate(-45deg) }
-#promptBody { border-top: 1px solid var(--line); background: var(--paper); padding: 8px 11px 10px; font-size: 12px }
-#focus { background: var(--paper); border-radius: 10px; border: 1px solid var(--edge); padding: 11px 13px 12px }
-#galleryButton { flex: none; padding: 1px 3px; font-variant-numeric: tabular-nums }
-#focusHeading { display: flex; align-items: baseline; flex-wrap: wrap; gap: 2px 9px }
-#lead {
-  margin: 6px 0 0; font-size: 12.8px; line-height: 1.62;
-  display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden;
+#promptBody { border-top: 1px solid var(--live-line); background: var(--live-surface); padding: 8px 11px 10px; font-size: 12px }
+#galleryButton { flex: none; padding: 1px 3px; color: var(--live-sub); font-variant-numeric: tabular-nums }
+#phaseText {
+  margin-top: 5px; color: var(--live-sub); font-size: var(--live-micro);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-variant-numeric: tabular-nums;
 }
-#lead.link { cursor: pointer }
-#jump { font-size: var(--micro); margin-top: 4px }
-#phaseText { color: var(--sub); font-size: var(--micro) }
+#phaseText.waiting { color: var(--live-warning) }
+#omitted { margin-top: 6px }
 @media (prefers-reduced-motion: no-preference) and (forced-colors: none) {
+  .is-active > .anchor-glyph > .icon[data-kind="current"] {
+    display: block; transform-box: view-box; transform-origin: 50% 50%;
+    animation: spin 1.15s linear infinite;
+  }
+  #status:is(.starting, .running, .finalizing) { animation: breathe 2.8s ease-in-out infinite }
   #task:has(#status:is(.starting, .running, .finalizing))::after {
     content: ""; position: absolute; inset: auto 0 -1px; height: 1.5px; pointer-events: none;
-    background: linear-gradient(90deg, transparent 32%, var(--ink) 50%, transparent 68%) no-repeat;
+    background: linear-gradient(90deg, transparent 32%, var(--live-fg) 50%, transparent 68%) no-repeat;
     background-size: 310% 100%; opacity: .16; animation: sweep 4.2s ease-in-out infinite;
   }
   #phaseText.active {
-    background: linear-gradient(100deg, var(--sub) 28%, var(--ink) 50%, var(--sub) 72%);
+    background: linear-gradient(100deg, var(--live-sub) 28%, var(--live-fg) 50%, var(--live-sub) 72%);
     background-size: 240% 100%; background-clip: text; color: transparent;
     animation: shimmer 3.2s ease-in-out infinite;
   }
+}
+@keyframes spin { to { transform: rotate(360deg) } }
+@keyframes breathe {
+  0%, 100% { box-shadow: 0 0 0 1px color-mix(in srgb, var(--live-active) 12%, transparent) }
+  55% { box-shadow: 0 0 0 4px color-mix(in srgb, var(--live-active) 5%, transparent) }
 }
 @keyframes sweep { from { background-position: 100% 0 } to { background-position: 0 0 } }
 @keyframes shimmer { from { background-position: 100% 0 } to { background-position: -100% 0 } }
@@ -144,14 +263,19 @@ details[open] > summary::before, .p-toggle::after, .brow-cmd::after { transform:
 #plan > summary, #draft > summary, .process-fold > summary, .earlier-fold > summary {
   display: flex; align-items: center; gap: 8px; padding: 3px 2px;
 }
-#currentStep { color: var(--sub); flex: 1 }
+.process-fold > summary { padding: 7px 11px; line-height: 18px }
+.process-fold > summary:focus-visible { outline-offset: -2px }
+.process-fold[open] > summary { border-bottom: 1px solid var(--live-line) }
+.process-fold > .timeline { padding: 12px 10px }
+.process-fold .process-plan { padding: 0 12px 8px }
+#currentStep { color: var(--live-sub); flex: 1 }
 #done { margin-left: auto }
-#plan > summary > span:first-child, #done { flex: none; color: var(--muted) }
-.steps { margin: 6px 0; color: var(--sub); font-size: 12px }
+#plan > summary > span:first-child, #done { flex: none; color: var(--live-muted-fg) }
+.steps { margin: 6px 0; color: var(--live-sub); font-size: 12px }
 .steps li { display: flex; align-items: flex-start; gap: 6px; padding: 3px 0 }
 .steps .icon { margin-top: 2px }
-.steps .completed { color: var(--muted) }
-.steps .inProgress { color: var(--ink); font-weight: 550 }
+.steps .completed { color: var(--live-muted-fg) }
+.steps .inProgress { color: var(--live-fg); font-weight: 550 }
 .process-plan { margin-top: 10px }
 
 /* The rail belongs to each item, so it grows with its expanded command list. */
@@ -159,66 +283,77 @@ details[open] > summary::before, .p-toggle::after, .brow-cmd::after { transform:
 .timeline > li { position: relative; padding-bottom: 14px; scroll-margin-top: 6px }
 .timeline > li:last-child { padding-bottom: 0 }
 .rail-item { display: grid; grid-template-columns: 18px minmax(0, 1fr); column-gap: 10px }
-.rail-item:not(:last-child)::before, :is(.process, .earlier):not(:last-child) .rail-item:last-child::before {
-  content: ""; position: absolute; left: 8.5px; top: 18px; bottom: 0; width: 1px;
-  background: color-mix(in srgb, var(--ink) 11%, transparent);
+.rail-item:not(:last-child)::before {
+  content: ""; position: absolute; left: 8.5px; top: 22px; bottom: 2px; width: 1px;
+  background: color-mix(in srgb, var(--live-fg) 12%, transparent);
 }
-:is(.process, .earlier):not(:last-child) .rail-item:last-child::before { bottom: -14px }
-.anchor-glyph { display: grid; place-items: center; width: 18px; height: 18px; margin-top: 1px; color: var(--muted) }
+.anchor-glyph { display: grid; place-items: center; width: 18px; height: 18px; margin-top: 1px; color: var(--live-muted-fg) }
 .anchor-glyph .icon { width: 13px; height: 13px }
-.is-active > .anchor-glyph { color: var(--active) }
-.is-final > .anchor-glyph { color: var(--ok) }
+.is-active > .anchor-glyph { color: var(--live-active) }
+.is-waiting > .anchor-glyph { color: var(--live-warning) }
+.is-final > .anchor-glyph { color: var(--live-success) }
 .rail-body { font-size: 12.8px }
 .rail-body > .markdown { line-height: 1.62 }
-.meta-brow, .shell-bar, .shell-foot { color: var(--muted); font-size: var(--micro); font-weight: 400 }
+.meta-brow, .shell-bar, .shell-foot { color: var(--live-muted-fg); font-size: var(--live-micro); font-weight: 400 }
 .meta-brow { display: flex; align-items: center; min-height: 20px; gap: 6px; margin-bottom: 4px }
 .meta-brow:empty { display: none }
 .meta-brow:only-child { margin-bottom: 0 }
-.meta-brow time, .shell-bar time { font: var(--micro)/1.6 var(--mono); white-space: nowrap; flex: none }
-.meta-brow time:not(:last-child)::after { content: "·"; font-family: var(--font-sans, system-ui); margin-left: 6px }
+.meta-brow time, .shell-bar time { font: var(--live-micro)/1.6 var(--live-mono); white-space: nowrap; flex: none }
+.meta-brow time:not(:last-child)::after { content: "·"; font-family: var(--live-sans, system-ui); margin-left: 6px }
 .event-head { font-size: 11px; flex-wrap: wrap }
-.event-head strong { font-weight: 500; color: var(--sub) }
-.is-final .event-head strong { color: var(--muted) }
+.event-head strong { font-weight: 500; color: var(--live-sub) }
+.is-final .event-head strong { color: var(--live-fg); font-size: 12px; font-weight: 600 }
 .brow-cmd, .step-fold > summary, .shell-bar { display: flex; align-items: center; gap: 6px }
 .brow-cmd {
-  width: fit-content; max-width: 100%; padding: 2px 6px; margin-left: -2px; color: var(--sub); background: transparent;
-  border-radius: 5px; line-height: 16px; font-size: 11px; white-space: nowrap;
+  width: fit-content; max-width: 100%; padding: 1px 7px;
+  color: var(--live-sub); background: var(--live-tint); border: 1px solid var(--live-line);
+  border-radius: 10px; line-height: 16px; font-size: 11px; white-space: nowrap;
 }
-.brow-cmd:hover, .brow-cmd[aria-expanded="true"] { background: var(--hover); color: var(--ink) }
-.brow-cmd.has-warn { color: var(--warn); background: color-mix(in srgb, var(--warn) 8%, transparent) }
-.brow-cmd.has-warn:hover { background: color-mix(in srgb, var(--warn) 14%, transparent) }
+.brow-cmd:hover, .brow-cmd[aria-expanded="true"] { background: var(--live-hover); color: var(--live-fg) }
+.brow-cmd.has-warn {
+  color: var(--live-warning); background: color-mix(in srgb, var(--live-warning) 6%, transparent);
+  border-color: color-mix(in srgb, var(--live-warning) 20%, transparent);
+}
+.brow-cmd.has-warn:hover { background: color-mix(in srgb, var(--live-warning) 11%, transparent) }
 .brow-cmd::after { opacity: .65; transition: transform .15s }
-.brow-cmd[aria-haspopup="dialog"]::after { display: none }
 .work-counts { overflow: hidden; text-overflow: ellipsis }
 .work-chip + .work-chip::before { content: " · " }
-.has-failure, .step-label.failed, .shell-foot.failed, .failed, .declined, .truncation { color: var(--warn) }
+.has-failure, .step-label.failed, .shell-foot.failed, .failed, .declined, .truncation { color: var(--live-warning) }
 .sub-branch {
   display: grid; gap: 4px; margin-top: 7px; padding: 6px 0 6px 11px;
-  border-left: 1.5px solid var(--edge);
+  border-left: 1.5px solid var(--live-border);
 }
-.step-fold > summary, .branch-images {
-  background: var(--tint); border-radius: 5px; padding: 4px 8px; font: 11.5px/1.55 var(--mono); text-align: left;
+.step-fold > summary {
+  border-radius: 7px; border: 1px solid var(--live-card-border); background: var(--live-surface);
+  padding: 5px 8px; font: 11.5px/1.55 var(--live-mono); text-align: left;
+  box-shadow: var(--live-shadow-xs); transition: background .15s;
 }
-.step-fold > summary:hover, .branch-images:hover { background: var(--hover) }
-.step-fold > summary::before { order: 1; margin-left: auto; color: var(--muted) }
-.step-fold .icon { color: var(--muted); width: 12px; height: 12px }
-.step-fold .shell-prompt { color: var(--muted) }
-.step-fold .step-exit { flex: none; color: var(--warn) }
-.rail-body .step-label { white-space: pre-wrap; overflow-wrap: anywhere }
-.rail-body .step-label .step-state { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%) }
+.step-fold > summary:hover { background: color-mix(in srgb, var(--live-fg) 3%, var(--live-surface)) }
+.step-fold[open] > summary { border-radius: 7px 7px 0 0; box-shadow: none }
+.step-fold > summary::before { order: 1; margin-left: auto; color: var(--live-muted-fg) }
+.step-fold .icon { color: var(--live-muted-fg); width: 12px; height: 12px }
+.step-fold .shell-prompt { color: var(--live-muted-fg) }
+.step-fold .step-exit { flex: none; color: var(--live-warning) }
+.step-label .step-state { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%) }
+.step-fold .step-running { flex: none; color: var(--live-sub) }
 .shell-bar time { margin-left: auto }
 .shell-box, .changes, pre, .question-card, .steer-card {
-  background: var(--tint); border-radius: 6px; padding: 8px 10px;
+  background: var(--live-tint); border-radius: 6px; padding: 8px 10px;
 }
-.shell-bar { padding-bottom: 5px }
+.shell-box {
+  border: 1px solid var(--live-card-border); border-top: 0; border-radius: 0 0 7px 7px;
+  background: color-mix(in srgb, var(--live-muted-bg) 65%, var(--live-surface));
+  box-shadow: var(--live-shadow-xs);
+}
+.shell-bar { padding-bottom: 5px; font: 11px/1.4 var(--live-mono) }
 .shell-foot { padding-top: 5px }
-.command, pre, .changes { font: 11.5px/1.6 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; tab-size: 2 }
-.output, #patch { margin: 5px 0 0; max-height: 260px; overflow: auto; color: var(--sub); scrollbar-width: thin }
-.shell-box .output { padding: 6px 0; border-block: 1px solid var(--line); background: transparent; border-radius: 0 }
+.command, pre, .changes { font: 11.5px/1.6 var(--live-mono); white-space: pre-wrap; overflow-wrap: anywhere; tab-size: 2 }
+.output, #patch { margin: 5px 0 0; max-height: 260px; overflow: auto; color: var(--live-sub); scrollbar-width: thin }
+.shell-box .output { padding: 6px 0; border-block: 1px solid var(--live-line); background: transparent; border-radius: 0 }
 .question-card { white-space: pre-wrap }
 .question-card small { display: block; margin: 5px 0 }
-.question-card.waiting small { color: var(--warn) }
-.reasoning-summary { color: var(--sub) }
+.question-card.waiting small { color: var(--live-warning) }
+.reasoning-summary { color: var(--live-sub) }
 .markdown { color: inherit; line-height: 1.65; white-space: normal; overflow-wrap: anywhere }
 .markdown > * + * { margin-top: 7px }
 .markdown :is(h1,h2,h3,h4) { font-weight: 620; line-height: 1.48; margin-top: 12px; font-size: 13px }
@@ -227,42 +362,50 @@ details[open] > summary::before, .p-toggle::after, .brow-cmd::after { transform:
 .markdown h2 { font-size: 14px }
 .markdown ol, .markdown ul { padding-left: 19px; list-style: revert }
 .markdown li + li { margin-top: 4px }
-.markdown code { font: .93em/1.45 var(--mono); background: var(--hover); padding: 1px 3px; border-radius: 4px }
-.markdown blockquote { border-left: 2px solid var(--edge); padding-left: 9px; color: var(--sub) }
-.markdown hr { border: 0; border-top: 1px solid var(--edge) }
+.markdown code {
+  color: var(--live-code); font: .93em/1.45 var(--live-mono); background: var(--live-tint);
+  padding: 1px 5px; border: 1px solid var(--live-border); border-radius: 5px;
+  box-decoration-break: clone; -webkit-box-decoration-break: clone;
+}
+.markdown blockquote { border-left: 2px solid var(--live-border); padding-left: 9px; color: var(--live-sub) }
+.markdown hr { border: 0; border-top: 1px solid var(--live-border) }
 .markdown table { width: 100%; border-collapse: collapse; table-layout: fixed; font-size: 12px; text-align: left }
-.markdown :is(th,td) { padding: 5px; border-bottom: 1px solid var(--edge) }
-.markdown th { background: var(--tint) }
+.markdown :is(th,td) { padding: 5px; border-bottom: 1px solid var(--live-border) }
+.markdown th { background: var(--live-tint) }
 .truncation { margin-top: 6px }
 #files { margin-top: 6px; display: grid; gap: 4px }
-#files code { display: flex; gap: 6px; align-items: baseline; color: var(--sub); font: 11.5px/1.6 var(--mono) }
+#files code { display: flex; gap: 6px; align-items: baseline; color: var(--live-sub); font: 11.5px/1.6 var(--live-mono) }
 #files .icon { width: 12px; height: 12px; align-self: center }
-#stats { margin-left: auto; display: flex; gap: 6px; font-family: var(--mono) }
+#stats { margin-left: auto; display: flex; gap: 6px; font-family: var(--live-mono) }
 .diff { font: inherit }
-.diff .file { color: var(--ink); font-weight: 600 }
-.diff .hunk { color: var(--sub); background: var(--hover) }
-.diff .add, .plus { color: var(--ok) }
-.diff .del, .minus { color: var(--danger) }
+.diff .file { color: var(--live-fg); font-weight: 600 }
+.diff .hunk { color: var(--live-sub); background: var(--live-hover) }
+.diff .add, .plus { color: var(--live-success) }
+.diff .del, .minus { color: var(--live-danger) }
 
-.thumbs { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px }
-#grid:not(:empty) { margin-top: 10px }
+.thumbs {
+  display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px;
+  max-width: 312px; margin-top: 7px;
+}
 .thumb {
-  position: relative; width: 100%; aspect-ratio: 16 / 10; background: var(--tint);
-  border-radius: 6px; overflow: hidden; cursor: zoom-in;
+  position: relative; width: 100%; aspect-ratio: 16 / 10; background: var(--live-tint);
+  border-radius: 7px; overflow: hidden; cursor: zoom-in; box-shadow: var(--live-shadow-xs);
+  transition: transform .16s ease-out, box-shadow .16s;
 }
 .thumb img, .thumb span, .thumb::after { position: absolute; inset: 0; width: 100%; height: 100% }
 .thumb img { display: block; object-fit: cover }
-.thumb span { display: grid; place-items: center; color: var(--sub); font-size: 10px; line-height: 1.3; padding: 2px }
-.thumb::after { content: ""; border-radius: inherit; box-shadow: inset 0 0 0 1px var(--edge) }
-.thumb .veil { backdrop-filter: blur(2px); background: rgb(0 0 0 / 54%); color: #fff; font: 600 13px var(--mono) }
-.thumb:hover::after { box-shadow: inset 0 0 0 1px var(--muted) }
+.thumb span { display: grid; place-items: center; color: var(--live-sub); font-size: 10px; line-height: 1.3; padding: 2px }
+.thumb::after { content: ""; border-radius: inherit; box-shadow: inset 0 0 0 1px var(--live-border); pointer-events: none }
+.thumb .veil { backdrop-filter: blur(2px); background: rgb(0 0 0 / 54%); color: #fff; font: 600 13px var(--live-mono) }
+.thumb:hover { transform: translateY(-1px); box-shadow: var(--live-shadow) }
+.thumb:hover::after { box-shadow: inset 0 0 0 1px var(--live-muted-fg) }
 #gallery {
   position: fixed; inset: 0; margin: 0; padding: 0; width: 100%; height: 100%;
   max-width: none; max-height: none; color: #fff; background: transparent; border: 0;
 }
 #gallery::backdrop { background: rgb(0 0 0 / 87%); backdrop-filter: blur(6px) }
 html:has(#gallery[open]) { overflow: hidden }
-.viewer { padding: var(--inset); display: flex; flex-direction: column; height: 100%; gap: 10px }
+.viewer { padding: var(--live-inset); display: flex; flex-direction: column; height: 100%; gap: 10px }
 .viewer h2 { font-size: 13px; font-weight: 550 }
 .viewer button { padding: 5px 8px; color: inherit; font-size: 12px; white-space: nowrap }
 .viewer button:hover { background: rgb(255 255 255 / 14%) }
@@ -277,16 +420,19 @@ html:has(#gallery[open]) { overflow: hidden }
 #caption { text-align: center; line-height: 1.6 }
 #imageName { display: block; font-size: 12px; font-weight: 500 }
 #viewedAt { color: #bbb }
-#imageIndex { font: 12px var(--mono); white-space: nowrap }
+#imageIndex { font: 12px var(--live-mono); white-space: nowrap }
 @media (max-width: 340px) {
-  :root { --inset: 10px; --micro: 11px }
+  :root { --live-inset: 10px; --live-micro: 11px }
   #task .row { gap: 5px }
-  #task #modes { gap: 1px }
+  #task #modes { gap: 0 }
   #modes button { padding-inline: 5px }
   #title { font-size: 12.5px }
   #meta { font-size: 10.5px }
   #project::after, #stepMeta::after { margin-left: 4px }
-  #focus { padding: 9px 10px 10px }
+  #usage { max-width: 32%; overflow: hidden; text-overflow: ellipsis }
+  .process-fold > .timeline { padding: 10px 6px }
+  .step-fold > summary { gap: 4px; padding-inline: 6px }
+  .step-exit, .step-running { font-size: 10.5px }
   .thumbs { gap: 4px }
   .thumb .veil { font-size: 12px }
   .viewer button { padding-inline: 4px; font-size: 11px }
@@ -344,24 +490,20 @@ html:has(#gallery[open]) { overflow: hidden }
         </summary>
         <div id="promptBody"></div>
       </details>
-      <section id="focus" hidden>
-        <div class="spread section-title">
-          <div id="focusHeading"><h2 id="focusTitle"></h2><span id="phaseText" hidden></span></div>
-          <button id="galleryButton" aria-haspopup="dialog" hidden><span id="galleryLabel"></span></button>
-        </div>
-        <p id="lead" dir="auto" hidden></p>
-        <button id="jump" hidden data-i="fullReply"></button>
-        <div id="grid"></div>
-      </section>
       <details id="plan" hidden>
         <summary class="row"><span data-i="plan"></span><span id="currentStep"></span><span id="done"></span></summary>
         <ol id="steps" class="steps"></ol>
       </details>
       <section id="activity">
         <div class="spread section-title">
-          <h2 id="activityTitle" data-i="activity"></h2><small id="order"></small>
+          <h2 id="activityTitle" data-i="activity"></h2>
+          <div class="row">
+            <button id="galleryButton" aria-haspopup="dialog" hidden><span id="galleryLabel"></span></button>
+            <small id="order"></small>
+          </div>
         </div>
-        <p class="muted" id="waiting"></p>
+        <p id="phaseText" hidden></p>
+        <p class="muted" id="waiting" hidden></p>
         <p id="omitted" hidden></p>
         <ol id="events" class="timeline"></ol>
       </section>
@@ -431,11 +573,9 @@ const words = {
   inProgress: ["In progress", "进行中"], pending: ["Pending", "待处理"],
   activity: ["Activity", "阶段记录"], latest: ["Newest first", "倒序"], oldest: ["Oldest first", "正序"],
   thisChat: ["This conversation", "当前对话"], otherChats: ["Other conversations", "其他对话"],
-  waiting: ["Waiting for the first update…", "正在等待首条进度更新…"], noEvents: ["No recorded steps", "暂无执行记录"],
+  noEvents: ["No recorded steps", "暂无执行记录"],
   expand: ["Expand", "展开"], collapse: ["Collapse", "收起"],
-  prompt: ["Prompt", "指令"], update: ["Latest update", "最新进展"], result: ["Result", "最终结论"],
-  withImages: ["Latest update and images", "最新进展与过程画面"], resultImages: ["Result and images", "最终结论与过程画面"],
-  fullReply: ["Read full reply ↓", "查看完整回复 ↓"],
+  prompt: ["Prompt", "指令"], result: ["Result", "最终结论"],
   reasoning: ["Reasoning summary", "推理摘要"], thinking: ["Thinking…", "正在思考…"],
   commandExecution: ["Command", "执行命令"], cmdRan: ["Ran", "已运行"],
   cmdRunning: ["Running command…", "正在运行命令…"], editFile: ["Edited", "修改了"],
@@ -489,6 +629,7 @@ function icon(name, small = false) {
   const svg = document.createElementNS(ns, "svg"), path = document.createElementNS(ns, "path");
   svg.setAttribute("viewBox", small ? "0 0 16 16" : "0 0 24 24");
   svg.setAttribute("class", "icon");
+  svg.setAttribute("data-kind", name);
   svg.setAttribute("aria-hidden", "true");
   svg.setAttribute("fill", "none");
   svg.setAttribute("stroke", "currentColor");
@@ -616,10 +757,32 @@ function updateLabel(job) {
     updateCount + (updateCount === 1 ? " update shown" : " updates shown");
   return zh ? "第 " + updateCount + " 次进展" : "Update " + updateCount;
 }
+function phaseOf(job) {
+  if (!active(job)) return job.status;
+  return ["waiting_input", "finalizing", "stopping"].includes(job.phase) ?
+    job.phase : job.progress?.phase_code || job.status;
+}
+let latestNode;
+function syncNode(job) {
+  if (!latestNode) return;
+  const code = phaseOf(job);
+  const quiet = code === "waiting_command";
+  const spinning = active(job) && !quiet && !["waiting_input", "stopping"].includes(code);
+  const { row, glyph, idleKind, classes } = latestNode;
+  const kind = spinning || quiet ? "current" : idleKind;
+  const state = spinning ? " is-active" : quiet ? " is-waiting" : "";
+  if (latestNode.state === state) return;
+  latestNode.state = state;
+  row.className = classes + state;
+  const svg = icon(kind, true);
+  // Rebuilding a row for new output must not reset its angle every second.
+  if (spinning) svg.style.animationDelay = "-" + (Date.now() % 1150) + "ms";
+  glyph.replaceChildren(svg);
+}
 function renderProgress(job) {
   const p = job.progress || {};
-  const code = active(job) ? (["waiting_input", "finalizing", "stopping"].includes(job.phase) ?
-    job.phase : p.phase_code || job.status) : job.status;
+  const code = phaseOf(job);
+  syncNode(job);
   const waiting = code === "waiting_input" || code === "waiting_command";
   const phase = tr(code === "editing" ? "editingPhase" : code);
   const plan = job.plan || [];
@@ -629,17 +792,18 @@ function renderProgress(job) {
   const steps = count ? count +
     (zh ? " 步" : total === 1 ? " step" : " steps") : updateLabel(job);
   $("stepMeta").textContent = steps;
+  $("stepMeta").title = steps;
   $("stepMeta").hidden = !steps || code === "waiting_input";
-  $("status").className = "status " + (waiting ? code : jobState(job));
-  $("status").textContent = tr(jobState(job));
+  const status = waiting || code === "stopping" ? code : jobState(job);
+  $("status").className = "status " + status;
+  $("status").textContent = tr(status);
   $("status").title = phase;
   $("status").setAttribute("aria-label", phase);
   const wait = code === "waiting_command" && p.waiting_command_seconds ?
     " · " + tr("waited") + " " + duration({ elapsed_seconds: p.waiting_command_seconds }) : "";
   const hint = $("phaseText");
-  hint.className = active(job) && !waiting && code !== "stopping" ? "active" : "";
-  hint.hidden = job.status === "completed" ||
-    (active(job) && total > 0 && !waiting && !["finalizing", "stopping"].includes(code) && !!job.summary);
+  hint.className = waiting ? "waiting" : active(job) && code !== "stopping" ? "active" : "";
+  hint.hidden = job.status === "completed";
   hint.textContent = phase + wait;
   $("currentStep").textContent = p.plan_current || "";
 }
@@ -737,38 +901,6 @@ function renderPrompt(event) {
   $("promptPreview").textContent = preview.textContent;
   $("promptBody").replaceChildren(...(value ? [markdown(value, "prompt-full")] : []));
 }
-function renderFocus(job, results) {
-  const answer = results.at(-1)?.event;
-  const latest = answer || job.events.findLast(e => e.type === "agentMessage" && e.text?.trim());
-  const summary = job.summary ?? latest?.text?.trim() ?? "";
-  const images = pictures.length > 0;
-  $("focus").hidden = technical || !(images || summary || job.status !== "completed");
-  $("focusTitle").textContent = tr(answer ? (images ? "resultImages" : "result") : (images ? "withImages" : "update"));
-  const lead = $("lead"), jump = $("jump");
-  if (lead.textContent !== summary) lead.textContent = summary;
-  lead.hidden = !summary;
-  jump.hidden = !(job.status === "completed" && latest);
-  lead.className = jump.hidden ? "" : "link";
-  lead.onclick = jump.onclick = jump.hidden ? null : () => {
-    const target = Array.from($("events").querySelectorAll("[data-anchor]")).find(el => el.dataset.anchor === String(latest.seq));
-    if (!target) return;
-    for (let el = target.parentNode; el && el !== $("events"); el = el.parentNode) {
-      if (el.tagName === "DETAILS") el.open = true;
-    }
-    target.scrollIntoView({ block: "start" });
-    target.setAttribute("tabindex", "-1");
-    target.focus({ preventScroll: true });
-  };
-  const grid = $("grid");
-  const key = JSON.stringify([zh, technical, pictures.length, pictures.slice(0, 3)]);
-  if (grid.dataset.key !== key) {
-    grid.dataset.key = key;
-    if (technical || !images) grid.replaceChildren();
-    else grid.replaceChildren(thumbs(pictures.slice(0, 3), Math.max(0, pictures.length - 3)));
-  } else if (observer) {
-    for (const button of grid.querySelectorAll(".thumb")) observer.observe(button);
-  }
-}
 function planRows(plan) {
   return plan.map(({ step, status }) => {
     const row = node("li", null, status);
@@ -844,6 +976,25 @@ function releaseImage(id) {
   entry.controller.abort();
   if (entry.url) URL.revokeObjectURL(entry.url);
 }
+let imageReads = 0;
+const imageQueue = [];
+async function fetchImage(jobId, id, controller) {
+  if (imageReads < 3) imageReads++;
+  else await new Promise(resume => {
+    if (pictures.find(e => e.seq === viewedSeq)?.image_id === id) imageQueue.unshift(resume);
+    else imageQueue.push(resume);
+  });
+  let timeout;
+  try {
+    if (controller.signal.aborted) return;
+    timeout = setTimeout(() => controller.abort(), 15000);
+    return await post("/api/image", { job_id: jobId, image_id: id }, controller, true);
+  } finally {
+    clearTimeout(timeout);
+    if (imageQueue.length) imageQueue.shift()();
+    else imageReads--;
+  }
+}
 function imageResource(e) {
   const id = e.image_id;
   let entry = imageCache.get(id);
@@ -852,13 +1003,12 @@ function imageResource(e) {
   const jobId = snapshot.job.job_id;
   entry = { controller };
   imageCache.set(id, entry);
-  const timeout = setTimeout(() => controller.abort(), 15000);
-  entry.ready = post("/api/image", { job_id: jobId, image_id: id }, controller, true).then(blob => {
-    if (imageCache.get(id) !== entry || context().conversationId !== chat || snapshot?.job?.job_id !== jobId) return;
+  entry.ready = fetchImage(jobId, id, controller).then(blob => {
+    if (!blob || imageCache.get(id) !== entry || context().conversationId !== chat || snapshot?.job?.job_id !== jobId) return;
     if (!/^image\/(?:png|jpeg|webp|gif|bmp)$/.test(blob.type)) throw new Error();
     entry.url = URL.createObjectURL(blob);
     return entry.url;
-  }).catch(() => undefined).finally(() => clearTimeout(timeout));
+  }).catch(() => undefined).finally(() => { entry.finished = true; });
   return entry;
 }
 async function loadImage(e, img, status) {
@@ -886,32 +1036,69 @@ async function loadImage(e, img, status) {
   status.hidden = true;
 }
 const visibleThumbs = new Set();
+function suspendThumb(button) {
+  visibleThumbs.delete(button);
+  const img = button.children[0];
+  delete img.dataset.view;
+  img.removeAttribute("src");
+  img.hidden = true;
+}
 const observer = typeof IntersectionObserver === "function" ? new IntersectionObserver(changes => {
   for (const { target, isIntersecting } of changes) {
     const e = thumbEvents.get(target);
     if (!e || !target.isConnected) continue;
     const [img, status] = target.children;
-    if (isIntersecting) {
+    if (isIntersecting && !insideFold(target)) {
       visibleThumbs.add(target);
       loadImage(e, img, status);
-    } else {
-      visibleThumbs.delete(target);
-      delete img.dataset.view;
-      img.removeAttribute("src");
-      img.hidden = true;
-    }
+    } else suspendThumb(target);
   }
   trimImages();
 }, { rootMargin: "160px" }) : null;
-function trimImages() {
-  const keep = new Set([...visibleThumbs].map(el => thumbEvents.get(el).image_id));
+function trimImages(keep = new Set([...visibleThumbs].map(el => thumbEvents.get(el).image_id))) {
   keep.add(pictures.find(e => e.seq === viewedSeq)?.image_id);
   for (const id of imageCache.keys()) {
-    if (imageCache.size > 8 && !keep.has(id)) releaseImage(id);
+    const entry = imageCache.get(id);
+    if (!keep.has(id) && (!entry.finished || !entry.url || imageCache.size > 8)) releaseImage(id);
   }
 }
-function thumbs(images, more = 0) {
+function insideFold(el) {
+  for (let p = el.parentNode; p && p !== $("events"); p = p.parentNode) {
+    if (p.tagName === "DETAILS" && !p.open) return true;
+  }
+  return false;
+}
+function watchImages() {
+  const eligible = new Set();
+  for (const button of $("events").querySelectorAll(".thumb")) {
+    if (insideFold(button)) {
+      observer?.unobserve(button);
+      suspendThumb(button);
+      continue;
+    }
+    const image = thumbEvents.get(button);
+    eligible.add(image.image_id);
+    if (observer) observer.observe(button);
+    else {
+      visibleThumbs.add(button);
+      loadImage(image, ...button.children);
+    }
+  }
+  // A newly collapsed process may have no observed descendants at all.
+  // Drop pending reads now, without waiting for an intersection callback.
+  trimImages(eligible);
+}
+document.addEventListener("toggle", event => {
+  if (!$("events").contains(event.target)) return;
+  if (event.target.open) restoreOutputs();
+  if (event.target.querySelector(".thumb")) watchImages();
+}, true);
+function thumbs(group) {
+  const images = group.slice(0, 3), more = group.length - images.length;
   const strip = node("div", null, "thumbs");
+  strip.setAttribute("role", "group");
+  strip.setAttribute("aria-label", zh ? "查看了 " + group.length + " 张图" :
+    "Viewed " + group.length + (group.length === 1 ? " image" : " images"));
   for (const e of images) {
     const button = node("button", null, "thumb"), img = node("img");
     const status = node("span", tr("loadingImage"));
@@ -928,8 +1115,6 @@ function thumbs(images, more = 0) {
     }
     button.onclick = () => openGallery(e.seq, button);
     thumbEvents.set(button, e);
-    if (observer) observer.observe(button);
-    else loadImage(e, img, status);
     strip.append(button);
   }
   return strip;
@@ -955,10 +1140,11 @@ function showImage(index, reset = true) {
   trimImages();
 }
 function openGallery(seq, button) {
-  if (!pictures.length) return;
+  const index = pictures.findIndex(e => e.seq === seq);
+  if (index < 0) return;
   galleryTrigger = button;
   $("gallery").showModal();
-  showImage(Math.max(0, pictures.findIndex(e => e.seq === seq)));
+  showImage(index);
 }
 function closeGallery() {
   if (!$("gallery").open) return;
@@ -970,8 +1156,9 @@ function closeGallery() {
   for (const key of ["imageName", "viewedAt", "imageIndex"]) $(key).textContent = "";
   const replacement = galleryTrigger?.dataset.anchor && Array.from($("workspace").querySelectorAll("[data-anchor]"))
     .find(el => el.dataset.anchor === galleryTrigger.dataset.anchor);
-  const source = galleryTrigger?.isConnected ? galleryTrigger : replacement || $("galleryButton");
-  source.focus({ preventScroll: true });
+  const source = galleryTrigger?.isConnected ? galleryTrigger : replacement;
+  const fallback = $("galleryButton").hidden ? $("brief") : $("galleryButton");
+  (source && !insideFold(source) && !source.hidden ? source : fallback).focus({ preventScroll: true });
   galleryTrigger = undefined;
   trimImages();
 }
@@ -982,7 +1169,7 @@ function updatePictures(job) {
   const ids = new Set(pictures.filter(e => e.available).map(e => e.image_id));
   for (const id of imageCache.keys()) if (!ids.has(id)) releaseImage(id);
   $("galleryButton").hidden = !pictures.length;
-  $("galleryLabel").textContent = zh ? "共 " + pictures.length + " 张图" :
+  $("galleryLabel").textContent = zh ? pictures.length + " 张图" :
     pictures.length + (pictures.length === 1 ? " image" : " images");
   $("galleryButton").title = tr("images");
   if ($("gallery").open) {
@@ -1008,7 +1195,10 @@ $("gallery").onkeydown = event => {
   else return;
   event.preventDefault();
 };
-let technical = false, briefPlanOpen = false, briefProcessOpen;
+let technical = false, briefPlanOpen = false;
+const processOpen = { brief: undefined, full: undefined };
+const modeKey = () => technical ? "full" : "brief";
+const outputPositions = new Map();
 const openedDetails = new Set(), closedDetails = new Set();
 function fold(cls, keys, initial = false) {
   const details = node("details", null, cls);
@@ -1041,10 +1231,10 @@ function stepStatus(e) {
   return e.status;
 }
 function stepFold(event) {
-  const details = fold("step-fold", [event.seq], technical);
+  const command = event.type === "commandExecution";
+  const details = fold("step-fold", [event.seq], technical && !command);
   details.dataset.anchor = String(event.seq);
   const summary = node("summary");
-  const command = event.type === "commandExecution";
   const status = stepStatus(event);
   const failed = status !== "completed" && status !== "running";
   const changed = (event.text || "").split("\n").filter(Boolean);
@@ -1053,14 +1243,17 @@ function stepFold(event) {
   const label = status === "completed" ? tr(command ? "cmdRan" : "editFile") :
     status === "running" ? tr(command ? "cmdRunning" : "editing") :
     tr(event.type) + " · " + tr(status);
-  const short = !technical && command && preview && (status === "completed" || status === "failed" && event.exit_code != null);
+  const short = command && preview;
   const line = node("span", null, "step-label" + (failed && !short ? " failed" : ""));
   if (short) {
     const prompt = node("span", "$", "shell-prompt");
     prompt.setAttribute("aria-hidden", "true");
     line.append(node("span", label + " ", "step-state"), document.createTextNode(preview));
     summary.append(prompt, line);
-    if (failed) summary.append(node("span", tr("exit") + " " + event.exit_code, "step-exit"));
+    if (failed) {
+      const exit = status === "failed" && event.exit_code != null && event.exit_code !== 0;
+      summary.append(node("span", exit ? tr("exit") + " " + event.exit_code : tr(status), "step-exit"));
+    } else if (status === "running") summary.append(node("span", tr("running"), "step-running"));
   } else {
     line.textContent = label + " " + preview;
     summary.append(icon(event.type), line);
@@ -1084,12 +1277,9 @@ function stepFold(event) {
   }
   return details;
 }
-function renderWork(brow, body, items, images, reverse, seq) {
+function renderWork(brow, body, items, reverse, seq) {
   const trigger = node(technical ? "span" : "button", null, "brow-cmd");
   const counts = node("span", null, "work-counts");
-  const nImages = images.length;
-  const viewed = zh ? "查看了 " + nImages + " 张图" : "Viewed " + nImages + (nImages === 1 ? " image" : " images");
-  if (nImages) counts.append(node("span", viewed, "work-chip image-count"));
   for (const type of ["commandExecution", "fileChange"]) {
     const group = items.filter(e => e.type === type);
     if (!group.length) continue;
@@ -1108,19 +1298,8 @@ function renderWork(brow, body, items, images, reverse, seq) {
   trigger.title = Array.from(counts.children, chip => chip.textContent).join(" · ");
   if (!technical) trigger.setAttribute("aria-label", trigger.title);
   brow.append(trigger);
-  function imageLink(button) {
-    button.dataset.anchor = "group-images:" + images[0].seq;
-    button.setAttribute("aria-haspopup", "dialog");
-    button.onclick = () => openGallery(images[0].seq, button);
-  }
-  if (!items.length) return imageLink(trigger);
   const branch = node("div", null, "sub-branch");
   for (const event of reverse ? items.slice().reverse() : items) branch.append(stepFold(event));
-  if (nImages) {
-    const show = node("button", viewed, "branch-images");
-    imageLink(show);
-    branch.append(show);
-  }
   body.append(branch);
   // In Details the whole group is a native disclosure. In Brief the report
   // must remain visible between the disclosure button and its branch.
@@ -1149,9 +1328,7 @@ function eventLabel(event, final) {
   return tr(event.phase === "partial_answer" ? event.phase : "agentMessage");
 }
 function renderEvent(body, event, current) {
-  if (event.type === "imageView") {
-    body.append(thumbs([event]));
-  } else if (event.type === "question") {
+  if (event.type === "question") {
     const tone = event.status === "answered" ? "" : (current || event.status === "running" ? " waiting" : " muted-card");
     const card = node("div", null, "question-card" + tone);
     card.append(node("div", event.text));
@@ -1176,21 +1353,22 @@ function timelineItem(block, job, reverse, latest, final = false) {
   const { event, items, work, images = [] } = block;
   const seq = event?.seq ?? block.seq ?? items[0].seq;
   const note = event?.type === "agentMessage" && !final && !event.review && (!technical || event.phase === "commentary");
-  const picture = images.length || event?.type === "imageView";
-  const kind = final ? "conclusion" : latest ? "current" : picture ? "picture" : "note";
+  const kind = final ? "conclusion" : images.length ? "picture" : "note";
   const row = node("li", null, "rail-item");
   row.dataset.anchor = event ? String(seq) : "group:" + seq;
   if (final) row.className += " final-response is-final";
-  if (latest) row.className += " is-active";
   if (note) row.className += " brief-note";
-  if (!event && !items) row.className += " brief-work";
+  if (!event && !items) row.className += images.length && !work?.length ? " picture-group" : " brief-work";
   if (event?.type === "reasoning" && event.text?.trim()) row.className += " reasoning-summary";
   const glyph = node("span", null, "anchor-glyph");
   glyph.setAttribute("aria-hidden", "true");
-  glyph.append(icon(kind, true));
+  if (latest) {
+    latestNode = { row, glyph, idleKind: kind, classes: row.className };
+    syncNode(job);
+  } else glyph.append(icon(kind, true));
   const body = items ? fold("work-group", items.map(e => e.seq), true) : node("div", null, "rail-body");
   const brow = node(items ? "summary" : "div", null, "meta-brow");
-  const at = event?.at ?? items?.[0].at ?? work?.[0]?.at ?? images[0]?.at;
+  const at = event?.at ?? block.at ?? items?.[0]?.at ?? work?.[0]?.at ?? images[0]?.at;
   if (at != null) brow.append(node("time", clockTime(at), "brow-time"));
   body.append(brow);
   if (event) {
@@ -1206,7 +1384,8 @@ function timelineItem(block, job, reverse, latest, final = false) {
     }
     renderEvent(body, event, current);
   }
-  if (items || work?.length || images.length) renderWork(brow, body, items || work, images, reverse, seq);
+  if (images.length) body.append(thumbs(images));
+  if (items?.length || work?.length) renderWork(brow, body, items || work, reverse, seq);
   row.append(glyph, body);
   return row;
 }
@@ -1240,7 +1419,8 @@ function splitTimeline(blocks, job) {
 }
 function processRow(steps, job, reverse, row) {
   const li = node("li", null, "process"), details = fold("process-fold", ["process"]);
-  details.open = processOpen;
+  details.dataset.mode = modeKey();
+  details.open = processOpen[modeKey()];
   const count = steps.filter(block => block.event?.type === "steer").length;
   const suffix = count ? " · " + count + (zh ? " 次追加指令" : " steering") : "";
   const summary = node("summary", duration(job, false) + suffix);
@@ -1273,7 +1453,8 @@ function briefSteps(steps) {
     if (e?.type === "reasoning") continue;
     if (block.items || e?.type === "imageView") {
       if (!current) {
-        current = { work: [], images: [], seq: e?.seq ?? block.items[0].seq };
+        const first = e ?? block.items[0];
+        current = { work: [], images: [], seq: first.seq, at: first.at };
         groups.push(current);
       }
       if (block.items) current.work.push(...block.items);
@@ -1288,8 +1469,24 @@ function briefSteps(steps) {
   }
   return groups;
 }
+function detailSteps(steps) {
+  const groups = [];
+  for (const block of steps) {
+    const image = block.event;
+    if (image?.type !== "imageView") {
+      groups.push(block);
+      continue;
+    }
+    // A gap can also mean an event was evicted or filtered out.
+    const last = groups.at(-1)?.images?.at(-1);
+    if (last && image.seq === last.seq + 1) groups.at(-1).images.push(image);
+    else groups.push({ seq: image.seq, at: image.at, images: [image] });
+  }
+  return groups;
+}
 function timelineRows({ steps, results, folded }, job, reverse) {
-  const latest = active(job) && job.phase !== "waiting_input" ? steps.at(-1) : null;
+  latestNode = undefined;
+  const latest = active(job) ? steps.at(-1) : null;
   const row = block => timelineItem(block, job, reverse, block === latest);
   const rows = [];
   const recent = 20;
@@ -1314,14 +1511,14 @@ function timelineRows({ steps, results, folded }, job, reverse) {
     rows.push(li);
   }
   if (!folded) rows.push(...steps.slice(-recent).map(row));
+  if (reverse) rows.reverse();
   for (const block of results) rows.push(timelineItem(block, job, reverse, false, true));
-  return reverse ? rows.reverse() : rows;
+  return rows;
 }
 
 // The same row can move from the main list or an earlier fold into the process.
 // Remember descendants relative to that row, independent of its new ancestors.
 function readingHistory(reverse = snapshot?.live_order === "newest_first") {
-  if (!technical && window.scrollY <= 8) return false;
   return reverse ? window.scrollY > 80 :
     window.innerHeight + window.scrollY < document.documentElement.scrollHeight - 80;
 }
@@ -1370,7 +1567,8 @@ function readingPosition(root, reverse) {
   };
 }
 
-let promptText, snapshot, conversationId, selected = "", timer, request, lastRenderedJob, lastEventSig, processOpen, hadResult;
+let promptText, snapshot, conversationId, selected = "", timer, request, lastRenderedJob, lastEventSig, hadResult;
+let renderedMode, renderedReverse;
 let newestSeen, unseenJob, renderedDay, lastTimeline, noticeUntil = 0;
 const newestMine = jobs => jobs.find(j => j.current_conversation === true);
 function newerThanSeen(j) {
@@ -1388,13 +1586,13 @@ function clearTask() {
   closedDetails.clear();
   updatePictures(null);
   $("prompt").open = briefPlanOpen = false;
-  briefProcessOpen = undefined;
+  processOpen.brief = processOpen.full = undefined;
+  outputPositions.clear();
+  latestNode = renderedMode = renderedReverse = undefined;
   $("plan").open = technical;
   promptText = undefined;
-  $("lead").onclick = $("jump").onclick = null;
-  delete $("grid").dataset.key;
-  for (const id of ["promptPreview", "promptBody", "grid", "lead", "currentStep", "stepMeta", "phaseText"]) $(id).replaceChildren();
-  lastRenderedJob = lastEventSig = lastTimeline = processOpen = undefined;
+  for (const id of ["promptPreview", "promptBody", "currentStep", "stepMeta", "phaseText"]) $(id).replaceChildren();
+  lastRenderedJob = lastEventSig = lastTimeline = undefined;
   hadResult = false;
   $("draft").open = false;
   clearDiff();
@@ -1430,22 +1628,19 @@ function render() {
   const timeline = splitTimeline(blocks, job);
   updateCount = timeline.steps.filter(({ event: e }) => e?.type === "agentMessage" &&
     !e.review && e.phase !== "final_answer" && e.text?.trim()).length;
-  if (!technical) {
-    timeline.steps = briefSteps(timeline.steps);
-    timeline.folded &&= !!(timeline.steps.length || job.plan.length);
-  }
-  const atTop = !technical && window.scrollY <= 8;
-  const restore = jobChanged ? null : $("gallery").open ? () => {} : readingPosition(root, reverse);
+  timeline.steps = technical ? detailSteps(timeline.steps) : briefSteps(timeline.steps);
+  timeline.folded &&= !!(timeline.steps.length || job.plan.length);
+  const mode = modeKey(), switching = renderedMode && renderedMode !== mode;
+  const restore = jobChanged ? null : $("gallery").open ? () => {} : readingPosition(root, renderedReverse ?? reverse);
   const previous = root.querySelector(".process-fold");
   // Read the native state synchronously, even if a toggle event is still queued.
-  if (previous) processOpen = previous.open;
-  const entering = timeline.folded && processOpen === undefined;
-  if (entering) processOpen = Boolean(restore);
+  if (previous) processOpen[previous.dataset.mode] = previous.open;
+  const entering = timeline.folded && processOpen[mode] === undefined;
+  if (entering) processOpen[mode] = switching ? technical : Boolean(restore);
   const last = job.events.at(-1);
   const eventSig = JSON.stringify([job.status, last?.seq, last?.text, last?.output, last?.status,
-    last?.phase, last?.review, timeline.folded, processOpen]);
+    last?.phase, last?.review, timeline.folded, processOpen[mode], mode, reverse]);
   const eventsChanged = eventSig !== lastEventSig;
-  const positions = new Map();
   for (const el of document.querySelectorAll("#events details")) {
     for (const key of el.dataset.keys.split(" ")) {
       (el.open ? openedDetails : closedDetails).add(key);
@@ -1453,13 +1648,12 @@ function render() {
     }
   }
   for (const el of document.querySelectorAll(".output")) {
-    positions.set(el.dataset.seq, { top: el.scrollTop, left: el.scrollLeft, text: el.textContent,
-      end: el.scrollTop + el.clientHeight >= el.scrollHeight - 2 });
+    if (el.clientHeight) outputPositions.set(renderedMode + ":" + el.dataset.seq,
+      { top: el.scrollTop, left: el.scrollLeft, text: el.textContent, end: el.scrollTop + el.clientHeight >= el.scrollHeight - 2 });
   }
   renderTask(snapshot);
   updatePictures(job);
   renderPrompt(timeline.prompt?.event);
-  renderFocus(job, timeline.results);
   renderPlan(job, timeline.folded);
   renderDraft(draft);
   $("omitted").hidden = !job.omitted_events;
@@ -1467,34 +1661,41 @@ function render() {
   $("omitted").textContent = !job.omitted_events ? "" : zh
     ? "已达到 " + limit + " 展示上限，" + job.omitted_events + " 条记录未显示。完整记录请在 Codex 桌面端查看。"
     : "Display limit reached (" + limit + "). " + job.omitted_events + " entries omitted. See Codex Desktop for the full history.";
-  $("waiting").hidden = !!(timeline.steps.length || timeline.results.length || timeline.prompt);
-  $("activity").hidden = !technical && !(timeline.steps.length || timeline.results.length || job.omitted_events);
-  $("order").hidden = !blocks.length;
+  $("waiting").hidden = active(job) || !!(timeline.steps.length || timeline.results.length || job.omitted_events);
+  $("order").hidden = !timeline.steps.length;
   $("order").textContent = tr(reverse ? "latest" : "oldest");
-  $("waiting").textContent = tr(active(job) ? blocks.length ? "thinking" : "waiting" : "noEvents");
+  $("waiting").textContent = tr("noEvents");
   root.replaceChildren(...timelineRows(timeline, job, reverse));
-  for (const el of document.querySelectorAll(".output")) {
-    const prev = positions.get(el.dataset.seq);
-    if (!prev) continue;
-    el.scrollLeft = prev.left;
-    el.scrollTop = prev.end && prev.text !== el.textContent ? el.scrollHeight : prev.top;
-  }
+  renderedMode = mode;
+  renderedReverse = reverse;
+  watchImages();
+  restoreOutputs();
+  const retained = new Set(job.events.map(e => String(e.seq)));
+  for (const key of outputPositions.keys()) if (!retained.has(key.split(":")[1])) outputPositions.delete(key);
   lastRenderedJob = job.job_id;
   lastTimeline = signature;
   lastEventSig = eventSig;
   const hasResult = timeline.results.length > 0;
   if (restore) {
     restore();
-  } else if (!technical && (atTop || jobChanged)) {
-    if (jobChanged) window.scrollTo(0, 0);
-  } else if (hasResult && (!hadResult || entering)) {
-    root.querySelector(".final-response").scrollIntoView({ block: "start" });
-  } else if (jobChanged && reverse) {
+  } else if (jobChanged && hasResult) {
     window.scrollTo(0, 0);
-  } else if (!reverse && !hasResult && (jobChanged || eventsChanged)) {
-    window.scrollTo(0, document.documentElement.scrollHeight);
+  } else if (hasResult && !hadResult) {
+    root.querySelector(".final-response").scrollIntoView({ block: "start" });
+  } else if (!hasResult && (jobChanged || eventsChanged)) {
+    window.scrollTo(0, reverse ? 0 : document.documentElement.scrollHeight);
   }
   hadResult = hasResult;
+}
+function restoreOutputs() {
+  for (const el of document.querySelectorAll(".output")) {
+    const key = renderedMode + ":" + el.dataset.seq;
+    const prev = outputPositions.get(key);
+    if (!prev || !el.clientHeight) continue;
+    el.scrollLeft = prev.left;
+    el.scrollTop = prev.end && prev.text !== el.textContent ? el.scrollHeight : prev.top;
+    outputPositions.delete(key);
+  }
 }
 function translate() {
   document.documentElement.lang = zh ? "zh-CN" : "en";
@@ -1594,12 +1795,7 @@ function switchMode(full) {
   technical = full;
   $("brief").setAttribute("aria-pressed", String(!full));
   $("technical").setAttribute("aria-pressed", String(full));
-  const process = $("events").querySelector(".process-fold");
-  if (full) {
-    briefPlanOpen = $("plan").open;
-    briefProcessOpen = process?.open;
-  }
-  if (process) process.open = full || (briefProcessOpen ?? process.open);
+  if (full) briefPlanOpen = $("plan").open;
   $("plan").open = full || briefPlanOpen;
   render();
 }

@@ -14,24 +14,24 @@ All notable changes to **Codex Pair** (`codex-pair`) are documented in this file
 ### Improved
 
 - New persistent tasks preserve explicit caller instructions and any relative subdirectory needed for project alignment without injecting extra planning prompts. When Codex emits `turn/plan/updated`, the UI displays the native step counts; otherwise, the card shows the phase, elapsed time, and command/edit counts while Codex Live counts progress reports as **Update N**.
-- The monitor card renders the task title, phase, and counters immediately upon receiving the dispatch receipt, then loads the latest summary and thumbnails in the background to reduce mount flicker while keeping the model-visible receipt minimal.
+- The card shows the title, phase and counts as soon as the receipt arrives, then loads the summary and thumbnails. Long replies update in place, keeping the newest text visible with one line of context. Model names and reasoning levels are easier to read.
 - Only in `waiting_command`, after a running command has produced no new output for at least 45 seconds, does `waiting_command_seconds` report the full silent interval. It is zero in every other phase.
 - Hover over the card or use the keyboard to focus the solid square beside the timer. Select it to reveal **Stop** and **Keep**. Confirmation requires a single-use token for that task, valid for 10 seconds. Additional instructions remain available through the console.
 
 ### Changed
 
-- **Codex Live** puts the task selector, **Brief** and **Details** controls, project, progress, timer and turn usage in a two-row sticky header. The prompt expands within the same container as its preview. Brief puts the latest update or result and a three-column gallery first, with links to the full reply and full-screen originals.
-- A fine vertical line connects icons for progress messages, image views, the current activity and the final result. The time and counts of commands and edits appear above each update. Select the counts to expand a branch below the text. Details retains command output, exit codes, file changes, reasoning summaries and interactions.
+- **Codex Live** follows the host theme. Its two-row sticky header keeps the task selector, view controls, project, progress, timer and turn usage in view. Expand the prompt in place. In Brief, related images appear below each update. Select a thumbnail or the image count beside Activity to open the full-screen gallery.
+- Follow the current phase and time since the last command output. Details groups consecutive image views and shows one line per command. Select a line to see the full command and output. On completion, Brief collapses the history and presents the full result in its original order. The pane holds your place while you read older entries.
 - The installation guide includes a request you can paste into an Antigravity chat to install the plugin and run its health checks.
 
 ### Fixed
 
-- Local path redaction preserves the backticks around inline code. Codex Live renders inline code inside bold text, including commit IDs and the `[path]` placeholder.
+- Fixed path redaction for sibling directories whose names start with the workspace name. Inline code keeps its backticks after redaction and renders correctly inside bold text.
 
 ### Compatibility
 
 - Clients without UI support retain the original nine forward tools. Ephemeral tasks do not show a card.
-- Only when dispatch returns `inline_card_recommended=true`, call `codex_app_monitor_card(job_id=…)` once before `codex_app_wait`. Only the app can call `codex_app_monitor_action`. It is hidden from the model.
+- If dispatch shows `inline_card_recommended: true` or `next_action` requests a card, call `codex_app_monitor_card(job_id=…)` once per task before `codex_app_wait`. Only the app can call `codex_app_monitor_action`. It is hidden from the model.
 - **Advanced settings → Interface → In-chat monitor card** in the console controls `advanced.inline_monitor_card`, which defaults to on. Turning it off keeps text replies and available Codex Live links without adding an empty frame to new tasks. Switching workflow presets preserves this setting.
 
 ### Upgrading

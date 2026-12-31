@@ -303,6 +303,26 @@ test("unchanged trace summaries skip repeated reads, while replacement, removal 
   assert.equal(read("a").job, null);
 });
 
+test("a pinned archive rechecks access and expiry even when a rewrite preserves file metadata", t => {
+  const { PLUGIN_DATA: pluginDataDir } = fixture(t).env;
+  const file = path.join(pluginDataDir, "live", "fixed.json");
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  const row = { job_id: "fixed", monitor_id: "view", status: "completed", events: [],
+    started_at: Date.now() - 5000, finished_at: Date.now() };
+  fs.writeFileSync(file, JSON.stringify(row));
+  const lstat = fs.lstatSync, stamp = lstat(file);
+  t.mock.method(fs, "lstatSync", (name, ...args) => name === file ? stamp : lstat(name, ...args));
+  const read = viewId => readMonitorTrace({ pluginDataDir, jobId: "fixed", viewId, action: "snapshot" });
+  assert.equal(read("view").status, "completed");
+  fs.writeFileSync(file, JSON.stringify({ ...row, monitor_id: "next" }));
+  assert.equal(fs.statSync(file).size, stamp.size);
+  assert.equal(read("view"), null);
+  assert.equal(read("next").status, "completed");
+  fs.writeFileSync(file, JSON.stringify({ ...row, monitor_id: "next", finished_at: row.finished_at - 4 * 86400000 }));
+  assert.equal(fs.statSync(file).size, stamp.size);
+  assert.equal(read("next"), null);
+});
+
 test("native pane registers token-protected POST handlers and honors etags without a Desktop", t => {
   const { dir, env } = fixture(t);
   const live = path.join(root, "sidecars/live");
@@ -1043,7 +1063,7 @@ test("4 MiB preserves a growing prefix and favors the latest final and review ov
 
 test("structured redaction runs before short private values without altering normal prose, URLs, fractions or dates", t => {
   const { PLUGIN_DATA: pluginDataDir } = fixture(t).env;
-  const normal = "basic usage, token count, cookie parsing, sk-short, cat, 方案甲/乙、/丙，6/8，2026/12/17 https://host/home/doc http://localhost:3000/path";
+  const normal = "basic usage, token count, cookie parsing, sk-short, cat, 方案甲/乙、/丙，6/8，2026/12/17 docs/media/pic.png ./lib/ok.txt foo(bar)/docs/main.js https://host/home/doc http://localhost:3000/path";
   const prompt = [
     normal, "a a1 abc",
     "Cookie: sid=HIDDEN; session=HIDDEN; second=HIDDEN",
@@ -1088,6 +1108,50 @@ test("redacting local paths retains paired Markdown backticks in prompts, stream
     "。** `read [path]`、`cat [path]`、`open [path]`");
   assert.equal(job.events[1].text, "检查 `[path]`，保留 `card-01-plan.png`。");
   assert.doesNotMatch(JSON.stringify(job), /Private|临时 文件|Users|file:\/\/|图 1/);
+});
+
+test("only complete workspace paths become relative in saved prompts, replies and command output", t => {
+  const { PLUGIN_DATA: pluginDataDir } = fixture(t).env;
+  const cases = [
+    ["C:\\Work\\Repo\\", [
+      ["C:\\Work\\Repo", "."], ["c:/work/REPO\\src/a.js", ".\\src\\a.js"],
+      ["C:\\Work\\Repo-other\\Private.txt"], ["C:\\Work\\Repo.logs\\Private.txt"],
+      ["C:\\Work\\Repo2\\Private.txt"], ["C:\\Work\\Repo\\..\\Private\\log"],
+      ["C:\\Work\\Repo backup\\Private.txt"], ["C:\\Work\\Repo\\sub\\..\\ok", ".\\ok"],
+      ["D:\\Work\\Repo\\Private.pdf"], ["file:///C:/Work/Repo/Private.png"],
+      ["\\\\?\\C:\\Work\\Repo\\Private.png"],
+      ["C:\\Work\\Repo,backup\\Private.txt"], ["C:\\Users\\O'Connor\\Private\\x.png"],
+      ["C:\\\\Work\\\\Repo-other\\\\Private.txt"], ["C:\\work\\\\repo\\src\\\\ok.txt", ".\\src\\ok.txt"],
+      ["file:///C:/Other Name/Private.txt"],
+    ]],
+    ["D:\\Dir (v1)\\[repo]+.$", [["d:/Dir (v1)/[repo]+.$/source/app.js", ".\\source\\app.js"],
+      ["D:\\Dir (v1)\\[repo]+.$.bak\\Private.txt"]]],
+    ["\\\\server\\share\\repo", [["\\\\SERVER\\SHARE\\repo\\app.js", ".\\app.js"],
+      ["\\\\server\\share\\repo-copy\\Private.txt"], ["\\\\server\\else\\repo\\Private.txt"]]],
+    ["/srv/repo/", [["/srv/repo", "."], ["/srv/repo/src/file.txt", "./src/file.txt"],
+      ["/srv/repo-next/Private.txt"], ["/srv/Repo/Private.txt"], ["/srv/repo/../../Private.txt"],
+      ["/work/Private/a"], ["/other/srv/repo/Private/a"], ["/.env"],
+      ["/srv/repo:old/Private/a"], ["/srv/repo/dir/..\\..\\Private/a"]]],
+    ["C:\\", [["C:\\Users\\Private\\a.txt"]]], ["/", [["/srv/Private/file.txt"]]],
+    ["\\\\server\\share\\", [["\\\\server\\share\\Private\\file.txt"]]],
+  ];
+  for (const [index, [cwd, examples]] of cases.entries()) {
+    const mask = examples.map(([, expected = "[path]"]) => expected);
+    const input = examples.map(([value]) => value);
+    const wrap = values => values.map(s => "\x60" + s + "\x60").join("、");
+    const jobId = "paths-" + index;
+    const trace = createLiveTrace({ pluginDataDir, cwd, jobId, prompt: wrap(input) });
+    trace.start({});
+    trace.record("item/completed", { item: { id: "msg", type: "agentMessage", text: input.join("\n") } });
+    trace.record("item/completed", { item: { id: "cmd", type: "commandExecution", command: "check",
+      aggregatedOutput: input.map(v => '"' + v + '"').join("\n") } });
+    trace.finish("completed");
+    const { events } = readJson(path.join(pluginDataDir, "live", jobId + ".json"));
+    assert.equal(events[0].text, wrap(mask), cwd);
+    assert.equal(events[1].text, mask.join("\n"), cwd);
+    assert.equal(events[2].output, mask.map(v => '"' + v + '"').join("\n"), cwd);
+    assert(!JSON.stringify(events).includes("Private"));
+  }
 });
 
 test("raw output retains credential context across throttled writes and window rollover", async t => {

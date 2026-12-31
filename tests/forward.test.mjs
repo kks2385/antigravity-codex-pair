@@ -55,6 +55,7 @@ test("dispatches guide Live in final waiting reply, observers and attached waite
     assert.equal(res.structuredContent.inline_card_recommended, false);
     assert.doesNotMatch(res.structuredContent.next_action, /monitor_card/);
     const text = res.content[0].text;
+    assert.doesNotMatch(text, /inline_card_recommended:/);
     assert(text.startsWith("deep_link: codex://threads/" + thread_id + "\njob_id: " + job_id +
       "\nthread_id: " + thread_id + "\nturn_id: " + turn_id + "\nlive_link: " + live_link + "\n"));
     assert.match(text, /status: running\nphase: running\nnext_action: Call codex_app_wait\(job_id="[^"]+"\) once without wait_seconds\. When it enters the background.*\[Codex Live\].*final user-facing reply.*deep_link/);
@@ -96,7 +97,10 @@ test("dispatches guide Live in final waiting reply, observers and attached waite
   const inline = await f.connect(false, ui);
   for (const enabled of [true, false]) {
     await inline.data("preferences", { action: "set", advanced: { inline_monitor_card: enabled } });
-    const job = await inline.data("start", { cwd: f.dir, prompt: "[hold]" });
+    const receipt = await inline.rpc("tools/call", { name: "codex_app_start", arguments: { cwd: f.dir, prompt: "[hold]" } });
+    const job = receipt.structuredContent, text = receipt.content[0].text;
+    if (enabled) assert.match(text, /\ninline_card_recommended: true\nnext_action: Call codex_app_monitor_card\(/);
+    else assert.doesNotMatch(text, /inline_card_recommended:|codex_app_monitor_card/);
     assert.equal(job.inline_card_recommended, enabled);
     assert.equal(job.next_action.includes("codex_app_monitor_card"), enabled);
     assert.equal(job.live_link, "sidecar://codex-pair/live/");

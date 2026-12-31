@@ -5,11 +5,13 @@ import vm from "node:vm";
 import { setImmediate as tick } from "node:timers/promises";
 
 const html = fs.readFileSync(new URL("../sidecars/live/index.html", import.meta.url), "utf8");
-const script = new vm.Script(html.match(/<script>([\s\S]*?)<\/script>/)[1], { filename: "live.html" });
+const script = new vm.Script(Array.from(html.matchAll(/<script>([\s\S]*?)<\/script>/g), m => m[1]).join("\n"),
+  { filename: "live.html" });
 
 class Element {
   constructor(tag, text = "") {
     this.tag = tag;
+    this.tagName = tag.toUpperCase();
     this.dataset = {};
     this.style = {};
     this.children = [];
@@ -17,6 +19,13 @@ class Element {
     this.scrollTop = this.scrollLeft = 0;
     this.clientHeight = 100;
     this.scrollHeight = 300;
+  }
+  getContext() {
+    return { clearRect() {}, fillRect() {}, getImageData() {
+      const hex = this.fillStyle.match(/^#([\da-f]{6})$/i);
+      const rgb = hex ? hex[1].match(/../g).map(n => parseInt(n, 16)) : this.fillStyle.match(/\d+/g)?.map(Number);
+      return { data: [...(rgb || [0, 0, 0]), rgb ? 255 : 0] };
+    } };
   }
   setAttribute(name, value) { this[name] = value; }
   removeAttribute(name) { delete this[name]; }
@@ -33,7 +42,7 @@ class Element {
   }
   get childNodes() { return this.children; }
   get length() { return this.tag === "#text" ? this.text.length : undefined; }
-  get isConnected() { return ["events", "grid"].some(id => this.document?.getElementById(id).contains(this)); }
+  get isConnected() { return this.document?.getElementById("events").contains(this); }
   contains(el) { return this === el || this.children.some(child => child.contains(el)); }
   querySelectorAll(selector) {
     return selector === "[data-anchor]" ? this.all().filter(el => el.dataset.anchor) : this.byClass(selector.slice(1));
@@ -51,7 +60,7 @@ class Element {
   byClass(cls) { return this.all().filter(el => el.className?.split(" ").includes(cls)); }
 }
 
-function pane(technical = false) {
+function pane(technical = false, IntersectionObserver) {
   const elements = new Map(), requests = [];
   const timers = [], listeners = {};
   for (const [, tag, id] of html.matchAll(/<(\w+)[^>]*?\bid="([^"]+)"/g)) elements.set(id, new Element(tag));
@@ -65,7 +74,12 @@ function pane(technical = false) {
     },
   };
   const document = {
-    getElementById: get, documentElement: { scrollHeight: 1600 }, addEventListener(name, fn) { listeners[name] = fn; },
+    getElementById: get, addEventListener(name, fn) { listeners[name] = fn; },
+    documentElement: { scrollHeight: 1600, dataset: {}, style: {
+      getPropertyValue(key) { return this[key] || ""; },
+      setProperty(key, value) { this[key] = value; },
+      removeProperty(key) { delete this[key]; },
+    } },
     activeElement: null, scrolls: [], bounds: () => ({ height: 0, top: 0, bottom: 0 }),
     createElement: tag => make(tag), createElementNS: (_, tag) => make(tag),
     createTextNode: text => make("#text", text),
@@ -75,6 +89,7 @@ function pane(technical = false) {
       query === "#events details[open]" ? get("events").byTag("details").filter(el => el.open) : [],
   };
   const window = {
+    parent: {}, addEventListener(name, fn) { listeners[name] = fn; },
     innerHeight: 600, scrollY: 0, getSelection: () => selection,
     scrollTo(x, y) { this.scrollY = Math.min(y, document.documentElement.scrollHeight - this.innerHeight); document.scrolls.push(["to", y]); },
     scrollBy(x, y) { this.scrollY += y; document.scrolls.push(["by", y]); },
@@ -84,6 +99,9 @@ function pane(technical = false) {
   const location = { search: "?conversationId=chat3&token=query" };
   const revoked = [];
   const api = vm.createContext({ window, document, location, navigator: { language: "zh-CN" },
+    IntersectionObserver,
+    MutationObserver: class { constructor(fn) { listeners.mutation = fn; } observe() {} },
+    CSS: { supports: (key, value) => !value.includes("invalid") },
     URL: { createObjectURL: blob => "blob:local-" + blob.name, revokeObjectURL: url => revoked.push(url) },
     URLSearchParams, AbortController, setTimeout(fn, ms) { timers.push(ms); }, clearTimeout() {},
     Option: class extends Element { constructor(text, value) { super("option", text); this.value = value; } },
@@ -495,6 +513,9 @@ test("live labels distinguish public summaries and progress from the trailing co
   await refresh(h, snapshot(finished(events), { ui_language: "en" }));
   assert.deepEqual(headings(h), ["Reasoning summary", "Partial reply",
     "Response", "Response", "Final response", "Final response"]);
+  await refresh(h, snapshot(finished(events), { live_order: "newest_first" }));
+  assert.deepEqual(h.events.children.slice(-2).map(row => row.dataset.anchor), ["9", "10"]);
+  assert.equal(h.events.children[0].querySelector(".process-fold"), processFold(h));
 });
 
 test("a process needs a successful turn, an unambiguous trailing result and some work or a plan", async () => {
@@ -591,7 +612,7 @@ test("the process replaces earlier entries, keeps steering in order and retains 
   assert(reversed.open && reversed.querySelector(".work-group").open && reversed.byClass("step-fold")[1].open);
   assert.equal(reversed.children[0].textContent, "Worked for 18s · 2 steering");
   assert.match(reversed.textContent, /verify.*confirm.*summary-20.*summary-0.*adjust.*second\.js.*first/);
-  assert.match(h.events.children[0].textContent, /Final response.*result/);
+  assert.match(h.events.children.at(-1).textContent, /Final response.*result/);
   assert.equal(h.get("promptPreview").textContent, "request");
   assert(!reversed.querySelector(".earlier-fold"));
   reversed.open = false;
@@ -780,7 +801,7 @@ test("waiting badges and read-only question cards use plain text for questions a
 const view = (seq, name = "view-" + seq + ".png", available = true) =>
   ({ type: "imageView", seq, at: new Date(2020, 3, 5, 15, 16, seq).getTime(), image_id: "photo-" + seq, basename: name, available });
 
-test("briefing keeps the gallery above both orders and binds actions and failures to the preceding update", async () => {
+test("briefing binds inline pictures, actions and failures to the preceding update in both orders", async () => {
   const h = pane();
   const events = [
     event(1, "commandExecution", "setup"),
@@ -800,16 +821,16 @@ test("briefing keeps the gallery above both orders and binds actions and failure
   const [first, second] = h.events.byClass("brief-note");
   const brow = first.querySelector(".meta-brow"), button = brow.querySelector(".brow-cmd");
   const branch = first.querySelector(".sub-branch");
-  assert.deepEqual(first.querySelector(".rail-body").children, [brow, first.querySelector(".markdown"), branch]);
+  assert.deepEqual(first.querySelector(".rail-body").children, [brow, first.querySelector(".markdown"), first.querySelector(".thumbs"), branch]);
   assert.equal(brow.children[0].textContent, "12:39:25");
   assert.equal(brow.children[1], button);
   assert.equal(button["aria-controls"], branch.id);
-  assert.equal(button["aria-label"], "查看了 1 张图 · 11 项命令 · 1 失败 · 1 项改动");
+  assert.equal(button["aria-label"], "11 项命令 · 1 失败 · 1 项改动");
   assert.equal(branch.byClass("step-fold").length, 12);
   assert.equal(first.byClass("has-failure").length, 1);
-  assert.deepEqual(h.get("grid").byClass("thumb").map(button => button.dataset.anchor), ["image:16", "image:19"]);
-  assert.equal(h.get("lead").textContent, "second stage");
-  assert.equal(h.events.byClass("thumb").length, 0);
+  assert.deepEqual(h.events.byClass("thumb").map(button => button.dataset.anchor), ["image:16", "image:19"]);
+  assert.equal(first.querySelector(".thumbs")["aria-label"], "查看了 1 张图");
+  assert(!brow.textContent.includes("张图"));
   assert(!second.byClass("has-failure").length);
   assert(branch.hidden);
   assert.equal(button["aria-expanded"], "false");
@@ -829,7 +850,7 @@ test("briefing keeps the gallery above both orders and binds actions and failure
   assert.match(h.events.textContent, /Confirm.*check again.*public summary.*first stage/s);
   assert.equal(h.events.byClass("reasoning-summary").length, 1);
   assert.equal(h.events.byClass("thumb").length, 2);
-  assert(h.events.byClass("step-fold").every(step => step.open));
+  assert(h.events.byClass("step-fold").every(step => step.open === !step.querySelector(".shell-box")));
   assert(h.events.byClass("work-group").every(group => group.open));
   h.get("brief").onclick();
   assert.equal(h.get("brief").textContent, "Brief");
@@ -846,7 +867,7 @@ test("gallery uses authenticated blobs, keyboard navigation, zoom and close with
   const events = [message(1, "summary", "commentary"), view(2, "图 1.png"), view(3, "<script>name.png")];
   await h.last().respond(snapshot(job("a", events)));
   assert(!el("galleryButton").hidden);
-  assert.equal(el("galleryLabel").textContent, "共 2 张图");
+  assert.equal(el("galleryLabel").textContent, "2 张图");
   const fetches = h.requests.filter(r => r.url === "/api/image");
   assert.equal(fetches.length, 2);
   for (const [index, r] of fetches.entries()) {
@@ -856,7 +877,7 @@ test("gallery uses authenticated blobs, keyboard navigation, zoom and close with
     assert.deepEqual(r.body, { job_id: "a", image_id: "photo-" + (index + 2), conversation_id: "chat1" });
     await r.respond({ type: "image/png", name: index });
   }
-  const thumb = el("grid").byClass("thumb")[1];
+  const thumb = h.events.byClass("thumb")[1];
   assert.equal(thumb.children[0].src, "blob:local-1");
   thumb.onclick();
   await tick();
@@ -900,7 +921,7 @@ test("missing and invalid image responses degrade locally and a previous task ca
   assert.equal(requests.length, 2);
   await requests[0].respond({}, false);
   await requests[1].respond({ type: "image/svg+xml", name: "injected" });
-  const thumbs = el("grid").byClass("thumb");
+  const thumbs = h.events.byClass("thumb");
   for (const button of thumbs.slice(0, 3)) {
     assert(button.children[0].hidden);
     assert.match(button.textContent, /Image unavailable/);
@@ -936,7 +957,8 @@ test("plan-free updates count messages, keep the current node in both orders and
   const notes = h.events.byClass("brief-note");
   assert.equal(new Set(notes.map(glyph)).size, 3);
   assert.equal(h.events.querySelector(".is-active"), notes[2]);
-  assert.equal(notes[1].querySelector(".brow-cmd")["aria-haspopup"], "dialog");
+  assert(!notes[1].querySelector(".brow-cmd"));
+  assert.equal(notes[1].byClass("thumb").length, 1);
   events.at(-1).text += " more";
   await refresh(h, snapshot(task(), { live_order: "newest_first", ui_language: "en" }));
   assert.equal(el("stepMeta").textContent, "Update 3");
@@ -967,15 +989,25 @@ test("native steps, turn usage and quiet command time update without rebuilding 
   assert.match(el("usage").title, /2,420,000.*781,000/);
   assert.equal(el("currentStep").textContent, "Review");
   const old = h.events.children[0];
+  assert.equal(old.querySelector(".anchor-glyph").children[0]["data-kind"], "current");
+  assert(old.querySelector(".is-active"));
   const wait = { ...progress, phase_code: "waiting_command", waiting_command_seconds: 92 };
   await refresh(h, { unchanged: true, progress: wait });
   assert.equal(h.events.children[0], old);
+  assert(!old.querySelector(".is-active") && old.querySelector(".is-waiting"));
   assert.equal(el("phaseText").textContent, "等待命令返回 · 无新输出 01:32");
   await refresh(h, snapshot({ ...task, progress: wait }, { ui_language: "en" }));
   assert.equal(el("phaseText").textContent, "Waiting for command · No output for 01:32");
   assert.equal(el("stepMeta").textContent, "3 / 4 steps");
   await refresh(h, { unchanged: true, progress: { ...progress, phase_code: "waiting_input" } });
   assert(el("stepMeta").hidden && !el("phaseText").hidden);
+  assert(!h.events.querySelector(".is-active"));
+  await refresh(h, snapshot({ ...task, phase: "stopping" }));
+  assert(!h.events.querySelector(".is-active"));
+  await refresh(h, snapshot({ ...task, progress }));
+  assert(h.events.querySelector(".is-active"));
+  await refresh(h, snapshot({ ...task, phase: "waiting_input" }));
+  assert(!h.events.querySelector(".is-active"));
   await refresh(h, snapshot({ ...task, status: "completed", progress: { ...progress, phase_code: "finished" } }));
   assert.equal(el("stepMeta").textContent, "3 / 4 步");
   assert(el("phaseText").hidden);
@@ -985,39 +1017,192 @@ test("native steps, turn usage and quiet command time update without rebuilding 
   assert(el("stepMeta").hidden && el("usage").hidden && !el("track"));
 });
 
-test("a five-image briefing opens at the result, pages through hidden originals and jumps to the full response", async () => {
+test("only the parent can supply theme tokens, including opaque origins and safe inline overrides", () => {
+  const h = pane(), root = h.document.documentElement, style = root.style;
+  const send = (cssVariables, source = h.window.parent, type = "theme-change") =>
+    h.listeners.message({ source, origin: "null", data: { type, payload: { cssVariables } } });
+  const paper = { "--background": "#f9efd8", "--foreground": "#201e19", "--sidebar": "#111111",
+    "--muted": "#f7f1e5", "--muted-foreground": "#706555", "--font-family": "'Segoe UI', sans-serif" };
+  send(paper, {});
+  send(paper, h.window.parent, "other");
+  send(["#aaaaaa"]);
+  assert.equal(root.dataset.theme, undefined);
+  send(paper);
+  assert.equal(root.dataset.theme, "light");
+  assert.equal(style["--live-bg"], "rgb(249 239 216)"); // Dark sidebar would hide dark text.
+  assert.equal(style["--live-muted-bg"], "#f7f1e5");
+  assert.equal(style["--live-muted-fg"], "#706555");
+  assert.equal(style["--live-sans"], "'Segoe UI', sans-serif");
+  send({ "--warning": "rgb(invalid)", "--border": "#222; color:red", "--error": "URL(https://example.org)",
+    "--primary": "var(--error)", "--card": "#fff}", "--editor-font-family": "x\\y", "--live-bg": "#ffffff",
+    "--success": "green".repeat(80), "--font-family": "url(a)" });
+  for (const name of ["warning", "border", "danger", "active", "surface", "mono", "success"]) {
+    assert.equal(style["--live-" + name], undefined, name);
+  }
+  assert.equal(style["--live-bg"], "rgb(249 239 216)");
+  send({ "--background": "#101010", "--foreground": "#EEEEEE", "--sidebar": "#181818" });
+  assert.equal(root.dataset.theme, "dark");
+  assert.equal(style["--live-bg"], "rgb(24 24 24)");
+  assert.equal(style["--live-muted-bg"], undefined);
+  const direct = pane(), html = direct.document.documentElement;
+  html.style.setProperty("--background", "#101010");
+  direct.listeners.mutation();
+  assert.equal(html.dataset.theme, "dark");
+  html.style.removeProperty("--background");
+  direct.listeners.mutation();
+  assert.equal(html.dataset.theme, undefined);
+});
+
+test("a prompt alone shows the phase, then follows updates in the configured direction", async () => {
+  for (const reverse of [false, true]) {
+    const h = pane(), events = [event(1, "prompt", "request")];
+    const show = phase_code => snapshot({ ...job("early", events), progress: { phase_code } },
+      { live_order: reverse ? "newest_first" : "chronological" });
+    await h.last().respond(show("exploring"));
+    assert(!h.get("phaseText").hidden && h.get("phaseText").textContent);
+    assert(h.get("waiting").hidden);
+    events.push(event(2, "commandExecution", "dir", {status:"running"}));
+    await refresh(h, show("editing"));
+    assert.equal(h.window.scrollY, reverse ? 0 : 1000);
+    assert(h.events.querySelector(".is-active"));
+    h.window.scrollY = 380;
+    events.push(message(3, "done", "commentary"));
+    await refresh(h, show("verifying"));
+    assert.equal(h.window.scrollY, 380);
+  }
+});
+
+test("details merge only adjacent views before ordering and folding, and remember individual commands per mode", async () => {
+  const h = pane(true);
+  const images = [1,2,3,4,5].map(seq => view(seq));
+  const events = [...images, event(6, "commandExecution", "bad", { exit_code: 4 }),
+    event(7, "commandExecution", "skip", { status: "declined" }), event(8, "commandExecution", "oops", { status: "failed" }),
+    view(9), event(10, "fileChange", "a.txt"), view(11), message(12, "progress", "commentary"), view(13),
+    event(14, "question", "ok?"), view(15), event(16, "reasoning", "public"), view(17), view(19)];
+  const show = () => snapshot(job("work", events), {live_order: "newest_first"});
+  await h.last().respond(show());
+  const pictures = () => h.events.byClass("picture-group");
+  assert.deepEqual(pictures().map(el => el.dataset.anchor), [19,17,15,13,11,9,1].map(seq => "group:" + seq));
+  assert.equal(pictures().at(-1).querySelector(".veil").textContent, "+2");
+  assert(!h.events.querySelector(".earlier-fold"));
+  assert.deepEqual(h.events.byClass("step-exit").map(el => el.textContent), ["失败", "已拒绝", "退出码 4"]);
+  const cmd = () => h.events.byClass("step-fold").find(el => el.dataset.anchor === "6");
+  assert.equal(cmd().open, false);
+  cmd().open = true;
+  events[5].output = "new output";
+  await refresh(h, show());
+  assert(cmd().open);
+  h.get("brief").onclick();
+  assert(!cmd().open);
+  h.get("technical").onclick();
+  assert(cmd().open);
+  events.push(...Array.from({ length: 9 }, (_, i) => message(20 + i, "update", "commentary")));
+  await refresh(h, show());
+  assert.equal(h.events.querySelector(".earlier-fold").byClass("picture-group").length, 1);
+  assert.equal(h.events.querySelector(".earlier-fold").querySelector(".veil").textContent, "+2");
+});
+
+test("a collapsed process cancels queued originals even when no intersection callback follows", async () => {
+  let intersect;
+  const watching = new Set();
+  const h = pane(false, class {
+    constructor(fn) { intersect = fn; }
+    observe(el) { watching.add(el); }
+    unobserve(el) { watching.delete(el); }
+    disconnect() { watching.clear(); }
+  });
+  const steps = [view(1), view(2), view(3), message(4, "more", "commentary"), view(5)];
+  const reads = () => h.requests.filter(r => r.url === "/api/image");
+  await h.last().respond(snapshot(job("task", steps)));
+  assert.equal(watching.size, 4);
+  assert.equal(reads().length, 0);
+  intersect([...watching].map(target => ({ target, isIntersecting: true })));
+  assert.equal(reads().length, 3);
+  await refresh(h, snapshot(finished([...steps, message(6, "answer", "final_answer")])));
+  assert(!processFold(h).open);
+  assert.equal(watching.size, 0);
+  for (const r of reads()) {
+    assert(r.signal.aborted);
+    await r.respond({ type: "image/png", name: "late" });
+  }
+  assert.equal(reads().length, 3);
+  processFold(h).open = true;
+  h.listeners.toggle({ target: processFold(h) });
+  assert.equal(watching.size, 4);
+  const [target] = watching;
+  intersect([{target, isIntersecting: true}]);
+  assert.equal(reads().length, 4);
+  await h.last().respond({ type: "image/png", name: "visible" });
+  assert.equal(target.children[0].src, "blob:local-visible");
+  processFold(h).open = false;
+  h.listeners.toggle({ target: processFold(h) });
+  assert.equal(target.children[0].src, undefined);
+});
+
+test("original downloads have three slots across rows, reuse blobs, and release them on task changes", async () => {
+  const h = pane();
+  const task = job("photos", [view(1), view(2), view(3), message(4, "more", "commentary"), view(5), view(6)]);
+  const reads = () => h.requests.filter(r => r.url === "/api/image");
+  await h.last().respond(snapshot(task));
+  assert.equal(reads().length, 3);
+  for (let i = 0; i < 5; i++) {
+    await reads()[i].respond({name: "pic-" + i, type: "image/webp"});
+    assert.equal(reads().length, Math.min(i + 4, 5));
+  }
+  task.events.push(message(7, "more", "commentary"));
+  await refresh(h, snapshot(task));
+  assert.equal(reads().length, 5);
+  await refresh(h, snapshot(job("fresh")));
+  assert.equal(new Set(h.revoked).size, 5);
+});
+
+test("completed brief keeps hidden images lazy, preserves the full result and isolates process folds", async () => {
   const h = pane(), el = h.get;
   const task = finished([event(1, "prompt", "request"), message(2, "Earlier", "commentary"),
     ...[3,4,5,6,7].map(seq => view(seq)), message(8, "**Answer**", "final_answer")], { summary: "Answer" });
   await h.last().respond(snapshot(task));
+  const photos = () => h.requests.filter(r => r.url === "/api/image");
   assert.equal(h.window.scrollY, 0);
-  assert.equal(el("lead").textContent, "Answer");
-  assert(!el("jump").hidden && !el("focus").hidden);
-  const tiles = el("grid").byClass("thumb");
+  assert(!el("focus") && !el("jump") && !el("lead") && !el("grid"));
+  assert.equal(h.events.querySelector(".final-response").querySelector(".markdown").byTag("strong")[0].textContent, "Answer");
+  assert(!processFold(h).open);
+  assert.equal(photos().length, 0);
+  el("galleryButton").onclick();
+  assert.equal(el("imageIndex").textContent, "1 / 5");
+  assert.equal(photos().length, 1);
+  await h.last().respond({ type: "image/png", name: "first" });
+  el("closeGallery").onclick();
+  const process = processFold(h);
+  process.open = true;
+  h.listeners.toggle({ target: process });
+  const tiles = h.events.byClass("thumb");
   assert.equal(tiles.length, 3);
   assert.equal(tiles[2].byClass("veil")[0].textContent, "+2");
-  assert.equal(h.requests.filter(r => r.url === "/api/image").length, 3);
+  assert.equal(photos().length, 3);
   tiles[2].onclick();
   assert.equal(el("imageIndex").textContent, "3 / 5");
   el("nextImage").onclick();
   assert.equal(el("imageIndex").textContent, "4 / 5");
   assert.equal(h.last().body.image_id, "photo-6");
   el("closeGallery").onclick();
-  el("lead").onclick();
-  assert.deepEqual(h.document.scrolls.at(-1), ["into", "8", "start"]);
-  assert.equal(h.document.activeElement, h.events.querySelector(".final-response"));
+  process.open = false;
+  h.listeners.toggle({ target: process });
   el("technical").onclick();
   assert(processFold(h).open);
-  assert(el("focus").hidden);
-  assert.equal(h.events.byClass("thumb").length, 5);
+  assert.equal(h.events.byClass("picture-group").length, 1);
+  assert.equal(h.events.byClass("thumb").length, 3);
   el("brief").onclick();
-  assert(!processFold(h).open && !el("focus").hidden);
+  assert(!processFold(h).open);
 });
 
 test("the image and progress UI has complete local labels, a restrictive CSP and reduced-motion styles", () => {
   const policy = html.match(/Content-Security-Policy" content="([^"]+)"/)[1];
   assert.match(policy, /default-src 'none'; connect-src 'self'; img-src 'self' data: blob:;/);
   assert.doesNotMatch(policy, /https?:|\*|file:/);
+  assert.match(policy, /script-src 'unsafe-inline';/);
+  assert.doesNotMatch(html, /preload\.js/);
+  assert.match(html, /\.is-active > \.anchor-glyph > \.icon\[data-kind="current"\]/);
+  assert.match(html, /prefers-reduced-motion: no-preference/);
   assert.doesNotMatch(html, /innerHTML|insertAdjacentHTML|src\s*=\s*["'](?:https?:|file:)|@import/i);
   assert.match(html, /prefers-reduced-motion: reduce/);
   assert.match(html, /prefers-color-scheme: dark/);

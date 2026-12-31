@@ -87,6 +87,51 @@ test("45 seconds of silence are measured per command, with no wait time outside 
   assert.equal(read(300000).waiting_command_seconds, 0);
 });
 
+test("monitor follows the latest two redacted paragraphs past fences, tables and incomplete links", t => {
+  const { PLUGIN_DATA: pluginDataDir } = fixture(t).env;
+  const opts = { pluginDataDir, jobId: "tail", monitorId: "card" };
+  let now = Date.now();
+  t.mock.method(Date, "now", () => now);
+  const trace = createLiveTrace({ ...opts, privateValues: ["private-value"], deferWrite: true });
+  const snapshot = () => readMonitorTrace({ ...opts, viewId: "card", action: "snapshot" });
+  const send = (delta, itemId = "msg") => {
+    now += 500;
+    trace.record("item/agentMessage/delta", { itemId, delta });
+    return snapshot().report;
+  };
+  trace.start({});
+  const first = send("## Notes\n\n" + "😀".repeat(340) + "第一段");
+  assert.equal(first.streaming, true);
+  assert.equal(Array.from(first.current).length, 240);
+  assert(first.current.endsWith("第一段"));
+  const fence = send("\n\n~~~~js\n" + "code".repeat(2400) + "\n~~~\nsecret line");
+  assert.deepEqual(fence, first);
+  const next = send("\n~~~~\n|Name|Value|\n|----|-----|\n|ignored|42|\n\n- **检查** [文件](https://host/secret");
+  assert.equal(next.seq, first.seq);
+  assert.equal(next.segment_id, first.segment_id + 1);
+  assert.equal(Array.from(next.previous).length, 96);
+  assert.equal(next.current, "检查 文件");
+  const growth = send("\n/path) \x60done\x60 private-value C:\\Private\\file.txt");
+  assert.equal(growth.segment_id, next.segment_id);
+  assert.equal(growth.current, "检查 文件 done [redacted] [path]");
+  const jumped = send("\n- 二\n- 三\n- 四");
+  assert.deepEqual([jumped.previous, jumped.current], ["三", "四"]);
+  assert.equal(jumped.segment_id, next.segment_id + 3);
+  assert.strictEqual(snapshot().report, snapshot().report);
+  assert(!("report" in readLiveSnapshot(opts).job));
+  assert(!("report" in readMonitorTrace({ ...opts, mount: true })));
+  now += 500;
+  trace.record("item/completed", { item: { id: "msg", type: "agentMessage", text: "Final correction" } });
+  assert.deepEqual(snapshot().report, { seq: first.seq, previous: "", current: "Final correction",
+    segment_id: 1, streaming: false, truncated: false });
+  const later = send("Final correction", "another");
+  assert.notEqual(later.seq, first.seq);
+  const cut = send("a".repeat(200001) + "must-not-pass", "another");
+  assert(cut.truncated && !cut.streaming && !cut.current.includes("must-not-pass"));
+  trace.finish("completed");
+  assert.equal(snapshot().report, undefined);
+});
+
 test("Live and the card share redacted plan titles, compact prose and real clocks even on a silent heartbeat", t => {
   const { PLUGIN_DATA: pluginDataDir } = fixture(t).env;
   const opts = { pluginDataDir, jobId: "example" };
@@ -108,6 +153,8 @@ test("Live and the card share redacted plan titles, compact prose and real clock
   assert.equal(first.job.events.find(e => e.seq === 2).text, md);
   assert.equal(first.job.summary, "Checked files and tests.");
   assert.equal(monitor().summary, first.job.summary);
+  assert.equal(monitor().report.current, "Checked files and tests.");
+  assert.equal(monitor().report.streaming, false);
   assert.equal(first.job.progress.plan_current, "[redacted] 23");
   assert.equal(first.job.progress.plan_done, 23);
   assert.equal(first.job.progress.plan_total, 24);
