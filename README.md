@@ -5,6 +5,7 @@
 [![CI 状态](https://img.shields.io/github/actions/workflow/status/kks2385/antigravity-codex-pair/ci.yml?branch=main&label=CI)](https://github.com/kks2385/antigravity-codex-pair/actions/workflows/ci.yml)
 [![协议: MITNC-1.0](https://img.shields.io/badge/%E5%8D%8F%E8%AE%AE-MITNC--1.0-red.svg)](LICENSE)
 [![Mentioned in Awesome Antigravity Plugins](https://img.shields.io/badge/Awesome-Antigravity%20Plugins-6366f1?logo=google&logoColor=white)](https://github.com/biTQ-m/awesome-antigravity-plugins)
+[![Glama MCP 服务器](https://glama.ai/mcp/servers/kks2385/antigravity-codex-pair/badges/score.svg)](https://glama.ai/mcp/servers/kks2385/antigravity-codex-pair)
 
 [English](README.en.md) · [推荐协作方式](examples/pm-codex-workflow.zh-CN.md) · [安装与升级](#安装与升级) · [日常使用](#日常使用) · [进阶与技术参考](#进阶与技术参考) · [版本下载](https://github.com/kks2385/antigravity-codex-pair/releases) · [更新记录](CHANGELOG.md)
 
