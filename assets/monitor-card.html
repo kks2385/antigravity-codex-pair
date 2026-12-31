@@ -41,6 +41,14 @@ button:disabled { cursor: default; opacity: .45 }
   border: 1px solid var(--line); border-radius: 11px; transition: border-color .18s;
 }
 #card:hover { border-color: var(--edge) }
+/* Reserve the header, phase and counters even before the host sends a receipt. */
+#card.active { min-height: 113px }
+.pending #phase { min-height: 1.55em }
+.pending #stats span { display: none }
+.pending #stats::before, .pending #model::before {
+  content: ""; display: block; width: 78px; height: 7px; border-radius: 3px; background: var(--hover);
+}
+.pending #model::before { width: 54px }
 header, #plan, #media, #strip, footer, #stats, .preview-head, #confirm { display: flex; align-items: center }
 header { gap: 9px; height: 42px; padding: 0 14px }
 .active header { height: 34px; padding-top: 12px }
@@ -90,7 +98,7 @@ header { gap: 9px; height: 42px; padding: 0 14px }
 #media { margin-top: 11px }
 .thumb { padding: 0; width: 72px; aspect-ratio: 18 / 11; overflow: hidden; border-radius: 6px; background: var(--hover); transition: transform .16s }
 .thumb img { width: 100%; height: 100%; display: block; object-fit: cover }
-.thumb:hover { transform: translateY(-1px) }
+button.thumb:hover { transform: translateY(-1px) }
 .thumb[aria-expanded="true"] { outline: 1px solid var(--sub); outline-offset: 1px }
 #preview { margin-top: 10px; animation: reveal .24s ease-out }
 @keyframes reveal { from { opacity: 0; transform: translateY(4px) } to { opacity: 1; transform: translateY(0) } }
@@ -128,12 +136,12 @@ footer { margin-top: 10px; padding-top: 8px; border-top: 1px solid var(--color-b
 </head>
 <body>
 <main id="root">
-  <div id="notice" role="status" class="ellipsis">Codex Pair</div>
-  <article id="card" aria-labelledby="title" hidden>
+  <div id="notice" role="status" class="ellipsis" hidden></div>
+  <article id="card" class="active pending" aria-labelledby="title" aria-busy="true">
     <header>
       <span id="spinner" aria-hidden="true"></span>
       <span id="check" hidden><svg width="14" height="14" aria-hidden="true" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 8.5 6.5 11.5 12.5 4.5"/></svg></span>
-      <h1 id="title" class="ellipsis" dir="auto"></h1>
+      <h1 id="title" class="ellipsis" dir="auto">Codex Pair</h1>
       <span id="status" role="status"></span>
       <span id="fraction" hidden></span>
       <span id="elapsed"></span>
@@ -273,7 +281,7 @@ function onhostcontextchanged(ctx = {}) {
 
 const visible = () => document.visibilityState === "visible";
 const active = () => state?.status === "running" || state?.status === "starting";
-let state, jobId, viewId, receiptReady = false, fetching = false, acting = "", feedback = "", problem = false, notice = "loading";
+let state, jobId, viewId, receiptReady = false, hydrated = false, fetching = false, acting = "", feedback = "", problem = false, notice = "loading";
 let receivedAt = 0, pollTimer, tickTimer, confirmTimer, confirmation;
 const phaseCode = () => ["waiting_input", "finalizing", "stopping"].includes(state.phase) ?
   state.phase : state.progress?.phase_code;
@@ -287,12 +295,14 @@ function timing() {
   showText("wait", phaseCode() === "waiting_command" && p.waiting_command_seconds ?
     tr("waited") + " " + duration(p.waiting_command_seconds + delta) : "");
 }
+// Even a restored terminal receipt needs one fresh snapshot for this job.
+const needsSnapshot = () => receiptReady && state?.status !== "expired" && (!hydrated || active());
 function schedule() {
   clearTimeout(pollTimer);
   clearTimeout(tickTimer);
-  if (!connected || !visible() || !receiptReady || (state && !active())) return;
+  if (!connected || !visible() || !needsSnapshot()) return;
   if (!fetching && !acting) pollTimer = setTimeout(refresh, 2000);
-  if (!state) return;
+  if (!active()) return;
   const tick = () => {
     if (!connected || !visible() || !active()) return;
     timing();
@@ -301,12 +311,13 @@ function schedule() {
   tickTimer = setTimeout(tick, 1000);
 }
 async function refresh() {
-  if (!connected || !receiptReady || !visible() || fetching || acting || (state && !active())) return;
+  if (!connected || !visible() || !needsSnapshot() || fetching || acting) return;
   fetching = true;
   try {
     const next = await call("snapshot");
     if (closed || state?.status === "expired") return;
     if (next.job_id !== jobId || !next.status) throw new Error();
+    hydrated = true;
     receivedAt = Date.now();
     if (feedback === "disconnected") feedback = "";
     problem = false;
@@ -349,7 +360,6 @@ function report(value) {
     animation = el.animate([
       { opacity: 0, transform: "translateY(8px)" }, { opacity: 1, transform: "translateY(0)" },
     ], { duration: 300, easing: "cubic-bezier(.16, 1, .3, 1)" });
-    resize();
   };
   if (!el.textContent) { enter(); return; }
   leaving = true;
@@ -361,6 +371,7 @@ function report(value) {
     if (animation !== exit || !leaving) return;
     exit.cancel();
     enter();
+    resize();
   };
 }
 
@@ -433,8 +444,9 @@ function gallery() {
       cache.delete(id);
     }
   }
-  const buttons = [];
-  let loading = 0;
+  // Reserve each verified image's position on the first snapshot so arriving
+  // thumbnails don't repeatedly resize the host or move adjacent buttons.
+  const tiles = [];
   for (const [id, event] of recent) {
     if (!event.available) continue;
     let entry = cache.get(id);
@@ -442,22 +454,29 @@ function gallery() {
     if (entry.button) {
       entry.button.title = tr("preview") + " · " + entry.name;
       entry.button.setAttribute("aria-label", entry.button.title);
-      buttons.push([id, entry.button]);
+      tiles.push([id, entry.button]);
     } else if (!entry.missing) {
       if (!entry.loading && visible() && (!entry.retryAt || entry.retryAt <= Date.now())) void loadImage(id, entry);
-      if (entry.loading && !entry.retryAt) loading++;
+      if (entry.loading && !entry.retryAt) {
+        if (!entry.placeholder) {
+          entry.placeholder = document.createElement("span");
+          entry.placeholder.className = "thumb";
+          entry.placeholder.setAttribute("aria-hidden", "true");
+        }
+        tiles.push(["pending:" + id, entry.placeholder]);
+      }
     }
   }
-  const key = buttons.map(([id]) => id).join("|");
+  const key = tiles.map(([id]) => id).join("|");
   if (key !== stripKey) {
-    $("strip").replaceChildren(...buttons.map(([, btn]) => btn));
+    $("strip").replaceChildren(...tiles.map(([, tile]) => tile));
     stripKey = key;
   }
-  $("strip").hidden = !buttons.length;
+  $("strip").hidden = !tiles.length;
   text("closePhoto", tr("closePhoto"));
-  const more = active() ? (state.image_count || 0) - buttons.length - loading : 0;
+  const more = active() ? (state.image_count || 0) - tiles.length : 0;
   showText("extra", more > 0 ? "+" + more : "");
-  $("media").hidden = !(buttons.length || more > 0);
+  $("media").hidden = !(tiles.length || more > 0);
   resize();
 }
 function disarm() {
@@ -511,19 +530,20 @@ function steps(p, phase) {
 function render() {
   zh = /^zh\b/i.test(uiLanguage || locale || navigator.language || "");
   document.documentElement.lang = zh ? "zh-CN" : "en";
-  if (!state || state.status === "expired") {
-    $("card").hidden = true;
-    showText("notice", tr(state ? "expired" : notice));
-    if (state) {
-      report("");
-      text("title", "");
-      gallery();
-    }
+  if (!state) {
+    text("phase", tr(notice));
     resize();
     return;
   }
-  $("notice").hidden = true;
-  $("card").hidden = false;
+  $("card").removeAttribute("aria-busy");
+  if (state.status === "expired") {
+    $("card").hidden = true;
+    showText("notice", tr("expired"));
+    report("");
+    text("title", "");
+    gallery();
+    return;
+  }
   const live = active(), p = state.progress || {};
   const phase = phaseCode();
   const waiting = live && ["waiting_command", "waiting_input"].includes(phase);
@@ -613,14 +633,12 @@ document.addEventListener("visibilitychange", () => {
     disarm();
     if (state) controls();
   } else if (connected) {
-    if (!state || active()) void refresh();
-    else gallery();
+    if (needsSnapshot()) void refresh();
+    else if (state) gallery();
   }
   schedule();
 });
 
-// Restored tool results describe an old launch. Resolve exactly one current
-// snapshot before displaying content, even when that receipt said "running".
 const validId = id => typeof id === "string" && /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(id);
 function accept(data, result) {
   const id = data?.job_id;
@@ -638,8 +656,13 @@ function accept(data, result) {
   if (data.status === "expired") state = { status: "expired" };
   if (!state && !validId(viewId)) { notice = "disconnected"; render(); return; }
   receiptReady = true;
+  const initial = result._meta?.initial_snapshot;
+  if (!state && initial?.job_id === id && initial.status === data.status) {
+    receivedAt = Date.now();
+    state = initial;
+  }
   render();
-  if (!state) void refresh();
+  void refresh();
 }
 window.addEventListener("message", ev => {
   const m = ev.data;
@@ -684,7 +707,7 @@ request("ui/initialize", {
   connected = true;
   send({ method: "ui/notifications/initialized", params: {} });
   resize();
-  if (jobId && !state) void refresh();
+  if (receiptReady) void refresh();
 }).catch(() => { if (!closed) { notice = "disconnected"; render(); } });
 </script>
 </body>

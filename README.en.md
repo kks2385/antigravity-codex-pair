@@ -146,9 +146,9 @@ You can also open **Codex Pair** from the sidebar or side pane **+** menu to ins
 
 ### In-chat monitor card
 
-On hosts that support MCP Apps, persistent tasks display a card in the current chat by default. Its transparent background, text and border follow the host theme. The card refreshes about every 2 seconds while visible and the task is starting or running.
+On hosts that support MCP Apps, persistent tasks display a card in the current chat by default. Its transparent background, text and border follow the host theme. The card reserves space and shows the title, phase and counts as soon as the task receipt arrives. It loads the latest summary and thumbnails in the background and refreshes about every 2 seconds while visible and the task is starting or running.
 
-- **Progress and updates** follow the native plan. `3 / 4` means three of four steps are complete. A 2px segmented line accompanies the current step. Without a plan, a subtle text shimmer indicates activity alongside elapsed time. The card displays one summary of up to three lines. The old summary fades up and out before the next one appears. Reduced motion replaces it immediately. Answer pending questions in the main chat.
+- **Progress and updates** follow the native plan. `3 / 4` means three of four steps are complete. A 2px segmented line accompanies the current step. Without a plan, the phase label shimmers alongside elapsed time and counts of commands and edits. The card displays one summary of up to three lines. The old summary fades up and out before the next one appears. Reduced motion replaces it immediately. Answer pending questions in the main chat.
 - **Image previews** show up to four thumbnails. Select one to see a larger preview and its filename. `+N` counts additional images, including any that could not be displayed inline.
 - **To stop a task**, hover over the card or focus the solid square beside the timer with the keyboard. Select it, then choose **Stop** within 10 seconds. Choose **Keep** or press Esc to dismiss. Use the console to add instructions.
 - **When a task ends**, the card stops refreshing and collapses to a single row about 44px high, with the title, reported step count, elapsed time and image count. **Open in Codex** appears when the thread is available. Read the reply in the main chat or Codex Live. Reopening a conversation restores the retained Live record or shows a single line if it has expired.
@@ -157,11 +157,11 @@ Turn off **Advanced settings → Interface → In-chat monitor card** in the con
 
 ### Follow a task in the Codex Live side pane
 
-Once a persistent task is confirmed and the local Live sidecar is online, select the [Codex Live](sidecar://codex-pair/live/) link in Antigravity chat to open the read-only pane. The compact sticky header keeps the task selector and view switch above the project, plan steps, elapsed time and reported token usage for this turn.
+Once a persistent task is confirmed and the local Live sidecar is online, select the [Codex Live](sidecar://codex-pair/live/) link in Antigravity chat to open the read-only pane. The compact sticky header keeps the task selector and view switch above the project, native plan steps, elapsed time and reported token usage for this turn. Without a plan, **Update N** counts progress messages in this turn. Each streamed message counts once. If older records have been omitted, the label counts only the updates still shown.
 
-- **Brief** opens with a single-line prompt. Select it to expand the full instructions. The latest update and a three-column image grid appear directly below. After completion, select the result summary to jump to the full reply.
+- **Brief** opens with a single-line prompt. Select **Expand** to read the full instructions in place or **Collapse** to return to the preview. The latest update, active phase and three-column image grid appear below. After completion, select the result summary to jump to the full reply.
 - **The gallery** previews up to three images. Select a tile or the `+N` overlay to view originals full screen. Use the left and right arrow keys to navigate and Esc to close.
-- **Activity** groups commands and edits under each update. Select a count to expand the group. Switch to **Details** for commands, output, exit codes, file changes, reasoning summaries, questions, answers and additional instructions.
+- **Activity** connects updates with a fine vertical line. Icons distinguish regular updates, image views, the current activity and the final result. Each update begins with the time and counts of commands and edits. Select the counts to expand the corresponding records below the text. Switch to **Details** for commands, output, exit codes, file changes, reasoning summaries, questions, answers and additional instructions.
 - **Follows the current conversation**: Tracks the latest dispatched task in this chat, appending `-1`, `-2`, `-3` when a Codex thread has multiple turns (no suffix for single-turn threads). When a chat has no tasks yet, select **View tasks from other conversations** to browse manually.
 - **Protects your reading position**: If you are reading an earlier task while selecting text or using controls, the pane stays put. When a newer task completes, a notice lets you click **Back to latest**.
 - **Long replies & draft previews**: Displays up to 200,000 characters per reply or review (open the Desktop link for anything longer). After saving a preview via **View diff** in the console, expand **Draft diff** in Codex Live to inspect a redacted preview (first 64 KiB).
@@ -264,7 +264,7 @@ Clients without UI support receive the first nine forward tools in the table. Ho
 | `codex_app_inspect` | Foreground queries for `projects`, `jobs`, `doctor`, `reverse_status`, `reverse_models`, `models`, `rate_limits`, `threads`, and `thread_read`. |
 | `codex_app_preferences` | Read, update, or reset preferences, or enable/disable reverse registration. |
 | `codex_app_console` | On UI hosts, pass `{}` to open `ui://codex-pair/console.html`. |
-| `codex_app_monitor_card` | Visible to the model only on UI hosts with `advanced.inline_monitor_card=true` (the default). Pass a persistent task’s `job_id` to open `ui://codex-pair/monitor-card.html`. |
+| `codex_app_monitor_card` | Visible to the model only on UI hosts with `advanced.inline_monitor_card=true` (the default). Pass a persistent task’s `job_id` to open `ui://codex-pair/monitor-card.html`. Only the app receives the initial state in `_meta.initial_snapshot`. The structured receipt visible to the model contains just `job_id`, `status` and `ui_language`. |
 | `codex_app_monitor_action` | App-only (`visibility: ["app"]`), hidden from the model. The server checks `job_id` against the `view_id` from the card receipt’s `_meta`. Supports only `snapshot`, `image`, `prepare_cancel`, `cancel`, and `open_in_codex`. |
 
 Launch defaults are `sandbox="read-only"` and `approval_policy="never"`. Interactive approval prompts are declined in headless mode; write access requires explicit `sandbox="workspace-write"` (disabling workflow confirmation does not relax sandbox enforcement). `images` accepts up to 8 local absolute file paths (PNG, JPEG, WebP, GIF, or BMP; ≤ 20 MiB each, ≤ 40 MiB total).
@@ -281,7 +281,7 @@ Launch defaults are `sandbox="read-only"` and `approval_policy="never"`. Interac
 
 #### Progress and timing
 
-For a new persistent `start`, the bridge preserves the caller’s `developer_instructions` and adds a short suggestion to keep 3–6 steps current with the native plan tool. Simple questions can skip the plan. This adds no model calls.
+The bridge adds no planning prompt to a persistent `start`. It preserves explicit `developer_instructions` from the caller. When it aligns the working directory with the project root, it includes the originally requested relative subdirectory if needed.
 
 The `progress` object in task snapshots reports the current `phase_code` and actual `elapsed_seconds`. `plan_done`, `plan_total` and `plan_current` come from `turn/plan/updated` and report completed steps, total steps and the active step’s title. With no plan the counts are zero and the title is empty. `command_count`, `failed_command_count` and `edit_count` count commands, failed commands and completed file edits. The final snapshot retains the last reported step counts.
 

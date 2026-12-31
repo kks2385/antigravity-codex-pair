@@ -55,9 +55,12 @@ function measurePrefix(value, limit, budget = Infinity) {
 // Program Files, but a following URL or another drive starts a separate token.
 const unixRoot = String.raw`\/(?:Users|home|root|var|tmp|etc|opt|private|usr|bin|sbin|mnt|Volumes|Applications|Library)\/`;
 const quotedPath = new RegExp(String.raw`(["'])(?:[a-z]:[\\/]|\\\\|${unixRoot})[^\r\n"']*\1`, "gi");
-const unixPath = new RegExp(String.raw`(?<![\w./-])${unixRoot}[^\s"'<>|,，。；;]*`, "gi");
-const part = String.raw`[^\s\\/"'<>|:,，。；;]`;
-const word = String.raw`[^\s\\/"'<>|:,，。；;.]`;
+// A code span may contain spaces in any component. Keep its Markdown
+// delimiters, including when the closing delimiter has not streamed in yet.
+const inlinePath = new RegExp(String.raw`(?<=\x60)(?:[a-z]:[\\/]|\\\\|${unixRoot}|file:\/\/)[^\x60\r\n]*`, "gi");
+const unixPath = new RegExp(String.raw`(?<![\w./-])${unixRoot}[^\s\x60"'<>|,，。；;]*`, "gi");
+const part = String.raw`[^\s\x60\\/"'<>|:,，。；;]`;
+const word = String.raw`[^\s\x60\\/"'<>|:,，。；;.]`;
 const windowsPath = new RegExp(String.raw`(?<![\w./-])(?:[a-z]:[\\/]|\\\\)` +
   String.raw`(?:${part}+(?: ${part}+)*[\\/])*(?:(?:${word}+ ){1,5}${part}+\.[\w-]+|${part}*)`, "gi");
 
@@ -76,10 +79,10 @@ function redact(text, hidden = [], cwd) {
       text = text.replace(new RegExp("(?<![\\p{L}\\p{N}_])" + escaped + "(?![\\p{L}\\p{N}_])", "gu"), "[redacted]");
     }
   }
-  return text.split(/(https?:\/\/[^\s"'<>\\，。；]+)/i).map((segment, i) => {
+  return text.split(/(https?:\/\/[^\s\x60"'<>\\，。；]+)/i).map((segment, i) => {
     if (i % 2) return segment;
-    segment = segment.replace(/\bfile:\/\/[^\s"'<>，。；]+/gi, "[path]");
     if (cwd && cwd.length > 1) segment = segment.replaceAll(cwd, ".");
+    segment = segment.replace(inlinePath, "[path]").replace(/\bfile:\/\/[^\s\x60"'<>，。；]+/gi, "[path]");
     return segment.replace(quotedPath, "[path]").replace(windowsPath, "[path]").replace(unixPath, "[path]");
   }).join("");
 }
@@ -277,6 +280,7 @@ export function createLiveTrace({ pluginDataDir = pluginData, jobId, mode, title
   let sourceName = cwd ? path.win32.basename(cwd) : undefined;
   const { hidden, protect } = secrets(privateValues);
   const clean = value => typeof value === "string" ? redact(value, hidden, cwd) : "";
+  const displayTitle = () => prefix(clean(title), 120);
   const events = new Map(), files = new Set();
   let imagesDirty = false;
   const state = { job_id: jobId, owner_pid: process.pid, mode, status: "starting",
@@ -351,7 +355,7 @@ export function createLiveTrace({ pluginDataDir = pluginData, jobId, mode, title
         if (key !== undefined) replies.set(key, visible.at(-1));
       }
       updateJsonFile(file, () => ({
-        ...state, updated_at: lastWrite, title: prefix(clean(title), 120),
+        ...state, updated_at: lastWrite, title: displayTitle(),
         progress: progress(state.phase, lastWrite),
         command_quiet_since: active(state) ? tracker.quietSince() : undefined,
         cwd_name: clean(sourceName), files: [...files], events: visible,
@@ -641,6 +645,7 @@ export function createLiveTrace({ pluginDataDir = pluginData, jobId, mode, title
   if (!deferWrite) flush();
   return {
     record,
+    displayTitle,
     progress,
     updateUsage,
     protect(value) {
@@ -1045,7 +1050,8 @@ export function readMonitorTrace({ pluginDataDir = pluginData, jobId, conversati
   // cache the bounded display fields until a new version of the trace arrives.
   const header = { thread_id: row.thread_id, monitor_id: monitorId, conversation_id: trace.conversation_id,
     status: row.status, phase: row.phase, mode: row.mode };
-  if (mount || (action && action !== "snapshot" && action !== "image")) return header;
+  if (mount) return { ...header, title: monitorTitle(trace), progress: progress ?? liveProgress(row, trace) };
+  if (action && action !== "snapshot" && action !== "image") return header;
   entry.monitor ??= monitorSummary(trace);
   if (action === "image") return { ...header, images: entry.monitor.images };
   return { ...header, ...entry.monitor, progress: progress ?? liveProgress(row, trace) };
@@ -1079,11 +1085,15 @@ function reportSummary(events) {
   return short + (text.length > short.length ? "…" : "");
 }
 
+function monitorTitle(trace) {
+  return typeof trace.title === "string" ? prefix(redact(trace.title), 120) : "";
+}
+
 function monitorSummary(trace) {
   const events = publicEvents(trace.events, true);
   const images = events.filter(e => e.type === "imageView");
   return {
-    title: typeof trace.title === "string" ? prefix(redact(trace.title), 120) : "",
+    title: monitorTitle(trace),
     summary: active(trace) ? reportSummary(events) : "",
     image_count: images.length, images: images.slice(-4),
   };

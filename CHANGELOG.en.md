@@ -13,13 +13,20 @@ All notable changes to **Codex Pair** (`codex-pair`) are documented in this file
 
 ### Improved
 
-- New persistent tasks preserve caller instructions and suggest a native plan of 3–6 steps for multi-step work. Progress reports the current phase, observed steps, elapsed time, commands and edits. Only in `waiting_command`, after a running command has produced no new output for at least 45 seconds, does `waiting_command_seconds` report the full silent interval. It is zero in every other phase.
+- New persistent tasks preserve explicit caller instructions and any relative subdirectory needed for project alignment without injecting extra planning prompts. When Codex emits `turn/plan/updated`, the UI displays the native step counts; otherwise, the card shows the phase, elapsed time, and command/edit counts while Codex Live counts progress reports as **Update N**.
+- The monitor card renders the task title, phase, and counters immediately upon receiving the dispatch receipt, then loads the latest summary and thumbnails in the background to reduce mount flicker while keeping the model-visible receipt minimal.
+- Only in `waiting_command`, after a running command has produced no new output for at least 45 seconds, does `waiting_command_seconds` report the full silent interval. It is zero in every other phase.
 - Hover over the card or use the keyboard to focus the solid square beside the timer. Select it to reveal **Stop** and **Keep**. Confirmation requires a single-use token for that task, valid for 10 seconds. Additional instructions remain available through the console.
 
 ### Changed
 
-- **Codex Live** puts the task selector, **Brief** and **Details** controls, project, steps, timer and turn usage in a two-row sticky header. The prompt starts collapsed. Brief puts the latest update or result and a three-column gallery first, with links to the full reply and full-screen originals. Expand command and edit counts in place or switch to Details for output, exit codes, file changes, reasoning summaries and interactions.
+- **Codex Live** puts the task selector, **Brief** and **Details** controls, project, progress, timer and turn usage in a two-row sticky header. The prompt expands within the same container as its preview. Brief puts the latest update or result and a three-column gallery first, with links to the full reply and full-screen originals.
+- A fine vertical line connects icons for progress messages, image views, the current activity and the final result. The time and counts of commands and edits appear above each update. Select the counts to expand a branch below the text. Details retains command output, exit codes, file changes, reasoning summaries and interactions.
 - The installation guide includes a request you can paste into an Antigravity chat to install the plugin and run its health checks.
+
+### Fixed
+
+- Local path redaction preserves the backticks around inline code. Codex Live renders inline code inside bold text, including commit IDs and the `[path]` placeholder.
 
 ### Compatibility
 

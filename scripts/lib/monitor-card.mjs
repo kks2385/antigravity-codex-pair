@@ -72,7 +72,7 @@ export async function callMonitor(args, context) {
   if (job?.ephemeral || job?.status === "history_changed" || (job && job.conversationId !== conversationId &&
       (conversationId || !viewId || job.monitorId !== viewId))) return unavailable();
   if (job && !mount && viewId !== job.monitorId) return unavailable();
-  const progress = args.action === "snapshot" ? job?.progress?.(job.phase) : undefined;
+  const progress = mount || args.action === "snapshot" ? job?.progress?.(job.phase) : undefined;
   const trace = readMonitorTrace({ jobId, conversationId, viewId, mount, action: args.action, progress });
   if (!trace && job?.status !== "running") return unavailable();
   const monitorId = job?.monitorId ?? trace?.monitor_id;
@@ -80,22 +80,30 @@ export async function callMonitor(args, context) {
   const status = job ? job.status === "running" && !job.turnId ? "starting" : job.status : trace.status;
   if (!statuses.has(status)) return unavailable();
   const identity = { job_id: jobId, status, ui_language };
-  if (mount) {
-    // Only this small receipt is retained in chat. Never persist the transcript
-    // or an image in the model-visible result.
-    const receipt = result(identity, "Codex Pair · " + status);
-    receipt._meta = { view_id: monitorId };
-    if (job) {
-      job.monitorId = monitorId;
-      job.monitorMounted = true;
-    }
-    return receipt;
-  }
-  const mode = job?.mode ?? trace?.mode, phase = job?.phase ?? trace?.phase;
-  const state = { ...identity, mode: ["start", "continue", "review"].includes(mode) ? mode : "start",
-    phase: ["startup", "running", "waiting_input", "finalizing", "stopping", "finished"].includes(phase) ? phase : undefined };
   const can_cancel = job?.status === "running" && !["finalizing", "stopping"].includes(job.phase);
-  if (args.action === "snapshot" || args.action === "open_in_codex") {
+  if (mount || args.action === "snapshot" || args.action === "open_in_codex") {
+    const mode = job?.mode ?? trace?.mode, phase = job?.phase ?? trace?.phase;
+    const state = {
+      ...identity, mode: ["start", "continue", "review"].includes(mode) ? mode : "start",
+      phase: ["startup", "running", "waiting_input", "finalizing", "stopping", "finished"].includes(phase) ? phase : undefined,
+      title: trace?.title || job?.monitorTitle?.() || "", can_cancel, progress: progress ?? trace?.progress,
+      model: typeof job?.model === "string" && /^[\w.-]{1,80}$/.test(job.model) ? job.model : undefined,
+      effort: typeof job?.confirmedEffort === "string" && /^[\w-]{1,24}$/.test(job.confirmedEffort) ? job.confirmedEffort : undefined,
+    };
+    if (mount) {
+      // Keep the model's receipt minimal. The app can paint immediately, before
+      // fetching the current summary, image references and open permissions.
+      const receipt = result(identity, "Codex Pair · " + status);
+      if (state.progress?.plan_current) {
+        state.progress = { ...state.progress, plan_current: Array.from(state.progress.plan_current).slice(0, 120).join("") };
+      }
+      receipt._meta = { view_id: monitorId, initial_snapshot: state };
+      if (job) {
+        job.monitorId = monitorId;
+        job.monitorMounted = true;
+      }
+      return receipt;
+    }
     const target = !running(status) && (!job || (job.confirmed && job.threadId === trace?.thread_id)) &&
       openTarget(trace?.thread_id, context);
     if (args.action === "open_in_codex") {
@@ -105,10 +113,7 @@ export async function callMonitor(args, context) {
         return result({ status: "opened" });
       } catch { return result({ status: "open_failed" }); }
     }
-    const model = typeof job?.model === "string" && /^[\w.-]{1,80}$/.test(job.model) ? job.model : undefined;
-    const effort = typeof job?.confirmedEffort === "string" && /^[\w-]{1,24}$/.test(job.confirmedEffort) ? job.confirmedEffort : undefined;
-    return result({ ...state, can_cancel, can_open: !!target, title: trace?.title || "",
-      progress: progress ?? trace?.progress, model, effort, summary: running(status) ? trace?.summary || "" : "",
+    return result({ ...state, can_open: !!target, summary: running(status) ? trace?.summary || "" : "",
       image_count: trace?.image_count ?? 0, images: running(status) ? trace?.images ?? [] : [] }, "Codex Pair · " + status);
   }
   if (args.action === "image") {

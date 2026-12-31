@@ -148,6 +148,22 @@ test("the single-line prompt expands to safe Markdown, as do steering, reasoning
   assert(h.get("promptBody").textContent.includes("<script>evil()</script>"));
 });
 
+test("bold replies keep nested code and redacted paths as literal code nodes, never HTML", async () => {
+  const h = pane();
+  const source = "**复核提交为 `a1823e3`。核对 `[path]` 和 `*.png`。** " +
+    "**内容 `<img src=x onerror=alert(1)>`**；`**literal**`";
+  await h.last().respond(snapshot(finished([event(1, "prompt", "**检查** `a1823e3`"),
+    message(2, source, "final_answer")])));
+  const body = h.events.querySelector(".final-response").querySelector(".markdown");
+  assert.equal(h.get("promptPreview").textContent, "检查 a1823e3");
+  assert.equal(body.byTag("strong")[0].textContent, "复核提交为 a1823e3。核对 [path] 和 *.png。");
+  assert.deepEqual(body.byTag("strong")[0].byTag("code").map(el => el.textContent), ["a1823e3", "[path]", "*.png"]);
+  assert.equal(body.byTag("strong")[1].byTag("code")[0].textContent, "<img src=x onerror=alert(1)>");
+  assert.equal(body.byTag("code").at(-1).textContent, "**literal**");
+  assert.equal(body.byTag("img").length, 0);
+  assert(!body.textContent.includes("`"));
+});
+
 test("empty state, explicit selection, failed switch, reset and lazy authenticated diff", async () => {
   const h = pane();
   const a = job("alpha"), b = job("beta");
@@ -664,7 +680,8 @@ test("earlier entries fold after grouping, keep nested steps open and reverse in
   assert.equal(earlier(), undefined);
   assert.equal(h.events.children.length, 20);
   assert(h.get("omitted").hidden);
-  h.events.byClass("work-group")[0].open = h.events.byClass("step-fold")[1].open = true;
+  h.events.querySelector(".brow-cmd").onclick();
+  h.events.byClass("step-fold")[1].open = true;
   h.poll();
   await h.last().respond(show(20));
   assert.equal(h.events.children.length, 21);
@@ -678,7 +695,7 @@ test("earlier entries fold after grouping, keep nested steps open and reverse in
   assert.equal(earlier().children[0].textContent, "收起较早的 1 条记录");
   h.poll();
   await h.last().respond(show(21, true));
-  assert(earlier().open && earlier().byClass("work-group")[0].open);
+  assert(earlier().open && !earlier().querySelector(".sub-branch").hidden);
   assert(earlier().byClass("step-fold")[0].open);
   assert.equal(earlier().children[0].textContent, "Hide 2 earlier entries");
   assert.match(earlier().textContent, /reply-1.*two\.js.*one/);
@@ -719,7 +736,8 @@ test("stable event sequences retain nested folds and scroll positions across evi
   assert.match(labels()[4], /正在运行.*cmd/);
   assert.match(labels()[5], /已运行.*old/);
   assert.match(h.get("omitted").textContent, /500.*1 条记录.*Codex 桌面端/);
-  byClass("work-group")[0].open = h.get("prompt").open = true;
+  byClass("brow-cmd")[0].onclick();
+  h.get("prompt").open = true;
   folds()[3].open = folds()[4].open = true;
   const outputs = () => byClass("output");
   outputs()[0].scrollTop = 30;
@@ -729,7 +747,7 @@ test("stable event sequences retain nested folds and scroll positions across evi
   work[1].output = "new error";
   h.poll();
   await h.last().respond(show());
-  assert(byClass("work-group")[0].open && h.get("prompt").open);
+  assert(!byClass("sub-branch")[0].hidden && h.get("prompt").open);
   assert.deepEqual(folds().map(el => el.open), [false, false, false, true, true]);
   assert.deepEqual(outputs().map(el => el.scrollTop), [30, 300]);
   outputs()[1].scrollTop = 200;
@@ -766,7 +784,7 @@ test("briefing keeps the gallery above both orders and binds actions and failure
   const h = pane();
   const events = [
     event(1, "commandExecution", "setup"),
-    message(2, "first stage", "commentary"),
+    message(2, "first stage", "commentary", { at: new Date(2026, 11, 31, 12, 39, 25).getTime() }),
     ...Array.from({ length: 11 }, (_, i) => event(3 + i, "commandExecution", "run-" + i, { exit_code: i === 5 ? 2 : 0 })),
     event(14, "reasoning", "public summary"), event(15, "fileChange", "a.js\nb.js"), view(16),
     message(17, "second stage", "commentary"), event(18, "commandExecution", "other"), view(19),
@@ -780,23 +798,30 @@ test("briefing keeps the gallery above both orders and binds actions and failure
   assert.equal(h.events.byClass("brief-work").length, 1);
   assert.equal(h.events.byClass("brief-note").length, 2);
   const [first, second] = h.events.byClass("brief-note");
-  assert.equal(first.byClass("work-group").length, 1);
-  assert.equal(first.byClass("step-fold").length, 12);
-  assert.match(first.byClass("work-chip")[0].textContent, /11 项命令· 1 项失败/);
-  assert.match(first.byClass("work-chip")[1].textContent, /1 项改动/);
+  const brow = first.querySelector(".meta-brow"), button = brow.querySelector(".brow-cmd");
+  const branch = first.querySelector(".sub-branch");
+  assert.deepEqual(first.querySelector(".rail-body").children, [brow, first.querySelector(".markdown"), branch]);
+  assert.equal(brow.children[0].textContent, "12:39:25");
+  assert.equal(brow.children[1], button);
+  assert.equal(button["aria-controls"], branch.id);
+  assert.equal(button["aria-label"], "查看了 1 张图 · 11 项命令 · 1 失败 · 1 项改动");
+  assert.equal(branch.byClass("step-fold").length, 12);
   assert.equal(first.byClass("has-failure").length, 1);
   assert.deepEqual(h.get("grid").byClass("thumb").map(button => button.dataset.anchor), ["image:16", "image:19"]);
   assert.equal(h.get("lead").textContent, "second stage");
   assert.equal(h.events.byClass("thumb").length, 0);
   assert(!second.byClass("has-failure").length);
-  assert(!first.querySelector(".work-group").open);
-  first.querySelector(".work-group").open = true;
+  assert(branch.hidden);
+  assert.equal(button["aria-expanded"], "false");
+  button.onclick();
+  assert(!branch.hidden);
+  assert.equal(button["aria-expanded"], "true");
   assert.match(first.textContent, /run-5.*退出码 2.*a\.js/s);
   await refresh(h, show({ live_order: "newest_first", ui_language: "en" }));
   const [later, earlier] = h.events.byClass("brief-note");
-  assert.match(later.textContent, /second stage.*1 command/);
-  assert.match(earlier.textContent, /first stage.*11 commands· 1 failed.*1 edit/);
-  assert(earlier.querySelector(".work-group").open);
+  assert.match(later.textContent, /1 command.*second stage/);
+  assert.match(earlier.textContent, /11 commands · 1 failed.*1 edit.*first stage/);
+  assert(!earlier.querySelector(".sub-branch").hidden);
   h.get("technical").onclick();
   assert.equal(h.get("technical")["aria-pressed"], "true");
   assert.equal(h.get("brief")["aria-pressed"], "false");
@@ -808,7 +833,10 @@ test("briefing keeps the gallery above both orders and binds actions and failure
   assert(h.events.byClass("work-group").every(group => group.open));
   h.get("brief").onclick();
   assert.equal(h.get("brief").textContent, "Brief");
-  assert(h.events.byClass("brief-note")[1].querySelector(".work-group").open);
+  const restored = h.events.byClass("brief-note")[1];
+  assert(!restored.querySelector(".sub-branch").hidden);
+  restored.querySelector(".brow-cmd").onclick();
+  assert(restored.querySelector(".sub-branch").hidden);
   assert.doesNotMatch(h.events.textContent, /Progress note|public summary/);
   assert.equal(h.events.byClass("diff").length, 0);
 });
@@ -892,6 +920,38 @@ test("missing and invalid image responses degrade locally and a previous task ca
   await late.respond({type:"image/png", name:"late"});
   assert.equal(el("largeImage").src, undefined);
   assert(el("galleryButton").hidden && !el("gallery").open);
+});
+
+test("plan-free updates count messages, keep the current node in both orders and distinguish pictures and results", async () => {
+  const h = pane(), el = h.get;
+  const events = [event(1, "prompt", "go"), message(2, "Inspect", "commentary"), event(3, "commandExecution", "dir"),
+    message(4, "See", "commentary"), view(5), event(6, "reasoning", "summary"),
+    event(7, "steer", "continue"), message(8, "Check", "commentary", { status: "running" })];
+  const task = () => ({ ...job("task", events), summary: events.at(-1).text, progress: { phase_code: "verifying" } });
+  await h.last().respond(snapshot(task()));
+  assert.equal(el("stepMeta").textContent, "第 3 次进展");
+  assert.equal(el("phaseText").textContent, "验证结果");
+  assert(!el("phaseText").hidden && el("phaseText").className === "active");
+  const glyph = row => row.querySelector(".anchor-glyph").byTag("path")[0].d;
+  const notes = h.events.byClass("brief-note");
+  assert.equal(new Set(notes.map(glyph)).size, 3);
+  assert.equal(h.events.querySelector(".is-active"), notes[2]);
+  assert.equal(notes[1].querySelector(".brow-cmd")["aria-haspopup"], "dialog");
+  events.at(-1).text += " more";
+  await refresh(h, snapshot(task(), { live_order: "newest_first", ui_language: "en" }));
+  assert.equal(el("stepMeta").textContent, "Update 3");
+  assert.equal(h.events.children[0], h.events.querySelector(".is-active"));
+  assert.equal(h.events.children[0].dataset.anchor, "8");
+  await refresh(h, snapshot({ ...task(), omitted_events: 1 }));
+  assert.equal(el("stepMeta").textContent, "已显示 3 次进展");
+  events.at(-1).status = "completed";
+  events.push(message(9, "Done", "final_answer"));
+  await refresh(h, snapshot(finished(events)));
+  assert.equal(el("stepMeta").textContent, "第 3 次进展");
+  assert(!h.events.querySelector(".is-active"));
+  const final = h.events.querySelector(".is-final");
+  assert.equal(final.querySelector(".event-head").textContent, "最终结论");
+  assert(!notes.map(glyph).includes(glyph(final)));
 });
 
 test("native steps, turn usage and quiet command time update without rebuilding selected text", async () => {

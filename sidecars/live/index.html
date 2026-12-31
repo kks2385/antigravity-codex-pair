@@ -18,6 +18,7 @@
   --line: var(--color-border-tertiary, color-mix(in srgb, var(--ink) 7%, transparent));
   --tint: color-mix(in srgb, var(--ink) 2.5%, transparent);
   --hover: color-mix(in srgb, var(--ink) 6%, transparent);
+  --active: var(--color-status-active, light-dark(#2563eb, #79aafa));
   --ok: var(--color-status-ok, light-dark(#188448, #54cb82));
   --warn: var(--color-status-warn, light-dark(#a45708, #e6b05f));
   --danger: var(--color-status-danger, light-dark(#ba3731, #f6857e));
@@ -66,7 +67,7 @@ time, .numeric, #meta, #stats { font-variant-numeric: tabular-nums }
 }
 #task > .row:first-child { height: 23px }
 #status { width: 6px; height: 6px; color: transparent; flex: none; background: var(--muted); border-radius: 50%; overflow: hidden }
-#status.running, #status.starting, #status.finalizing { background: var(--color-status-active, light-dark(#2563eb, #79aafa)) }
+#status.running, #status.starting, #status.finalizing { background: var(--active) }
 #status.completed { background: var(--ok) }
 #status.waiting_input, #status.waiting_command, #status.stopping { background: var(--warn) }
 #status.failed, #status.timed_out { background: var(--danger) }
@@ -98,28 +99,33 @@ time, .numeric, #meta, #stats { font-variant-numeric: tabular-nums }
 .section-title, .section-title small, .section-title button { font-size: 11px; color: var(--muted) }
 .section-title h2 { font-size: inherit; font-weight: 600; letter-spacing: .015em }
 .section-title button:hover { color: var(--ink) }
-#prompt summary {
-  padding: 6px 9px; border-radius: 7px; background: var(--tint); border: 1px solid var(--line);
-  font-size: 12px; line-height: 18px;
-}
-#prompt summary > :first-child { color: var(--muted); font-size: 11px; flex: none }
-#prompt[open] #promptPreview, #plan[open] #currentStep { display: none }
-#prompt[open] summary::after, #plan summary::before, .step-fold > summary::before,
+.prompt-box { border-radius: 8px; background: var(--tint); border: 1px solid var(--edge); overflow: hidden }
+.prompt-box summary { padding: 7px 10px; gap: 8px; font-size: 12px; line-height: 18px }
+.prompt-box summary:focus-visible { outline-offset: -2px }
+.prompt-box summary > :first-child, .p-toggle { color: var(--muted); font-size: 11px; flex: none }
+#promptPreview { flex: 1 }
+.p-toggle { margin-left: auto; display: inline-flex; align-items: center; gap: 6px }
+.prompt-box summary:hover .p-toggle { color: var(--ink) }
+.prompt-box[open] #promptPreview, .prompt-box[open] [data-i="expand"],
+.prompt-box:not([open]) [data-i="collapse"], #plan[open] #currentStep { display: none }
+.p-toggle::after, .brow-cmd::after, #plan summary::before, .step-fold > summary::before,
 .process-fold > summary::before, .earlier-fold > summary::before, #draft > summary::before {
-  content: ""; display: inline-block; width: 5px; height: 5px; flex: none;
-  border: solid var(--muted); border-width: 1px 1px 0 0; transform: rotate(45deg);
+  content: ""; display: inline-block; box-sizing: border-box; width: 6px; height: 6px; flex: none;
+  border: solid currentColor; border-width: 1px 1px 0 0; transform: rotate(45deg);
 }
-#prompt[open] summary::after { margin-left: auto }
-details[open] > summary::before, #plan[open] > summary::before, #draft[open] > summary::before,
-#prompt[open] summary::after { transform: rotate(135deg) }
-#promptBody { padding: 10px 4px 0; color: var(--sub); font-size: 12px }
+details[open] > summary::before, .p-toggle::after, .brow-cmd::after { transform: translateY(-1px) rotate(135deg) }
+.prompt-box[open] .p-toggle::after, .work-group[open] .brow-cmd::after, .brow-cmd[aria-expanded="true"]::after { transform: translateY(1px) rotate(-45deg) }
+#promptBody { border-top: 1px solid var(--line); background: var(--paper); padding: 8px 11px 10px; font-size: 12px }
 #focus { background: var(--paper); border-radius: 10px; border: 1px solid var(--edge); padding: 11px 13px 12px }
 #galleryButton { flex: none; padding: 1px 3px; font-variant-numeric: tabular-nums }
-#lead, #phaseText { margin: 6px 0 0; font-size: 12.8px; line-height: 1.62 }
-#lead { display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden }
+#focusHeading { display: flex; align-items: baseline; flex-wrap: wrap; gap: 2px 9px }
+#lead {
+  margin: 6px 0 0; font-size: 12.8px; line-height: 1.62;
+  display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden;
+}
 #lead.link { cursor: pointer }
 #jump { font-size: var(--micro); margin-top: 4px }
-#phaseText { color: var(--sub); font-size: 12px }
+#phaseText { color: var(--sub); font-size: var(--micro) }
 @media (prefers-reduced-motion: no-preference) and (forced-colors: none) {
   #task:has(#status:is(.starting, .running, .finalizing))::after {
     content: ""; position: absolute; inset: auto 0 -1px; height: 1.5px; pointer-events: none;
@@ -148,36 +154,59 @@ details[open] > summary::before, #plan[open] > summary::before, #draft[open] > s
 .steps .inProgress { color: var(--ink); font-weight: 550 }
 .process-plan { margin-top: 10px }
 
-/* Full-width notes, quiet operation counts and local disclosure of detail. */
-.timeline > li { padding: 13px 0; scroll-margin-top: 6px }
-.timeline > li + li { border-top: 1px solid var(--edge) }
+/* The rail belongs to each item, so it grows with its expanded command list. */
+.timeline { padding-top: 10px }
+.timeline > li { position: relative; padding-bottom: 14px; scroll-margin-top: 6px }
 .timeline > li:last-child { padding-bottom: 0 }
-.timeline .timeline { padding-top: 3px }
-.timeline .timeline > li { padding-block: 10px }
-.event-head, .note-footer, .work-group > summary, .shell-bar, .shell-foot {
-  color: var(--muted); font-size: var(--micro); font-weight: 400;
+.rail-item { display: grid; grid-template-columns: 18px minmax(0, 1fr); column-gap: 10px }
+.rail-item:not(:last-child)::before, :is(.process, .earlier):not(:last-child) .rail-item:last-child::before {
+  content: ""; position: absolute; left: 8.5px; top: 18px; bottom: 0; width: 1px;
+  background: color-mix(in srgb, var(--ink) 11%, transparent);
 }
-.event-head { margin-bottom: 5px; flex-wrap: wrap }
-.event-head strong { font-weight: 550; color: var(--sub) }
-.event-head time, .note-time, .shell-bar time { margin-left: auto; font: 11px/1.6 var(--mono); white-space: nowrap }
-.note-footer { display: flex; align-items: flex-start; gap: 5px; margin-top: 6px; position: relative }
-.brief-work .note-footer { margin-top: 0 }
-.note-footer > details { flex: 1 }
-.note-time { padding-top: 2px; position: absolute; right: 0 }
-.note-footer:has(.note-time) > details > summary { padding-right: 58px }
-.note-footer > .note-time:only-child { position: static }
-.work-group > summary, .work-chip, .step-fold > summary, .shell-bar {
-  display: flex; align-items: center; gap: 5px;
+:is(.process, .earlier):not(:last-child) .rail-item:last-child::before { bottom: -14px }
+.anchor-glyph { display: grid; place-items: center; width: 18px; height: 18px; margin-top: 1px; color: var(--muted) }
+.anchor-glyph .icon { width: 13px; height: 13px }
+.is-active > .anchor-glyph { color: var(--active) }
+.is-final > .anchor-glyph { color: var(--ok) }
+.rail-body { font-size: 12.8px }
+.rail-body > .markdown { line-height: 1.62 }
+.meta-brow, .shell-bar, .shell-foot { color: var(--muted); font-size: var(--micro); font-weight: 400 }
+.meta-brow { display: flex; align-items: center; min-height: 20px; gap: 6px; margin-bottom: 4px }
+.meta-brow:empty { display: none }
+.meta-brow:only-child { margin-bottom: 0 }
+.meta-brow time, .shell-bar time { font: var(--micro)/1.6 var(--mono); white-space: nowrap; flex: none }
+.meta-brow time:not(:last-child)::after { content: "·"; font-family: var(--font-sans, system-ui); margin-left: 6px }
+.event-head { font-size: 11px; flex-wrap: wrap }
+.event-head strong { font-weight: 500; color: var(--sub) }
+.is-final .event-head strong { color: var(--muted) }
+.brow-cmd, .step-fold > summary, .shell-bar { display: flex; align-items: center; gap: 6px }
+.brow-cmd {
+  width: fit-content; max-width: 100%; padding: 2px 6px; margin-left: -2px; color: var(--sub); background: transparent;
+  border-radius: 5px; line-height: 16px; font-size: 11px; white-space: nowrap;
 }
-.work-group > summary { flex-wrap: wrap; line-height: 20px; gap: 2px 7px }
-.work-group > summary:hover, .work-group[open] > summary { color: var(--sub) }
-.work-chip { white-space: nowrap }
-.work-chip + .work-chip::before { content: "·"; color: var(--muted); margin-right: 1px }
+.brow-cmd:hover, .brow-cmd[aria-expanded="true"] { background: var(--hover); color: var(--ink) }
+.brow-cmd.has-warn { color: var(--warn); background: color-mix(in srgb, var(--warn) 8%, transparent) }
+.brow-cmd.has-warn:hover { background: color-mix(in srgb, var(--warn) 14%, transparent) }
+.brow-cmd::after { opacity: .65; transition: transform .15s }
+.brow-cmd[aria-haspopup="dialog"]::after { display: none }
+.work-counts { overflow: hidden; text-overflow: ellipsis }
+.work-chip + .work-chip::before { content: " · " }
 .has-failure, .step-label.failed, .shell-foot.failed, .failed, .declined, .truncation { color: var(--warn) }
-.work-list { padding-top: 4px }
-.step-fold > summary { padding: 5px 2px; font-size: 12px; gap: 7px }
-.step-fold + .step-fold { border-top: 1px solid var(--line); margin-top: 5px }
+.sub-branch {
+  display: grid; gap: 4px; margin-top: 7px; padding: 6px 0 6px 11px;
+  border-left: 1.5px solid var(--edge);
+}
+.step-fold > summary, .branch-images {
+  background: var(--tint); border-radius: 5px; padding: 4px 8px; font: 11.5px/1.55 var(--mono); text-align: left;
+}
+.step-fold > summary:hover, .branch-images:hover { background: var(--hover) }
+.step-fold > summary::before { order: 1; margin-left: auto; color: var(--muted) }
 .step-fold .icon { color: var(--muted); width: 12px; height: 12px }
+.step-fold .shell-prompt { color: var(--muted) }
+.step-fold .step-exit { flex: none; color: var(--warn) }
+.rail-body .step-label { white-space: pre-wrap; overflow-wrap: anywhere }
+.rail-body .step-label .step-state { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%) }
+.shell-bar time { margin-left: auto }
 .shell-box, .changes, pre, .question-card, .steer-card {
   background: var(--tint); border-radius: 6px; padding: 8px 10px;
 }
@@ -262,8 +291,11 @@ html:has(#gallery[open]) { overflow: hidden }
   .thumb .veil { font-size: 12px }
   .viewer button { padding-inline: 4px; font-size: 11px }
   .viewer-controls { gap: 3px }
-  .work-group > summary { column-gap: 4px }
-  .work-chip { gap: 3px }
+  .rail-item { column-gap: 6px }
+  .meta-brow { gap: 4px }
+  .meta-brow time:not(:last-child)::after { margin-left: 4px }
+  .brow-cmd { padding-inline: 4px; font-size: 10.5px }
+  .sub-branch { padding-left: 7px }
 }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important }
@@ -305,18 +337,20 @@ html:has(#gallery[open]) { overflow: hidden }
         <span id="followText" role="status"></span>
         <button id="returnLatest" data-i="returnLatest"></button>
       </div>
-      <details id="prompt" hidden>
-        <summary class="row"><span data-i="prompt"></span><span id="promptPreview"></span></summary>
+      <details id="prompt" class="prompt-box" hidden>
+        <summary class="row">
+          <span data-i="prompt"></span><span id="promptPreview"></span>
+          <span class="p-toggle"><span data-i="expand"></span><span data-i="collapse"></span></span>
+        </summary>
         <div id="promptBody"></div>
       </details>
       <section id="focus" hidden>
         <div class="spread section-title">
-          <h2 id="focusTitle"></h2>
+          <div id="focusHeading"><h2 id="focusTitle"></h2><span id="phaseText" hidden></span></div>
           <button id="galleryButton" aria-haspopup="dialog" hidden><span id="galleryLabel"></span></button>
         </div>
         <p id="lead" dir="auto" hidden></p>
         <button id="jump" hidden data-i="fullReply"></button>
-        <p id="phaseText" hidden></p>
         <div id="grid"></div>
       </section>
       <details id="plan" hidden>
@@ -398,6 +432,7 @@ const words = {
   activity: ["Activity", "阶段记录"], latest: ["Newest first", "倒序"], oldest: ["Oldest first", "正序"],
   thisChat: ["This conversation", "当前对话"], otherChats: ["Other conversations", "其他对话"],
   waiting: ["Waiting for the first update…", "正在等待首条进度更新…"], noEvents: ["No recorded steps", "暂无执行记录"],
+  expand: ["Expand", "展开"], collapse: ["Collapse", "收起"],
   prompt: ["Prompt", "指令"], update: ["Latest update", "最新进展"], result: ["Result", "最终结论"],
   withImages: ["Latest update and images", "最新进展与过程画面"], resultImages: ["Result and images", "最终结论与过程画面"],
   fullReply: ["Read full reply ↓", "查看完整回复 ↓"],
@@ -443,16 +478,21 @@ const paths = {
   completed: "M4 12l5 5L20 6", pending: "M5 12h14", inProgress: "M4 12h16m-5-5 5 5-5 5",
   commandExecution: "m4 6 6 6-6 6m9 0h7", fileChange: "M14 3H5v18h14V8Z M14 3v5h5 M9 13h6m-6 4h4",
   diff: "M4 4h16v16H4Z M12 4v16 M6.5 12h3m5 0h3m-1.5-1.5v3",
+  note: "M3 4.5h10M3 8h7M3 11.5h5",
+  picture: "M4.3 3h7.4a1.8 1.8 0 0 1 1.8 1.8v6.4a1.8 1.8 0 0 1-1.8 1.8H4.3a1.8 1.8 0 0 1-1.8-1.8V4.8A1.8 1.8 0 0 1 4.3 3Z " +
+    "M5 6.5a1 1 0 1 0 2 0 1 1 0 1 0-2 0M3.5 11.5l3-3 2.2 2.2 1.8-1.8 2 2.6",
+  current: "M5.5 12.33a5 5 0 1 1 6.83-6.83",
+  conclusion: "M3.5 8.5 6.5 11.5 12.5 4.5",
 };
-function icon(name) {
+function icon(name, small = false) {
   const ns = "http://www.w3.org/2000/svg";
   const svg = document.createElementNS(ns, "svg"), path = document.createElementNS(ns, "path");
-  svg.setAttribute("viewBox", "0 0 24 24");
+  svg.setAttribute("viewBox", small ? "0 0 16 16" : "0 0 24 24");
   svg.setAttribute("class", "icon");
   svg.setAttribute("aria-hidden", "true");
   svg.setAttribute("fill", "none");
   svg.setAttribute("stroke", "currentColor");
-  svg.setAttribute("stroke-width", "1.7");
+  svg.setAttribute("stroke-width", small ? "1.5" : "1.7");
   svg.setAttribute("stroke-linecap", "round");
   svg.setAttribute("stroke-linejoin", "round");
   path.setAttribute("d", paths[name]);
@@ -466,11 +506,15 @@ function node(tag, text, cls) {
   return el;
 }
 function renderFormatted(parent, text) {
-  const re = /\*\*([^*\n]+)\*\*|`([^`\n]+)`/g;
+  const re = /\*\*((?:[^*`\n]|`[^`\n]+`)+)\*\*|`([^`\n]+)`/g;
   let last = 0, m;
   while ((m = re.exec(text)) !== null) {
     if (m.index > last) parent.append(document.createTextNode(text.slice(last, m.index)));
-    parent.append(node(m[1] != null ? "strong" : "code", m[1] ?? m[2]));
+    if (m[1] != null) {
+      const strong = node("strong");
+      renderFormatted(strong, m[1]);
+      parent.append(strong);
+    } else parent.append(node("code", m[2]));
     last = re.lastIndex;
   }
   if (last < text.length) parent.append(document.createTextNode(text.slice(last)));
@@ -563,6 +607,15 @@ function clockTime(ts) {
   if (!Number.isFinite(d.getTime())) return "";
   return pair(d.getHours()) + ":" + pair(d.getMinutes()) + ":" + pair(d.getSeconds());
 }
+// A streamed message keeps its sequence number. Count reports in the current
+// timeline, never deltas, commands, reasoning or the final reply.
+let updateCount = 0;
+function updateLabel(job) {
+  if (!updateCount) return "";
+  if (job.omitted_events) return zh ? "已显示 " + updateCount + " 次进展" :
+    updateCount + (updateCount === 1 ? " update shown" : " updates shown");
+  return zh ? "第 " + updateCount + " 次进展" : "Update " + updateCount;
+}
 function renderProgress(job) {
   const p = job.progress || {};
   const code = active(job) ? (["waiting_input", "finalizing", "stopping"].includes(job.phase) ?
@@ -574,7 +627,7 @@ function renderProgress(job) {
   const count = total ? planCount(plan, p) : "";
   $("done").textContent = count;
   const steps = count ? count +
-    (zh ? " 步" : total === 1 ? " step" : " steps") : "";
+    (zh ? " 步" : total === 1 ? " step" : " steps") : updateLabel(job);
   $("stepMeta").textContent = steps;
   $("stepMeta").hidden = !steps || code === "waiting_input";
   $("status").className = "status " + (waiting ? code : jobState(job));
@@ -586,7 +639,7 @@ function renderProgress(job) {
   const hint = $("phaseText");
   hint.className = active(job) && !waiting && code !== "stopping" ? "active" : "";
   hint.hidden = job.status === "completed" ||
-    (active(job) && !waiting && !["finalizing", "stopping"].includes(code) && !!job.summary);
+    (active(job) && total > 0 && !waiting && !["finalizing", "stopping"].includes(code) && !!job.summary);
   hint.textContent = phase + wait;
   $("currentStep").textContent = p.plan_current || "";
 }
@@ -679,7 +732,9 @@ function renderPrompt(event) {
   prompt.hidden = !value;
   if (promptText === value) return;
   promptText = value;
-  $("promptPreview").textContent = value.replace(/\s+/g, " ").trim();
+  const preview = node("span");
+  renderFormatted(preview, value.replace(/\s+/g, " ").trim());
+  $("promptPreview").textContent = preview.textContent;
   $("promptBody").replaceChildren(...(value ? [markdown(value, "prompt-full")] : []));
 }
 function renderFocus(job, results) {
@@ -985,7 +1040,7 @@ function stepStatus(e) {
   if (e.exit_code != null && e.exit_code !== 0) return "failed";
   return e.status;
 }
-function stepFold(event, job) {
+function stepFold(event) {
   const details = fold("step-fold", [event.seq], technical);
   details.dataset.anchor = String(event.seq);
   const summary = node("summary");
@@ -998,7 +1053,18 @@ function stepFold(event, job) {
   const label = status === "completed" ? tr(command ? "cmdRan" : "editFile") :
     status === "running" ? tr(command ? "cmdRunning" : "editing") :
     tr(event.type) + " · " + tr(status);
-  summary.append(icon(event.type), node("span", label + " " + preview, "step-label" + (failed ? " failed" : "")));
+  const short = !technical && command && preview && (status === "completed" || status === "failed" && event.exit_code != null);
+  const line = node("span", null, "step-label" + (failed && !short ? " failed" : ""));
+  if (short) {
+    const prompt = node("span", "$", "shell-prompt");
+    prompt.setAttribute("aria-hidden", "true");
+    line.append(node("span", label + " ", "step-state"), document.createTextNode(preview));
+    summary.append(prompt, line);
+    if (failed) summary.append(node("span", tr("exit") + " " + event.exit_code, "step-exit"));
+  } else {
+    line.textContent = label + " " + preview;
+    summary.append(icon(event.type), line);
+  }
   details.append(summary);
   if (command) {
     const box = node("div", null, "shell-box");
@@ -1018,9 +1084,12 @@ function stepFold(event, job) {
   }
   return details;
 }
-function workDetails(items, job, reverse) {
-  const details = fold("work-group", items.map(e => e.seq), technical);
-  const summary = node("summary");
+function renderWork(brow, body, items, images, reverse, seq) {
+  const trigger = node(technical ? "span" : "button", null, "brow-cmd");
+  const counts = node("span", null, "work-counts");
+  const nImages = images.length;
+  const viewed = zh ? "查看了 " + nImages + " 张图" : "Viewed " + nImages + (nImages === 1 ? " image" : " images");
+  if (nImages) counts.append(node("span", viewed, "work-chip image-count"));
   for (const type of ["commandExecution", "fileChange"]) {
     const group = items.filter(e => e.type === type);
     if (!group.length) continue;
@@ -1029,20 +1098,48 @@ function workDetails(items, job, reverse) {
     const title = zh ? n + (command ? " 项命令" : " 项改动") :
       n + (command ? " command" : " edit") + (n === 1 ? "" : "s");
     const chip = node("span", title, "work-chip");
-    if (failed) chip.append(node("span", "· " + failed + (zh ? " 项失败" : " failed"), "has-failure"));
-    summary.append(chip);
+    if (failed) {
+      trigger.className = "brow-cmd has-warn";
+      chip.append(node("span", " · " + failed + (zh ? " 失败" : " failed"), "has-failure"));
+    }
+    counts.append(chip);
   }
-  const list = node("div", null, "work-list");
-  for (const event of reverse ? items.slice().reverse() : items) list.append(stepFold(event, job));
-  details.append(summary, list);
-  return details;
-}
-function workGroupRow(items, job, reverse) {
-  const row = node("li"), body = node("div");
-  row.dataset.anchor = "group:" + items[0].seq;
-  body.append(workDetails(items, job, reverse));
-  row.append(body);
-  return row;
+  trigger.append(counts);
+  trigger.title = Array.from(counts.children, chip => chip.textContent).join(" · ");
+  if (!technical) trigger.setAttribute("aria-label", trigger.title);
+  brow.append(trigger);
+  function imageLink(button) {
+    button.dataset.anchor = "group-images:" + images[0].seq;
+    button.setAttribute("aria-haspopup", "dialog");
+    button.onclick = () => openGallery(images[0].seq, button);
+  }
+  if (!items.length) return imageLink(trigger);
+  const branch = node("div", null, "sub-branch");
+  for (const event of reverse ? items.slice().reverse() : items) branch.append(stepFold(event));
+  if (nImages) {
+    const show = node("button", viewed, "branch-images");
+    imageLink(show);
+    branch.append(show);
+  }
+  body.append(branch);
+  // In Details the whole group is a native disclosure. In Brief the report
+  // must remain visible between the disclosure button and its branch.
+  if (technical) return;
+  // Remember every command so the branch survives eviction of its first item.
+  const keys = items.map(e => "brief:work:" + e.seq);
+  branch.id = "branch-" + seq;
+  trigger.dataset.anchor = "work:" + seq;
+  trigger.setAttribute("aria-controls", branch.id);
+  function expand(open) {
+    branch.hidden = !open;
+    trigger.setAttribute("aria-expanded", String(open));
+    for (const key of keys) {
+      if (open) openedDetails.add(key);
+      else openedDetails.delete(key);
+    }
+  }
+  expand(keys.some(key => openedDetails.has(key)));
+  trigger.onclick = () => expand(branch.hidden);
 }
 function eventLabel(event, final) {
   if (event.type === "reasoning" && !event.text?.trim()) return tr("thinking");
@@ -1051,20 +1148,7 @@ function eventLabel(event, final) {
   if (final) return tr("final_answer");
   return tr(event.phase === "partial_answer" ? event.phase : "agentMessage");
 }
-function eventRow(event, job, final = false) {
-  const row = node("li"), body = node("div"), head = node("div", null, "row event-head");
-  row.dataset.anchor = String(event.seq);
-  if (final) row.className = "final-response";
-  if (event.type === "reasoning" && event.text?.trim()) row.className = "reasoning-summary";
-  const current = active(job) && event.status === "running";
-  head.append(node("strong", eventLabel(event, final)));
-  if (event.status && event.type !== "question" && (current || !["running", "completed"].includes(event.status))) {
-    head.append(node("small", tr(event.status), event.status));
-  }
-  if (event.at) head.append(node("time", clockTime(event.at)));
-  const note = event.type === "agentMessage" && !final && !event.review && (!technical || event.phase === "commentary");
-  if (!note) body.append(head);
-  else row.className = "brief-note";
+function renderEvent(body, event, current) {
   if (event.type === "imageView") {
     body.append(thumbs([event]));
   } else if (event.type === "question") {
@@ -1086,12 +1170,44 @@ function eventRow(event, job, final = false) {
     }
     if (event.output) body.append(outputFor(event));
   }
-  if (technical && note && event.at) {
-    const footer = node("div", null, "note-footer");
-    footer.append(node("time", clockTime(event.at), "note-time"));
-    body.append(footer);
+}
+
+function timelineItem(block, job, reverse, latest, final = false) {
+  const { event, items, work, images = [] } = block;
+  const seq = event?.seq ?? block.seq ?? items[0].seq;
+  const note = event?.type === "agentMessage" && !final && !event.review && (!technical || event.phase === "commentary");
+  const picture = images.length || event?.type === "imageView";
+  const kind = final ? "conclusion" : latest ? "current" : picture ? "picture" : "note";
+  const row = node("li", null, "rail-item");
+  row.dataset.anchor = event ? String(seq) : "group:" + seq;
+  if (final) row.className += " final-response is-final";
+  if (latest) row.className += " is-active";
+  if (note) row.className += " brief-note";
+  if (!event && !items) row.className += " brief-work";
+  if (event?.type === "reasoning" && event.text?.trim()) row.className += " reasoning-summary";
+  const glyph = node("span", null, "anchor-glyph");
+  glyph.setAttribute("aria-hidden", "true");
+  glyph.append(icon(kind, true));
+  const body = items ? fold("work-group", items.map(e => e.seq), true) : node("div", null, "rail-body");
+  const brow = node(items ? "summary" : "div", null, "meta-brow");
+  const at = event?.at ?? items?.[0].at ?? work?.[0]?.at ?? images[0]?.at;
+  if (at != null) brow.append(node("time", clockTime(at), "brow-time"));
+  body.append(brow);
+  if (event) {
+    const current = active(job) && event.status === "running";
+    if (!note) {
+      const label = final && !technical && !event.review ? tr("result") : eventLabel(event, final);
+      const head = node("span", null, "row event-head");
+      head.append(node("strong", label));
+      if (event.status && event.type !== "question" && (current || !["running", "completed"].includes(event.status))) {
+        head.append(node("small", tr(event.status), event.status));
+      }
+      brow.append(head);
+    }
+    renderEvent(body, event, current);
   }
-  row.append(body);
+  if (items || work?.length || images.length) renderWork(brow, body, items || work, images, reverse, seq);
+  row.append(glyph, body);
   return row;
 }
 function buildTimeline(events, job) {
@@ -1172,38 +1288,9 @@ function briefSteps(steps) {
   }
   return groups;
 }
-function briefRow(block, job, reverse) {
-  if (!block.work) return eventRow(block.event, job);
-  let li, body;
-  if (block.event) {
-    li = eventRow(block.event, job);
-    body = li.children[0];
-  } else {
-    li = node("li", null, "brief-work");
-    li.dataset.anchor = "group:" + block.seq;
-    body = node("div");
-    li.append(body);
-  }
-  const at = block.event?.at || block.work[0]?.at || block.images[0]?.at;
-  if (block.work.length || block.images.length || at) {
-    const footer = node("div", null, "note-footer");
-    if (block.work.length) footer.append(workDetails(block.work, job, reverse));
-    if (block.images.length && !block.work.length) {
-      const n = block.images.length;
-      const button = node("button", zh ? "查看了 " + n + " 张图" : "Viewed " + n + (n === 1 ? " image" : " images"));
-      button.dataset.anchor = "group-images:" + block.images[0].seq;
-      button.setAttribute("aria-haspopup", "dialog");
-      button.onclick = () => openGallery(block.images[0].seq, button);
-      footer.append(button);
-    }
-    if (at) footer.append(node("time", clockTime(at), "note-time"));
-    body.append(footer);
-  }
-  return li;
-}
 function timelineRows({ steps, results, folded }, job, reverse) {
-  const row = block => !technical ? briefRow(block, job, reverse) :
-    block.items ? workGroupRow(block.items, job, reverse) : eventRow(block.event, job);
+  const latest = active(job) && job.phase !== "waiting_input" ? steps.at(-1) : null;
+  const row = block => timelineItem(block, job, reverse, block === latest);
   const rows = [];
   const recent = 20;
   if (folded) {
@@ -1227,7 +1314,7 @@ function timelineRows({ steps, results, folded }, job, reverse) {
     rows.push(li);
   }
   if (!folded) rows.push(...steps.slice(-recent).map(row));
-  for (const { event } of results) rows.push(eventRow(event, job, true));
+  for (const block of results) rows.push(timelineItem(block, job, reverse, false, true));
   return reverse ? rows.reverse() : rows;
 }
 
@@ -1341,6 +1428,8 @@ function render() {
   }
   const root = $("events"), blocks = buildTimeline(job.events, job);
   const timeline = splitTimeline(blocks, job);
+  updateCount = timeline.steps.filter(({ event: e }) => e?.type === "agentMessage" &&
+    !e.review && e.phase !== "final_answer" && e.text?.trim()).length;
   if (!technical) {
     timeline.steps = briefSteps(timeline.steps);
     timeline.folded &&= !!(timeline.steps.length || job.plan.length);

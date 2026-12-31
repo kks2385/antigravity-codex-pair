@@ -1666,6 +1666,7 @@ function createCodexAppJob(mode, args, requestFingerprint, conversationId, inlin
   });
   job.forgetTrace = trace.forget;
   job.progress = trace.progress;
+  job.monitorTitle = trace.displayTitle;
 
   function notifyWaitersHandshake() {
     if (handshakeResolved) return;
@@ -2014,10 +2015,6 @@ function createCodexAppJob(mode, args, requestFingerprint, conversationId, inlin
         if (!job.projectId) job.notices.push("Project ID unavailable on this server. Desktop grouping depends on cwd.");
       }
       let instructions = args.developer_instructions;
-      if (mode === "start" && !isEphemeral) {
-        const planHint = "For multi-step tasks, prefer the native plan tool to keep 3–6 concise steps up to date as you work, skipping it for simple one-step questions.";
-        instructions = [instructions, planHint].filter(Boolean).join("\n");
-      }
       if (job.requestedRelativeDir) {
         const hint = "Requested working subdirectory relative to project root: " + JSON.stringify(job.requestedRelativeDir);
         instructions = [instructions, hint].filter(Boolean).join("\n");

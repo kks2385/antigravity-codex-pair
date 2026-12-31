@@ -1065,6 +1065,31 @@ test("structured redaction runs before short private values without altering nor
   assert.equal(text.match(/\[path\]/g).length, 12);
 });
 
+test("redacting local paths retains paired Markdown backticks in prompts, streamed replies and inline commands", t => {
+  const { PLUGIN_DATA: pluginDataDir } = fixture(t).env;
+  const cwd = "C:\\Users\\Private User\\Work Repo";
+  const paths = [
+    "C:\\Users\\Private User\\临时 文件\\card-01-plan.png", "D:/Private/tree/photo.jpg",
+    "\\\\Private-host\\Private share\\note.txt", "/Users/Private Name/file one.txt",
+    "/home/Private/图.png", "file:///C:/Users/Private/doc.pdf", "file:///tmp/Private Name/图.png",
+  ];
+  const example = paths.map(p => "`" + p + "`").join("、");
+  const expected = paths.map(() => "`[path]`").join("、");
+  const command = "`read C:\\Users\\Private\\image.png`、`cat /tmp/Private/abc`、`open file:///Users/Private/f`";
+  const workspacePath = "`" + cwd + "\\docs\\media\\console-live-zh.png`";
+  const prompt = "**复核 `https://host/home/doc`，" + workspacePath + "、" + example + "。** " + command;
+  const trace = createLiveTrace({ pluginDataDir, jobId: "path-spans", cwd, prompt });
+  const delta = delta => trace.record("item/agentMessage/delta", { itemId: "reply", delta });
+  delta("检查 `C:\\Users\\Private User\\图 1.png");
+  delta("`，保留 `card-01-plan.png`。");
+  trace.finish("completed");
+  const job = readLiveSnapshot({ pluginDataDir }).job;
+  assert.equal(job.events[0].text, "**复核 `https://host/home/doc`，`.\\docs\\media\\console-live-zh.png`、" + expected +
+    "。** `read [path]`、`cat [path]`、`open [path]`");
+  assert.equal(job.events[1].text, "检查 `[path]`，保留 `card-01-plan.png`。");
+  assert.doesNotMatch(JSON.stringify(job), /Private|临时 文件|Users|file:\/\/|图 1/);
+});
+
 test("raw output retains credential context across throttled writes and window rollover", async t => {
   const { PLUGIN_DATA: pluginDataDir } = fixture(t).env;
   const trace = createLiveTrace({ pluginDataDir, jobId: "tail" });

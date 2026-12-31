@@ -133,7 +133,7 @@ test("Live and the card share redacted plan titles, compact prose and real clock
   assert(!fs.existsSync(path.join(pluginDataDir, "progress-stats.json")));
 });
 
-test("a persistent start adds one planning hint, never an extra turn or instructions for ephemeral and review", async t => {
+test("start, ephemeral and review do not inject instructions or start extra turns", async t => {
   const f = fixture(t);
   const { data } = await f.connect();
   const run = async (tool, args) => {
@@ -141,7 +141,7 @@ test("a persistent start adds one planning hint, never an extra turn or instruct
     assert.equal(result.status, "completed");
     return f.events("thread/start").at(-1).params.developerInstructions;
   };
-  assert.match(await run("start", { prompt: "hello" }), /native plan tool.*3–6/);
+  assert.equal(await run("start", { prompt: "hello" }), undefined);
   assert.equal(await run("start", { prompt: "question", ephemeral: true, developer_instructions: "Custom" }), "Custom");
   assert.equal(await run("review", { target: "uncommitted" }), undefined);
   assert.equal(f.events("turn/start").length, 2);

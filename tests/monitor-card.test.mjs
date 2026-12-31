@@ -23,8 +23,15 @@ async function render(c, job_id, options) {
   const response = await c.rpc("tools/call", { name: "codex_app_monitor_card", arguments: { job_id }, _meta: options?.meta });
   if (response._meta?.view_id) {
     views.set(job_id, response._meta.view_id);
-    assert(!JSON.stringify(response.content).includes(response._meta.view_id));
-    assert(!JSON.stringify(response.structuredContent).includes(response._meta.view_id));
+    const { status } = response.structuredContent;
+    assert.deepEqual(response.content, [{ type: "text", text: "Codex Pair · " + status }]);
+    assert.deepEqual(Object.keys(response.structuredContent).sort(), ["job_id", "status", "ui_language"]);
+    const first = response._meta.initial_snapshot;
+    assert.equal(first.job_id, job_id);
+    assert.equal(first.status, status);
+    assert.doesNotMatch(JSON.stringify(response._meta), /"summary"|"images?"|image_id|data_uri|thread_id|private prompt|Working/);
+  } else {
+    assert.equal(response._meta?.initial_snapshot, undefined);
   }
   return response.structuredContent;
 }
@@ -361,8 +368,8 @@ function pane() {
   return { sent, get, dispatch, reply, respond, calls, document, timers, fire, outstanding, listeners,
     resize: () => resize(), focus: () => focused,
     visible(v) { document.visibilityState = v ? "visible" : "hidden"; listeners.visibilitychange(); },
-    mount(status = "running", id = thread) {
-      dispatch({ method: "ui/notifications/tool-result", params: { _meta: { view_id }, structuredContent: { job_id: id, status } } });
+    mount(status = "running", id = thread, initial_snapshot) {
+      dispatch({ method: "ui/notifications/tool-result", params: { _meta: { view_id, initial_snapshot }, structuredContent: { job_id: id, status } } });
     },
     async start(hostContext = {}) {
       reply(sent[0], { hostContext });
@@ -378,6 +385,60 @@ const running = { job_id: thread, title: "Live task", summary: "Checking changes
   progress: { command_count: 13, failed_command_count: 1, edit_count: 4,
     elapsed_seconds: 434, phase_code: "verifying", plan_done: 3, plan_total: 4, plan_current: "Build" } };
 const complete = { ...running, status: "completed", can_cancel: false, can_open: true };
+
+test("the same visible card paints app-only counters synchronously and hydrates once in either initialization order", async () => {
+  const first = { job_id: thread, status: "running", title: "Inspect layout", progress: running.progress,
+    can_cancel: true, model: "model-1", effort: "high" };
+  for (const early of [false, true]) {
+    const h = pane(), { get } = h;
+    assert.equal(get("card").hidden, false);
+    const visibility = [];
+    Object.defineProperty(get("card"), "hidden", { get: () => false, set: v => visibility.push(v) });
+    if (!early) await h.start();
+    h.mount("running", thread, first);
+    // No await or snapshot response has run yet.
+    assert.equal(get("title").textContent, first.title);
+    assert.equal(get("phase").textContent, "Build");
+    assert.equal(get("fraction").textContent, "3 / 4");
+    assert.equal(get("commands").textContent, "13 commands");
+    assert.equal(get("model").textContent, "model-1 · high");
+    assert.equal(get("elapsed").textContent, "07:14");
+    assert(!get("cancel").hidden && get("summary").hidden && get("media").hidden);
+    assert.equal(h.calls().length, early ? 0 : 1);
+    if (early) await h.start();
+    h.mount("running", thread, first);
+    h.visible(false);
+    h.visible(true);
+    assert.equal(h.calls("snapshot", true).length, 1);
+    h.respond("snapshot", running);
+    await tick();
+    assert.equal(get("summary").textContent, running.summary);
+    assert.equal(get("title").textContent, running.title);
+    assert.deepEqual(visibility, []);
+  }
+});
+
+test("a terminal first frame still refreshes once and an unrelated initial snapshot is ignored", async () => {
+  const h = pane();
+  await h.start();
+  h.visible(false);
+  h.mount("completed", thread, { job_id: thread, title: "Finished", status: "completed" });
+  assert.equal(h.get("title").textContent, "Finished");
+  assert(h.get("body").hidden && h.get("open").hidden);
+  assert.equal(h.calls().length, 0);
+  h.visible(true);
+  h.respond("snapshot", complete);
+  await tick();
+  h.visible(true);
+  assert.equal(h.calls("snapshot", true).length, 1);
+  assert(!h.get("open").hidden);
+  const other = pane();
+  await other.start();
+  other.mount("running", thread, { ...running, job_id: view_id });
+  assert.notEqual(other.get("title").textContent, running.title);
+  assert(other.get("cancel").hidden && !other.get("card").hidden);
+  assert.equal(other.calls("snapshot")[0].params.arguments.job_id, thread);
+});
 
 test("parent-only initialization, size changes, visible 2 s polling, no overlap, live theme and locale updates", async () => {
   const h = pane(), { get } = h;
@@ -590,10 +651,14 @@ test("image callbacks are bounded, ordered, cached between polls, and lazy on hi
   h.respond("snapshot", sample);
   await tick();
   assert.equal(h.calls("image").length, 2);
+  assert.equal(get("strip").children.length, 3);
+  assert(get("strip").children.every(s => s.attrs["aria-hidden"] === "true" && !s.onclick));
+  assert.equal(get("extra").textContent, "+3");
   const [first, second] = h.calls();
   const data_uri = "data:image/png;base64,AAAA";
   h.reply(second, { structuredContent: { status: "ok", data_uri } });
   await tick();
+  assert(get("strip").children[1].onclick && !get("strip").children[0].onclick);
   h.reply(first, { structuredContent: { status: "ok", data_uri } });
   h.respond("image", { status: "unavailable" });
   await tick();
@@ -635,6 +700,12 @@ test("a real bridge receipt drives the shipped script through wait, external ste
   const job = await c.data("start", { cwd: f.dir, prompt: "[hold][trace]", title: "Test launch" }, { meta });
   const args = { job_id: job.job_id };
   const receipt = await c.rpc("tools/call", { name: "codex_app_monitor_card", arguments: args, _meta: meta });
+  const first = receipt._meta.initial_snapshot;
+  assert.equal(first.title, "Test launch");
+  assert(first.can_cancel && first.progress.phase_code);
+  assert.deepEqual(Object.keys(receipt.structuredContent).sort(), ["job_id", "status", "ui_language"]);
+  assert.deepEqual(receipt.content, [{ type: "text", text: "Codex Pair · " + receipt.structuredContent.status }]);
+  assert.doesNotMatch(JSON.stringify(receipt), /\[hold\]|\[trace\]|Working|summary|images|data_uri|private reasoning/);
   const wait = c.data("wait", args, { meta });
   async function load() {
     const h = pane();
@@ -642,6 +713,8 @@ test("a real bridge receipt drives the shipped script through wait, external ste
     h.dispatch({ method: "ui/notifications/tool-input", params: { arguments: args } });
     assert.equal(h.calls().length, 0);
     h.dispatch({ method: "ui/notifications/tool-result", params: receipt });
+    assert.equal(h.get("title").textContent, first.title);
+    assert(!h.get("card").hidden && h.get("summary").hidden);
     return h;
   }
   async function forward(h, c, action) {
