@@ -9,7 +9,7 @@
 
 [简体中文](README.md) · [Recommended Workflow](examples/pm-codex-workflow.md) · [Install](#install-or-upgrade) · [Everyday Use](#everyday-use) · [Technical Reference](#advanced--technical-reference) · [Releases](https://github.com/kks2385/antigravity-codex-pair/releases) · [Changelog](CHANGELOG.en.md)
 
-> **Codex Pair** (`codex-pair` · v2.6.0) lets you assign tasks to Codex, follow progress, add instructions, and receive results in an Antigravity chat. You can also start or continue Antigravity Desktop conversations from Codex.
+> **Codex Pair** (`codex-pair` · v2.6.1) lets you assign tasks to Codex, follow progress, add instructions, and receive results in an Antigravity chat. You can also start or continue Antigravity Desktop conversations from Codex.
 
 ![The in-chat card opens its command drawer and previews a high-resolution chart. The user asks for refunds by date in the console. When the task finishes, the card collapses and Codex Live lists the refunds.](https://raw.githubusercontent.com/kks2385/antigravity-codex-pair/main/docs/media/demo-en.gif)
 
@@ -103,12 +103,12 @@ To choose a version or install offline, save the script locally and pass options
 
 | Option | PowerShell (`.\install.ps1`) | macOS / Linux (`sh install.sh`) |
 |---|---|---|
-| Release tag | `-Version v2.6.0` | `--version v2.6.0` |
+| Release tag | `-Version v2.6.1` | `--version v2.6.1` |
 | Plugin directory | `-InstallDir PATH` | `--dir PATH` |
 | Local ZIP | `-ZipPath FILE` | `--zip FILE` |
 | Skip version and health checks | `-SkipDoctor` | `--skip-doctor` |
 
-**Manual install**: Back up any existing installation, download `codex-pair-2.6.0.zip` from [GitHub Releases](https://github.com/kks2385/antigravity-codex-pair/releases), and extract it into `~/.gemini/config/plugins/codex-pair` (`%USERPROFILE%\.gemini\config\plugins\codex-pair` on Windows) so `plugin.json` sits directly inside that folder. Enable the plugin and reload Antigravity.
+**Manual install**: Back up any existing installation, download `codex-pair-2.6.1.zip` from [GitHub Releases](https://github.com/kks2385/antigravity-codex-pair/releases), and extract it into `~/.gemini/config/plugins/codex-pair` (`%USERPROFILE%\.gemini\config\plugins\codex-pair` on Windows) so `plugin.json` sits directly inside that folder. Enable the plugin and reload Antigravity.
 
 </details>
 
@@ -119,7 +119,7 @@ To choose a version or install offline, save the script locally and pass options
 
 1. Apply or save pending Git drafts in the old plugin, and keep both the old installation and old data directories until the upgrade is verified.
 2. If reverse access was enabled, run `node scripts/codex-app-mcp.mjs --disable-reverse` in the old `antigravity-codex-pair` directory (the new plugin detects an existing legacy registration and leaves it intact).
-3. Disable the old plugin, install v2.6.0 using any method above, enable `codex-pair`, reload Antigravity, and check your preferences in the new console.
+3. Disable the old plugin, install v2.6.1 using any method above, enable `codex-pair`, reload Antigravity, and check your preferences in the new console.
 4. To restore reverse access, run `node scripts/codex-app-mcp.mjs --enable-reverse` in the new `codex-pair` directory, confirm **Codex Reverse Bridge** is active in Antigravity, and reload Codex.
 
 **Upgrading from `antigravity-codex-bridge` v2.1.x, `codex-app-bridge` v2.0.0, or v1.0.0**: Apply or save pending drafts and run `--disable-reverse` in the old directory if enabled, disable the old plugin, then install and enable `codex-pair` and re-enable reverse access if needed. From v1.0.0, existing workflow choices are preserved with v2 defaults, but note three protocol changes: only `codex_app_wait` runs in the background, cancellation moved to `codex_app_control(action="cancel")`, and writer-lock conflicts prompt before forking by default (current Desktop link timing follows the [technical reference](#advanced--technical-reference) below; see [CHANGELOG.en.md](CHANGELOG.en.md) for historical notes).
@@ -404,7 +404,7 @@ agy plugin validate --strict
 ```
 
 - Add `--dry-run` to verify the ZIP in memory without writing an archive. For offline installer tests, set `CODEX_PAIR_RELEASES_API` to a local releases endpoint (the installer appends `/latest` or `/tags/<version>`).
-- **Release verification** checks versions in both servers, the UI, and both languages of the README and changelog. It checks the repository images linked from each README and re-reads `dist/codex-pair-2.6.0.zip` to verify the file list, decompressed contents, CRC32, JSON syntax, and privacy rules. Tests, installer and maintenance scripts, CI configuration, and local state are excluded.
+- **Release verification** checks versions in both servers, the UI, and both languages of the README and changelog. It checks the repository images linked from each README and re-reads `dist/codex-pair-2.6.1.zip` to verify the file list, decompressed contents, CRC32, JSON syntax, and privacy rules. Tests, installer and maintenance scripts, CI configuration, and local state are excluded.
 - **Scheduled model catalog checks**: A GitHub Actions workflow checks four public Antigravity sources every Monday and Thursday at 02:17 UTC (plus manual runs) and maintains a single marked review issue. Maintainers review changes, update `catalog/reverse-models.json`, and increment `revision`. Run `node scripts/check-reverse-models.mjs` locally for a read-only report.
 - **Release & changelog convention**: Follow [docs/RELEASING.md](https://github.com/kks2385/antigravity-codex-pair/blob/main/docs/RELEASING.md) for releases and changelog updates—GitHub Releases use symmetric bilingual notes (Simplified Chinese first, English second) submitted via `--notes-file`, and repository history is maintained in parallel across [CHANGELOG.md](CHANGELOG.md) (Simplified Chinese) and [CHANGELOG.en.md](CHANGELOG.en.md) (English).
 

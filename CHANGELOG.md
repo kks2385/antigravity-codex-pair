@@ -4,6 +4,21 @@
 
 本文件记录 **Codex Pair**（`codex-pair`）的所有重要变更。
 
+## [2.6.1] - 2027-01-01
+
+### 修复
+
+- 修复 macOS 上通过 `sips` 生成内联监控卡片缩略图与高清预览时的兼容性问题：移除未搭配 `-p` 的 `--padColor` 参数，按已核验的 MIME 类型补充临时输入文件后缀与 `.jpg` 输出后缀，防止小图被 `-Z` 放大，增加备用长轴缩放编码并在验证输出尺寸后再写入缓存，同时将确定性编码失败改为返回 `unavailable` 而非误判 `retry_later`。
+- 统一 macOS 与 Windows 的缩略图解码超时为 10 秒，并改用标准 JPEG 分段解析读取宽高，避免被 EXIF 内嵌缩略图或渐进式帧头误判。
+
+### 升级指引
+
+- Windows 运行 `.\scripts\install.ps1`（或指定 `-Version v2.6.1`），macOS / Linux 运行 `sh scripts/install.sh`（或指定 `--version v2.6.1`），启用插件并重载 Antigravity。建议 macOS 用户直接升级至 v2.6.1。
+
+### 发行包与验证
+
+- `codex-pair-2.6.1.zip` 包含 38 个文件，其中包括中英文 README 和更新日志。已通过 `node --test`、`node scripts/pack-release.mjs --check` 与 `agy plugin validate --strict`，修复已在 GitHub Actions `macos-latest`、Windows 与 Ubuntu 上验证通过。
+
 ## [2.6.0] - 2027-01-01
 
 ### 新增

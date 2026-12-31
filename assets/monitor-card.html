@@ -1233,7 +1233,7 @@ window.addEventListener("message", ev => {
   pump();
 });
 request("ui/initialize", {
-  protocolVersion: "2026-01-26", appInfo: { name: "codex-pair", version: "2.6.0" }, appCapabilities: {},
+  protocolVersion: "2026-01-26", appInfo: { name: "codex-pair", version: "2.6.1" }, appCapabilities: {},
 }).then(host => {
   if (closed) return;
   onhostcontextchanged(host.hostContext);

@@ -4,6 +4,21 @@
 
 All notable changes to **Codex Pair** (`codex-pair`) are documented in this file.
 
+## [2.6.1] - 2027-01-01
+
+### Fixed
+
+- Fixed macOS `sips` image scaling for in-chat monitor card thumbnails and previews: removed the unused `--padColor` flag, added verified MIME extensions for temporary input files and `.jpg` output files, prevented `-Z` from upscaling smaller images, added a fallback explicit long-axis thumbnail encoding with decoded dimension verification before caching, and mapped deterministic encoding failures to `unavailable` instead of `retry_later`.
+- Aligned macOS and Windows thumbnail conversion timeouts at 10 seconds and replaced naive `FF C0` scanning with segmented JPEG frame-header parsing (`jpegDimensions`) to avoid EXIF thumbnail and progressive-JPEG false matches.
+
+### Upgrading
+
+- Run `.\scripts\install.ps1` (or `-Version v2.6.1`) on Windows, or `sh scripts/install.sh` (or `--version v2.6.1`) on macOS/Linux, then reload Antigravity. macOS users are recommended to upgrade to v2.6.1.
+
+### Release Asset
+
+- `codex-pair-2.6.1.zip` contains 38 files, including both language versions of the README and changelog. Verified with `node --test`, `node scripts/pack-release.mjs --check`, `agy plugin validate --strict`, and GitHub Actions across `macos-latest`, Windows, and Ubuntu.
+
 ## [2.6.0] - 2027-01-01
 
 ### Added
