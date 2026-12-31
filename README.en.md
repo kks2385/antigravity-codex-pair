@@ -10,7 +10,7 @@
 
 > **Codex Pair** (`codex-pair` · v2.6.0) lets you assign tasks to Codex, follow progress, add instructions, and receive results in an Antigravity chat. You can also start or continue Antigravity Desktop conversations from Codex.
 
-![Follow progress and preview images in chat. The Codex card collapses when the task finishes.](https://raw.githubusercontent.com/kks2385/antigravity-codex-pair/main/docs/media/demo-en.gif)
+![The in-chat card opens its command drawer and previews a high-resolution chart. The user asks for refunds by date in the console. When the task finishes, the card collapses and Codex Live lists the refunds.](https://raw.githubusercontent.com/kks2385/antigravity-codex-pair/main/docs/media/demo-en.gif)
 
 ## Core capabilities
 
@@ -21,7 +21,7 @@
 5. For **questions during a task**, answer them yourself, let Gemini answer established facts first, let it decide within your authorization, or turn questions off. The task resumes after 5 minutes if a group of questions goes unanswered.
 6. Let Codex work in an **isolated Git draft** and review the diff before applying it. Retry or fork a busy session, or keep the session open for a follow-up after a turn ends.
 
-![Codex Pair console, isolated Git draft diff, in-chat monitor settings and the Codex Live briefing](https://raw.githubusercontent.com/kks2385/antigravity-codex-pair/main/docs/media/console-live-en.png)
+![The console shows remaining quota and tasks on the left. In the center, an isolated Git draft diff sits above the card’s open command drawer. The Codex Live timeline on the right shows steering instructions and chart thumbnails.](https://raw.githubusercontent.com/kks2385/antigravity-codex-pair/main/docs/media/console-live-en.png)
 
 ## Example workflow
 
@@ -29,7 +29,7 @@ Suppose you want a Q4 spending dashboard based on three statements. Ask Antigrav
 
 When Codex finds three refunds, use the console to add “List each refund by transaction date.” Preview the charts in Codex Live. When the task ends, check net spending and the refund details, then review the diff in the console before applying the draft.
 
-![Antigravity assigns the reconciliation task, Codex Live shows the activity, and the dashboard shows monthly spending and reconciliation results](https://raw.githubusercontent.com/kks2385/antigravity-codex-pair/main/docs/media/workflow-en.png)
+![Antigravity breaks down the work of reconciling three statements. Codex Live tracks progress and a follow-up instruction. The offline dashboard shows monthly totals, reconciliation results and net Q4 spending of ¥12,806.90.](https://raw.githubusercontent.com/kks2385/antigravity-codex-pair/main/docs/media/workflow-en.png)
 
 See [Recommended Workflow for Antigravity × Codex Pair](examples/pm-codex-workflow.md) for more examples and an optional rules snippet.
 

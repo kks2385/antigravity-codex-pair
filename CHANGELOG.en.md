@@ -4,31 +4,32 @@
 
 All notable changes to **Codex Pair** (`codex-pair`) are documented in this file.
 
-## [2.6.0] - 2026-12-31
+## [2.6.0] - 2027-01-01
 
 ### Added
 
-- The **in-chat monitor card** follows the host theme. It shows native plan steps on a 2px segmented line or uses subtle text shimmer and elapsed time for tasks without a plan. One summary of up to three lines fades up and out before the next appears. Finished cards collapse to a single row about 44px high with an **Open in Codex** link when the thread is available.
-- **Process images** come only from this turn’s `imageView` or `ImageView` events. Select one of four thumbnails or `+N` to browse the latest 20 images. Higher-resolution previews load on demand. Scroll through tall images or click to toggle actual size. Private snapshots are limited to 48 MiB per task and expire with it. Codex Live serves verified originals up to 16 MiB each through its token-protected endpoint.
-- **Card details** show the last five commands or failures, edited files and the latest update. Expanding the update holds your reading position. On supported hosts, `↗` opens a verified workspace file.
+- The **in-chat monitor card** follows the host theme and shows the task title, elapsed time and latest update. A 2-pixel segmented line tracks native plan steps. Without a plan, a subtle shimmer on the phase label signals activity. When the task ends, the card collapses to a single row about 44 pixels high. Select **Open in Codex** to view the thread when available.
+- **Process images** come only from `imageView` or `ImageView` events in the current turn. The card shows up to four thumbnails. Select one or `+N` to browse the latest 20 images. Previews load in high resolution on demand. The toolbar shows the image dimensions. Scroll through tall images or click to switch between fit and actual size. Private snapshots are limited to 48 MiB per task and expire with it. Codex Live serves originals up to 16 MiB each through a token-protected endpoint.
+- Select the command count at the bottom of the card to open the **command drawer**. It shows up to five recent entries, with **All** and **Failed** filters when there are failures. Select the edit count to see the file list. Expanded summaries preserve your reading position during updates. On supported hosts, `↗` opens a verified workspace file.
 
 ### Improved
 
-- New persistent tasks preserve explicit caller instructions and any relative subdirectory needed for project alignment without injecting extra planning prompts. When Codex emits `turn/plan/updated`, the UI displays the native step counts; otherwise, the card shows the phase, elapsed time, and command/edit counts while Codex Live counts progress reports as **Update N**.
-- The card shows the title, phase and counts as soon as the receipt arrives, then loads the summary and thumbnails. Long replies update in place, keeping the newest text visible with one line of context. Model names and reasoning levels are easier to read.
-- An amber dot pulses in the card and Codex Live when a command has been quiet for 45 seconds and enters `waiting_command`. With reduced motion enabled, the dot stays still. `waiting_command_seconds` reports the full silent interval during this phase and zero otherwise.
-- Codex Live marks steering instructions with an arrow, a label and a lightly tinted card. Long instructions start collapsed and keep their expanded state across refreshes.
-- Hover over the card or use the keyboard to focus the solid square beside the timer. Select it to reveal **Stop** and **Keep**. Confirmation requires a single-use token for that task, valid for 10 seconds. Additional instructions remain available through the console.
+- New persistent tasks retain the caller’s instructions and the relative subdirectory needed to match the project. The plugin adds no extra planning prompt. When Codex emits `turn/plan/updated`, the card and Codex Live show native step counts. Without a plan, the card shows the phase, elapsed time, command count and edit count. Codex Live numbers progress reports as **Update N**.
+- The card shows the title, phase and counts as soon as the receipt arrives, then loads the summary and thumbnails. The footer identifies the model and reasoning effort. The three-line summary keeps the last line of the previous paragraph above the latest text as a long reply streams in. The previous summary fades up and out before the next appears from below.
+- When a command produces no new output for 45 seconds and enters `waiting_command`, the card and Codex Live show a pulsing amber dot and the time since the last output. The dot stays still with reduced motion enabled. `waiting_command_seconds` reports the full silent interval in seconds during this phase and zero otherwise.
+- On the Codex Live timeline, instructions sent from the console appear in lightly tinted cards with a thin border, an arrow and a **Steering** label. Long instructions start collapsed. Once expanded, they stay open as new updates arrive.
+- The solid square beside the timer becomes more prominent when you hover over the card or focus the button with the keyboard. Select it to choose **Stop** or **Keep**. The single-use confirmation token is valid for that task for 10 seconds.
 
 ### Changed
 
-- **Codex Live** follows the host theme. Its two-row sticky header keeps the task selector, view controls, project, progress, timer and turn usage in view. Expand the prompt in place. In Brief, related images appear below each update. Select a thumbnail or the image count beside Activity to open the full-screen gallery.
-- Follow the current phase and time since the last command output. Details groups consecutive image views and shows one line per command. Select a line to see the full command and output. On completion, Brief collapses the history and presents the full result in its original order. The pane holds your place while you read older entries.
+- **Codex Live** follows the host theme. Its two-row sticky header keeps the task selector, **Brief** and **Details** controls, project, progress, elapsed time and token count for the current turn in view. Expand the task prompt in place.
+- **Brief** connects updates with small icons and a thin vertical line. Related images appear below each update. Select a thumbnail or the image count beside **Activity** to open the full-screen gallery. When the task finishes, Brief collapses the execution history by default and shows the full result in its original order. It preserves your place while you read earlier entries.
+- **Details** groups consecutive image views. Each command takes one line by default. Select it to see the full command and output.
 - The installation guide includes a request you can paste into an Antigravity chat to install the plugin and run its health checks.
 
 ### Fixed
 
-- Fixed path redaction for sibling directories whose names start with the workspace name. Inline code keeps its backticks after redaction and renders correctly inside bold text.
+- Files in sibling folders whose names start with the workspace name no longer appear as relative paths inside the workspace. Redaction preserves backticks around inline code, and the sidebar renders inline code correctly inside bold text.
 
 ### Compatibility
 
@@ -44,7 +45,7 @@ All notable changes to **Codex Pair** (`codex-pair`) are documented in this file
 
 ### Release Asset
 
-- `codex-pair-2.6.0.zip` contains 38 files.
+- `codex-pair-2.6.0.zip` contains 38 files, including both language versions of the README and changelog. The README images and animations load from the repository and are excluded from the ZIP.
 - Verified with `node --test`, `node scripts/pack-release.mjs --check`, and `agy plugin validate --strict`.
 
 ## [2.5.0] - 2026-12-30
