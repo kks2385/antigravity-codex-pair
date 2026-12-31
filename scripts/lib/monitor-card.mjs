@@ -1,8 +1,8 @@
 import { randomUUID } from "node:crypto";
 import fs from "node:fs";
-import { result } from "./common.mjs";
+import { pluginData, result } from "./common.mjs";
 import { callConsole, knownThread, uuid } from "./console.mjs";
-import { cardImage, validImageId } from "./live-images.mjs";
+import { cardImage, cardPreviewImage, imageFileUri, validImageId } from "./live-images.mjs";
 import { readLiveImage, readMonitorTrace } from "./live-trace.mjs";
 
 const uri = "ui://codex-pair/monitor-card.html";
@@ -21,7 +21,8 @@ export const monitorTool = {
   _meta: { ui: { resourceUri: uri } },
 };
 
-const fields = { snapshot: [], image: ["image_id"], prepare_cancel: [],
+const sections = ["commands", "failures", "changes", "summary"];
+const fields = { snapshot: [], image: ["image_id"], image_preview: ["image_id"], details: ["section"], prepare_cancel: [],
   cancel: ["confirmation_id"], open_in_codex: [] };
 export const monitorAction = {
   name: "codex_app_monitor_action",
@@ -30,6 +31,7 @@ export const monitorAction = {
     type: "object", additionalProperties: false, required: ["job_id", "action", "view_id"],
     properties: { job_id, view_id: { type: "string", format: "uuid" }, action: { type: "string", enum: Object.keys(fields) },
       image_id: { type: "string", pattern: "^[A-Za-z0-9_-]{43}$" },
+      section: { type: "string", enum: sections },
       confirmation_id: { type: "string", format: "uuid" } },
   },
   _meta: { ui: { visibility: ["app"] } },
@@ -48,7 +50,10 @@ function validate(args, mount) {
     throw new Error("Invalid monitor arguments.");
   }
   if (!mount && !uuid(args.view_id)) throw new Error("Invalid monitor view.");
-  if (args.action === "image" && !validImageId(args.image_id)) throw new Error("Invalid image identifier.");
+  if ((args.action === "image" || args.action === "image_preview") && !validImageId(args.image_id)) {
+    throw new Error("Invalid image identifier.");
+  }
+  if (args.action === "details" && !sections.includes(args.section)) throw new Error("Invalid monitor section.");
 }
 
 function openTarget(thread_id, context) {
@@ -72,9 +77,11 @@ export async function callMonitor(args, context) {
   if (job?.ephemeral || job?.status === "history_changed" || (job && job.conversationId !== conversationId &&
       (conversationId || !viewId || job.monitorId !== viewId))) return unavailable();
   if (job && !mount && viewId !== job.monitorId) return unavailable();
-  const progress = mount || args.action === "snapshot" ? job?.progress?.(job.phase) : undefined;
-  const trace = readMonitorTrace({ jobId, conversationId, viewId, mount, action: args.action, progress });
-  if (!trace && job?.status !== "running") return unavailable();
+  const details = args.action === "details", preview = args.action === "image_preview";
+  const progress = mount || args.action === "snapshot" || details ? job?.progress?.(job.phase) : undefined;
+  const trace = readMonitorTrace({ jobId, conversationId, viewId, mount, action: args.action, progress,
+    section: args.section, cwd: job?.status === "running" ? job.cwd : undefined });
+  if (!trace && (job?.status !== "running" || details || preview || args.action === "image")) return unavailable();
   const monitorId = job?.monitorId ?? trace?.monitor_id;
   if (!uuid(monitorId) || (!mount && viewId !== monitorId)) return unavailable();
   const status = job ? job.status === "running" && !job.turnId ? "starting" : job.status : trace.status;
@@ -115,20 +122,34 @@ export async function callMonitor(args, context) {
     }
     return result({ ...state, can_open: !!target, summary: running(status) ? trace?.summary || "" : "",
       ...(running(status) && trace?.report ? { report: trace.report } : {}),
+      ...(running(status) ? { file_count: trace?.file_count ?? 0, updated_at: trace?.updated_at } : {}),
       image_count: trace?.image_count ?? 0, images: running(status) ? trace?.images ?? [] : [] }, "Codex Pair · " + status);
   }
-  if (args.action === "image") {
+  if (details) {
+    if (!running(status) || !trace.details) return result({ status: "unavailable" });
+    return result({ status: "ok", ...trace.details }, "Codex Pair · " + args.section);
+  }
+  if (args.action === "image" || preview) {
     const imageId = args.image_id;
     const read = verifyOnly => {
-      const current = verifyOnly ? readMonitorTrace({ jobId, conversationId, viewId, action: "image" }) : trace;
+      const current = verifyOnly ? readMonitorTrace({ jobId, conversationId, viewId, action: args.action }) : trace;
       if (!current?.images.some(e => e.available && e.image_id === imageId)) return;
       return readLiveImage({ jobId, conversationId: current.conversation_id ?? conversationId, imageId, verifyOnly });
     };
-    const image = await cardImage(imageId, read);
+    const image = await (preview ? cardPreviewImage : cardImage)(imageId, read);
     if (!image) return result({ status: "unavailable" });
     if (image.retry) return result({ status: "retry_later" });
-    // No second base64 copy in content. The whole CallToolResult must fit in 1 MiB.
-    return result({ status: "ok", data_uri: "data:" + image.contentType + ";base64," + image.body.toString("base64") }, "Image");
+    // The 640 KiB preview plus at most 8 KiB of URI stays below 896 KiB.
+    // Never copy bytes into content or keep a fileView grant in a byte cache.
+    const data = { status: "ok", data_uri: "data:" + image.contentType + ";base64," + image.body.toString("base64") };
+    if (preview) {
+      data.original = image.original === true;
+      if (job?.status === "running" && jobs.get(jobId) === job) {
+        const uri = imageFileUri(pluginData, jobId, imageId, job.cwd);
+        if (uri) data.file_uri = uri;
+      }
+    }
+    return result(data, "Image");
   }
   if (!can_cancel) return result({ status: job ? "not_running" : "other_process" });
   if (args.action === "prepare_cancel") {

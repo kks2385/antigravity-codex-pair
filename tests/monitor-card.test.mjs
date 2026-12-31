@@ -8,8 +8,8 @@ import { setTimeout as delay } from "node:timers/promises";
 import { pathToFileURL } from "node:url";
 import vm from "node:vm";
 import { fixture, identity, readJson, root } from "./fixture.mjs";
-import { cardImage } from "../scripts/lib/live-images.mjs";
-import { readLiveImage, readLiveSnapshot } from "../scripts/lib/live-trace.mjs";
+import { cardImage, cardPreviewImage, workspaceFileUri } from "../scripts/lib/live-images.mjs";
+import { createLiveTrace, readLiveImage, readLiveSnapshot, readMonitorTrace } from "../scripts/lib/live-trace.mjs";
 
 const ui = { extensions: { "io.modelcontextprotocol/ui": {} } };
 const uri = "ui://codex-pair/monitor-card.html";
@@ -71,7 +71,9 @@ test("only a UI-capable host can discover or invoke the independent inline resou
   assert.deepEqual(Object.keys(display.inputSchema.properties), ["job_id"]);
   const callback = tools.find(tool => tool.name === "codex_app_monitor_action");
   assert.deepEqual(callback._meta, { ui: { visibility: ["app"] } });
-  assert.deepEqual(callback.inputSchema.properties.action.enum, ["snapshot", "image", "prepare_cancel", "cancel", "open_in_codex"]);
+  assert.deepEqual(callback.inputSchema.properties.action.enum,
+    ["snapshot", "image", "image_preview", "details", "prepare_cancel", "cancel", "open_in_codex"]);
+  assert.deepEqual(callback.inputSchema.properties.section.enum, ["commands", "failures", "changes", "summary"]);
   assert(!("prompt" in callback.inputSchema.properties));
   const descriptor = (await c.rpc("resources/list")).resources.find(res => res.uri === uri);
   const [content] = (await c.rpc("resources/read", { uri })).contents;
@@ -210,6 +212,97 @@ test("card and inspector share native progress, card actions stay scoped to one 
   assert.equal((await render(other, job_id, { meta })).status, "expired");
 });
 
+test("details require a matching view and conversation, and only the active local job offers fileView", async t => {
+  const f = fixture(t), c = await f.connect(false, ui);
+  const file = path.join(f.dir, "src", "app.js");
+  fs.mkdirSync(path.dirname(file));
+  fs.writeFileSync(file, "not returned");
+  const { job_id } = await c.data("start", { cwd: f.dir, prompt: "[hold][trace] private prompt" }, { meta });
+  await render(c, job_id, { meta });
+  const state = await snapshot(c, job_id, s => s.summary && s.file_count, { meta });
+  assert.equal(state.file_count, 1);
+  assert.doesNotMatch(JSON.stringify(state), /file_uri|file:\/\/|app\.js|private prompt|node --test/);
+  const get = (section, client = c) => action(client, job_id, "details", { section }, { meta });
+  for (const section of ["commands", "failures", "changes", "summary"]) {
+    assert.equal((await action(c, job_id, "details", { section }, { meta: wrong })).status, "expired");
+    assert.equal((await action(c, job_id, "details", { section, view_id }, { meta })).status, "expired");
+    const result = await get(section);
+    assert.equal(result.status, "ok");
+    assert.equal(result.section, section);
+    assert.doesNotMatch(JSON.stringify(result), /private prompt|private reasoning|Checking the diff|not returned|live-images/);
+  }
+  for (const args of [{}, { section: "all" }, { section: ["changes"] }, { section: "changes", cwd: f.dir },
+    { section: "summary", path: file }, { section: "commands", limit: 90 }]) {
+    await action(c, job_id, "details", args, { meta, error: true });
+  }
+  const commands = await get("commands");
+  assert.equal(commands.commands.length, 1);
+  assert.match(commands.commands[0].command, /node --test/);
+  assert.equal(commands.commands[0].output, undefined);
+  assert.deepEqual((await get("failures")).commands, []);
+  assert.equal((await get("summary")).text, "Working");
+  assert.deepEqual((await get("changes")).files, [{ path: "src/app.js", file_uri: pathToFileURL(file).href }]);
+  const other = await f.connect(false, ui);
+  assert.deepEqual((await get("changes", other)).files, [{ path: "src/app.js" }]);
+  const raw = readJson(traceFile(f, job_id));
+  assert(!("cwd" in raw) && !JSON.stringify(raw).includes(JSON.stringify(f.dir).slice(1, -1)));
+  fs.unlinkSync(file);
+  assert.deepEqual((await get("changes")).files, [{ path: "src/app.js" }]);
+  await c.data("control", { action: "cancel", job_id }, { meta });
+  assert.deepEqual(await get("summary"), { status: "unavailable" });
+});
+
+test("detail projections cap recent commands, failure tails, distinct paths and Unicode text after redaction", t => {
+  const f = fixture(t), pluginDataDir = f.env.PLUGIN_DATA;
+  const opts = { pluginDataDir, jobId: thread, monitorId: view_id, conversationId: meta.conversationId, cwd: f.dir };
+  let now = Date.now();
+  t.mock.method(Date, "now", () => now);
+  const trace = createLiveTrace({ ...opts, privateValues: ["private-value"], deferWrite: true });
+  trace.start({});
+  function item(type, id, props) {
+    trace.record("item/completed", { item: { type, id, ...props } });
+  }
+  for (let i = 1; i <= 13; i++) {
+    item("commandExecution", "cmd" + i, { command: "check " + i + "\n --token=hidden-value private-value data/live-images/id/hidden.png " + "😀".repeat(420),
+      status: i === 11 ? "failed" : "completed", exitCode: i % 2 ? 0 : 17,
+      aggregatedOutput: "First line\n  Last line " + i + " password=hidden-value private-value live-images\\id\\hidden.png " + "测".repeat(200) + "\n" });
+  }
+  const changes = Array.from({ length: 24 }, (_, i) => ({ path: "src/" + i + ".js" }));
+  changes.push({ path: "src/private-value" }, { path: "../foreign" }, { path: "data/live-images/id/hidden.png" });
+  item("fileChange", "edit", { changes });
+  item("fileChange", "edit2", { changes });
+  item("agentMessage", "old", { text: "older report" });
+  now += 500;
+  item("agentMessage", "latest", { text: "Progress\nBearer hidden-value private-value ./live-images/id/hidden.png " + "😀".repeat(4200) + "beyond" });
+  const read = section => readMonitorTrace({ ...opts, action: "details", section, viewId: view_id }).details;
+  const commands = read("commands"), failures = read("failures");
+  assert.equal(commands.commands.length, 5);
+  assert.equal(failures.commands.length, 5);
+  assert.equal(commands.failed_count, 7);
+  assert.deepEqual(failures.commands.map(c => c.command.split(" ")[1]), ["12", "11", "10", "8", "6"]);
+  assert.equal(commands.commands[0].status, "completed");
+  assert.equal(commands.commands[0].output, undefined);
+  assert.equal(failures.commands[0].exit_code, 17);
+  for (const command of failures.commands) {
+    assert.equal(command.status, "failed");
+    assert.equal(Array.from(command.command).length, 400);
+    assert.doesNotMatch(command.command, /[\r\n]/);
+    assert.match(command.output, /^Last line/);
+    assert.equal(Array.from(command.output).length, 180);
+  }
+  const files = read("changes"), summary = read("summary");
+  assert.deepEqual([files.edit_count, files.file_count, files.files.length], [2, 25, 20]);
+  assert.deepEqual(files.files[0], { path: "src/0.js" });
+  assert.equal(Array.from(summary.text).length, 4000);
+  assert(summary.truncated && summary.text.startsWith("Progress\n[redacted]"));
+  assert.doesNotMatch(JSON.stringify([commands, failures, files, summary]),
+    /beyond|older report|First line|private-value|hidden-value|foreign|live-images|hidden\.png|\\ud[89ab][0-9a-f]{2}/i);
+  assert.equal(readMonitorTrace({ ...opts, action: "details", section: "commands", viewId: "wrong" }), null);
+  assert.equal(readMonitorTrace({ ...opts, action: "details", section: "summary", viewId: view_id, ...wrong }), null);
+  trace.forget();
+  assert.equal(readMonitorTrace({ ...opts, action: "details", section: "commands", viewId: view_id }), null);
+});
+
 test("pending input and review support only freshly confirmed cancellation of the same live job", async t => {
   const f = fixture(t, { MOCK_REVIEW_PROMPT: "[hold]" }), c = await f.connect(false, ui);
   const ask = await c.data("start", { cwd: f.dir, prompt: "[hold][question]" });
@@ -246,54 +339,212 @@ async function imageWithRetry(request) {
   return request();
 }
 
-test("card images are the four recent verified ImageView events, bound to job and conversation and below the MCP limit", async t => {
+test("only twenty recent ImageViews are eligible, with distinct thumbnail and preview budgets and no path arguments", async t => {
   const f = fixture(t);
   const files = ["first", "small", "limit", "large", "unviewed", "latest"].map((name, i) => {
     const file = path.join(f.dir, name + ".png");
-    const size = [40, 41, 524288, 524289, 42, 43][i];
+    const size = [40, 41, 640 * 1024, 640 * 1024 + 1, 42, 180 * 1024][i];
     const data = Buffer.alloc(size);
     Buffer.from("89504e470d0a1a0a", "hex").copy(data);
     fs.writeFileSync(file, data);
     return file;
   });
   f.env.MOCK_VIEW_IMAGE = files[0];
-  f.env.MOCK_MORE_VIEWS = JSON.stringify([pathToFileURL(files[1]).href, files[2], files[3], files[5]]);
+  const more = Array.from({ length: 16 }, (_, i) => path.join(f.dir, "middle-" + i + ".png"));
+  for (const file of more) fs.copyFileSync(files[0], file);
+  f.env.MOCK_MORE_VIEWS = JSON.stringify([...more, pathToFileURL(files[1]).href, files[2], files[3], files[5]]);
   const c = await f.connect(false, ui);
   const { job_id } = await c.data("start", { cwd: f.dir, prompt: "[hold][image-view]" }, { meta });
   await render(c, job_id, { meta });
-  const state = await snapshot(c, job_id, s => s.image_count === 5, { meta });
-  assert.deepEqual(state.images.map(e => e.basename), ["small.png", "limit.png", "large.png", "latest.png"]);
+  const state = await snapshot(c, job_id, s => s.image_count === 21, { meta });
+  assert.equal(state.images.length, 20);
+  assert.deepEqual(Object.keys(state.images[0]).sort(), ["at", "available", "basename", "image_id", "seq"]);
+  assert.deepEqual(state.images.slice(-4).map(e => e.basename), ["small.png", "limit.png", "large.png", "latest.png"]);
   assert.doesNotMatch(JSON.stringify(state), /file:|\.bridge-test-|unviewed|first\.png/);
   const first = readJson(traceFile(f, job_id)).events.find(e => e.type === "imageView");
-  const [small, limit, large] = state.images;
+  const [small, limit, large, latest] = state.images.slice(-4);
   const image = (e, job = job_id, scope = meta) => action(c, job, "image", { image_id: e.image_id }, { meta: scope });
   assert.equal((await image(first)).status, "unavailable");
+  const preview = (e, scope = meta) => action(c, job_id, "image_preview", { image_id: e.image_id }, { meta: scope });
+  assert.equal((await preview(first)).status, "unavailable");
+  assert.equal((await preview(state.images[0])).status, "ok");
+  assert.equal((await preview(small, wrong)).status, "expired");
   assert.equal((await image(small, job_id, wrong)).status, "expired");
   assert.equal((await action(c, thread, "image", { image_id: small.image_id, view_id: views.get(job_id) }, { meta })).status, "expired");
   const another = await c.data("start", { cwd: f.dir, prompt: "[hold][image-view]" }, { meta });
   await render(c, another.job_id, { meta });
   assert.equal((await action(c, job_id, "image", { image_id: small.image_id, view_id: views.get(another.job_id) }, { meta })).status, "expired");
+  assert.equal((await action(c, job_id, "image_preview", { image_id: small.image_id, view_id: views.get(another.job_id) }, { meta })).status, "expired");
+  assert.equal((await action(c, another.job_id, "image_preview", { image_id: small.image_id }, { meta })).status, "unavailable");
   assert.equal((await action(c, job_id, "image", { image_id: small.image_id })).status, "ok");
   assert.equal((await image(small, another.job_id)).status, "unavailable");
-  for (const args of [{ image_id: "../unviewed.png" }, { image_id: small.image_id, path: files[4] }]) {
+  for (const args of [{}, { image_id: "../unviewed.png" }, { image_id: small.image_id, path: files[4] }]) {
     await action(c, job_id, "image", args, { meta, error: true });
+    await action(c, job_id, "image_preview", args, { meta, error: true });
   }
   const originalSmall = "data:image/png;base64," + fs.readFileSync(files[1], "base64");
   assert.equal((await image(small)).data_uri, originalSmall);
+  assert.deepEqual(await preview(small), { status: "ok", original: true, data_uri: originalSmall,
+    file_uri: pathToFileURL(files[1]).href });
+  assert.equal(Buffer.from((await image(latest)).data_uri.split(",")[1], "base64").length, 180 * 1024);
   const response = await c.rpc("tools/call", { name: "codex_app_monitor_action", _meta: meta,
-    arguments: { job_id, view_id: views.get(job_id), action: "image", image_id: limit.image_id } });
-  assert.equal(Buffer.from(response.structuredContent.data_uri.split(",")[1], "base64").length, 524288);
-  assert(Buffer.byteLength(JSON.stringify(response)) < 1024 * 1024);
+    arguments: { job_id, view_id: views.get(job_id), action: "image_preview", image_id: limit.image_id } });
+  assert.equal(response.structuredContent.original, true);
+  assert.deepEqual(Buffer.from(response.structuredContent.data_uri.split(",")[1], "base64"), fs.readFileSync(files[2]));
+  assert(Buffer.byteLength(JSON.stringify(response)) < 896 * 1024);
+  assert.deepEqual(await imageWithRetry(() => image(limit)), { status: "unavailable" });
   assert.deepEqual(await imageWithRetry(() => image(large)), { status: "unavailable" });
   assert.equal(readLiveImage({ pluginDataDir: f.env.PLUGIN_DATA, jobId: job_id, imageId: large.image_id,
-    conversationId: meta.conversationId }).body.length, 524289);
+    conversationId: meta.conversationId }).body.length, 640 * 1024 + 1);
   fs.appendFileSync(files[1], "changed");
   assert.equal((await image(small)).data_uri, originalSmall);
+  assert.deepEqual(await preview(small), { status: "ok", original: true, data_uri: originalSmall });
   fs.unlinkSync(path.join(f.env.PLUGIN_DATA, "live-images", job_id, small.image_id + ".png"));
   assert.equal((await image(small)).status, "unavailable");
+  assert.equal((await preview(small)).status, "unavailable");
   for (const id of [another.job_id, job_id]) await c.data("control", { action: "cancel", job_id: id }, { meta });
   fs.unlinkSync(traceFile(f, job_id));
   assert.equal((await image(limit)).status, "expired");
+  assert.equal((await preview(limit)).status, "expired");
+});
+
+test("web previews pass verified bytes through without a child process, and LRU hits still reauthorize", async t => {
+  const exec = t.mock.method(childProcess, "execFile", () => { throw Error("unexpected conversion"); });
+  const calls = [], id = i => String(i).padStart(43, "p");
+  const get = (i, source) => cardPreviewImage(id(i), verify => {
+    calls.push(verify);
+    return source;
+  });
+  for (const [i, format] of ["png", "jpeg", "webp", "gif"].entries()) {
+    const source = { body: Buffer.alloc(640 * 1024, i), contentType: "image/" + format };
+    const image = await get(i, source);
+    assert.equal(image.body, source.body);
+    assert.equal(image.contentType, source.contentType);
+    assert.equal(image.original, true);
+  }
+  assert.deepEqual(calls, [false, false, false, false]);
+  const png = { body: Buffer.alloc(1024), contentType: "image/png" };
+  for (let i = 4; i < 8; i++) await get(i, png);
+  calls.length = 0;
+  await get(0, png);
+  await get(8, png);
+  assert.equal((await get(0, png)).body.length, 640 * 1024);
+  assert.equal((await get(1, png)).body.length, png.body.length);
+  assert.equal(await get(0, undefined), undefined);
+  assert.deepEqual(calls, [true, false, true, false, true]);
+  assert.equal(exec.mock.callCount(), 0);
+});
+
+test("an 848×2080 PNG passes through intact, without granting access to siblings, links or private snapshots", async t => {
+  const f = fixture(t), cwd = path.join(f.dir, "project"), sibling = cwd + "-other";
+  fs.mkdirSync(cwd);
+  fs.mkdirSync(sibling);
+  const outside = path.join(sibling, "screen.png"), folder = path.join(cwd, "shots");
+  fs.mkdirSync(folder);
+  const source = path.join(folder, "screen.png");
+  // A valid one-color, 1-bit PNG with a long run of zeros in IDAT.
+  const bytes = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAA1AAAAggAQMAAAAV8EVJAAAAA1BMVEX///+nxBvIAAAACXBIWXMAAAPo" +
+    "AAAD6AG1e1JrAAAA70lEQVR42u3BMQEAAADCoPVPbQ0Po" + "A".repeat(287) + "4N8AZY0AARdFLZkAAAAASUVORK5CYII=", "base64");
+  assert.deepEqual([bytes.readUInt32BE(16), bytes.readUInt32BE(20)], [848, 2080]);
+  for (const file of [outside, source]) fs.writeFileSync(file, bytes);
+  const fileView = name => workspaceFileUri(f.env.PLUGIN_DATA, cwd, name);
+  assert.equal(fileView("shots/screen.png"), pathToFileURL(source).href);
+  for (const name of [cwd, folder, outside, "../project-other/screen.png", "missing", "file://server/no", "shots/screen.png:secret"]) {
+    assert.equal(fileView(name), undefined);
+  }
+  const privateFile = path.join(f.env.PLUGIN_DATA, "live-images", "preview.png");
+  fs.mkdirSync(path.dirname(privateFile), { recursive: true });
+  fs.writeFileSync(privateFile, bytes);
+  assert.equal(workspaceFileUri(f.env.PLUGIN_DATA, f.dir, privateFile), undefined);
+  const hard = path.join(cwd, "linked.png");
+  fs.linkSync(outside, hard);
+  assert.equal(fileView(hard), undefined);
+  fs.unlinkSync(hard);
+  f.env.MOCK_VIEW_IMAGE = source;
+  f.env.MOCK_MORE_VIEWS = JSON.stringify([outside, privateFile]);
+  const c = await f.connect(false, ui);
+  const { job_id } = await c.data("start", { cwd, prompt: "[hold][image-view]" }, { meta });
+  await render(c, job_id, { meta });
+  const state = await snapshot(c, job_id, s => s.image_count >= 2, { meta });
+  const preview = i => action(c, job_id, "image_preview", { image_id: state.images[i].image_id }, { meta });
+  const original = await preview(0);
+  assert.equal(original.file_uri, pathToFileURL(source).href);
+  assert.equal(original.original, true);
+  assert.deepEqual(Buffer.from(original.data_uri.split(",")[1], "base64"), bytes);
+  for (let i = 1; i < state.images.length; i++) {
+    const result = await preview(i);
+    assert.equal(result.status, "ok");
+    assert(!("file_uri" in result));
+    assert(!JSON.stringify(result).includes("live-images"));
+  }
+  fs.renameSync(folder, path.join(cwd, "saved"));
+  fs.symlinkSync(sibling, folder, process.platform === "win32" ? "junction" : "dir");
+  assert.equal(fileView("shots/screen.png"), undefined);
+  assert.deepEqual(await preview(0), { status: "ok", original: true, data_uri: "data:image/png;base64," + bytes.toString("base64") });
+  await c.data("control", { action: "cancel", job_id }, { meta });
+});
+
+test("one Windows preview process tries the ordered encodings, with no grant after a timeout or revocation", {
+  skip: process.platform !== "win32",
+}, async t => {
+  const source = { contentType: "image/png", body: Buffer.alloc(640 * 1024 + 1) };
+  let failure = { killed: true }, encoded;
+  const exec = t.mock.method(childProcess, "execFile", (exe, args, options, done) => {
+    assert.match(exe, /powershell\.exe$/i);
+    assert(options.timeout >= 10000 && options.timeout < 15000);
+    assert(options.maxBuffer >= 1024 * 1024);
+    const command = args.at(-1);
+    assert.match(command, /'1600 0', '1440 0', '1920 92', '1600 90', '1280 85'/);
+    assert.match(command, /PixelOffsetMode\]::Half/);
+    assert.match(command, /InterpolationMode\]::HighQualityBicubic/);
+    assert.match(command, /SmoothingMode\]::HighQuality/);
+    assert.match(command, /CompositingQuality\]::HighQuality/);
+    assert.match(command, /Color\]::White/);
+    const stdin = new EventEmitter();
+    stdin.end = bytes => {
+      assert.equal(bytes, source.body);
+      queueMicrotask(() => done(failure, encoded));
+    };
+    return { stdin };
+  });
+  const read = () => source;
+  const id = "H".repeat(43);
+  const [delayed, revoked] = await Promise.all([cardPreviewImage(id, read),
+    cardPreviewImage(id, verify => verify ? undefined : source)]);
+  assert.deepEqual(delayed, { retry: true });
+  assert.equal(revoked, undefined);
+  assert.equal(exec.mock.callCount(), 1);
+  failure = null;
+  for (encoded of [Buffer.alloc(0), Buffer.alloc(640 * 1024 + 1)]) {
+    assert.deepEqual(await cardPreviewImage(id, read), { retry: true });
+  }
+  encoded = Buffer.from("ffd8ff" + "00".repeat(10), "hex");
+  assert.equal(await cardPreviewImage(id, verify => verify ? undefined : source), undefined);
+  assert.equal((await cardPreviewImage(id, read)).body, encoded);
+  assert.equal(exec.mock.callCount(), 5);
+});
+
+test("the app-only callback maps a decoder timeout to a small retry_later receipt", {
+  skip: !["win32", "darwin"].includes(process.platform),
+}, async t => {
+  const f = fixture(t);
+  const stub = path.join(f.dir, "delayed.mjs");
+  fs.writeFileSync(stub, `import cp from "node:child_process";
+    const original = cp.execFile;
+    cp.execFile = (file, args, opts, cb) => {
+      if (!/powershell\\.exe$|\\/sips$/i.test(file)) return original(file, args, opts, cb);
+      queueMicrotask(() => cb(Object.assign(new Error("timeout"), { killed: true })));
+      return {};
+    };`);
+  f.env.NODE_OPTIONS = "--import=" + pathToFileURL(stub).href;
+  f.env.MOCK_VIEW_IMAGE = path.join(root, "docs/media/console-live-zh.png");
+  const c = await f.connect(false, ui);
+  const { job_id } = await c.data("start", { cwd: f.dir, prompt: "[hold][image-view]" }, { meta });
+  await render(c, job_id, { meta });
+  const { images } = await snapshot(c, job_id, s => s.image_count === 1, { meta });
+  const data = await action(c, job_id, "image_preview", { image_id: images[0].image_id }, { meta });
+  assert.deepEqual(data, { status: "retry_later" });
+  await c.data("control", { action: "cancel", job_id }, { meta });
 });
 
 test("a closed Windows image pipe preserves the decoder timeout, but never revives a revoked file", {
@@ -328,6 +579,10 @@ test("a real 4K ImageView is downscaled over MCP, the Live original is untouched
   const { images: [{ image_id }] } = await snapshot(c, job_id, s => s.image_count === 1, { meta });
   const get = () => action(c, job_id, "image", { image_id }, { meta });
   const [a, b] = await Promise.all([imageWithRetry(get), imageWithRetry(get)]);
+  const preview = () => c.rpc("tools/call", { name: "codex_app_monitor_action", _meta: meta,
+    arguments: { action: "image_preview", job_id, view_id: views.get(job_id), image_id } });
+  const hd = await preview();
+  assert(Buffer.byteLength(JSON.stringify(hd)) < 896 * 1024);
   if (["win32", "darwin"].includes(process.platform)) {
     assert.equal(a.status, "ok");
     assert.match(a.data_uri, /^data:image\/jpeg;base64,/);
@@ -337,6 +592,20 @@ test("a real 4K ImageView is downscaled over MCP, the Live original is untouched
     assert.equal(bytes.readUInt16BE(sof + 7), 480);
     assert(bytes.readUInt16BE(sof + 5) <= 480);
     assert.deepEqual(await get(), a);
+    assert.equal(hd.structuredContent.status, "ok");
+    assert.equal(hd.structuredContent.original, false);
+    assert.equal(hd.structuredContent.file_uri, pathToFileURL(file).href);
+    const large = Buffer.from(hd.structuredContent.data_uri.split(",")[1], "base64");
+    assert(large.length <= 640 * 1024 && large.length > bytes.length);
+    if (process.platform === "win32") {
+      assert.match(hd.structuredContent.data_uri, /^data:image\/png;base64,/);
+      assert.deepEqual([large.readUInt32BE(16), large.readUInt32BE(20)], [1600, 900]);
+    }
+    assert.deepEqual(await preview(), hd);
+    const peer = await f.connect(false, ui);
+    const remote = await action(peer, job_id, "image_preview", { image_id }, { meta });
+    assert.equal(remote.data_uri, hd.structuredContent.data_uri);
+    assert(!("file_uri" in remote));
   } else assert.deepEqual(a, { status: "unavailable" });
   assert.deepEqual(a, b);
   assert.deepEqual(readLiveImage({ pluginDataDir: f.env.PLUGIN_DATA, jobId: job_id, imageId: image_id,
@@ -344,11 +613,17 @@ test("a real 4K ImageView is downscaled over MCP, the Live original is untouched
   // Modifying the source path later preserves the snapshotted viewed image without exposing new bytes.
   fs.appendFileSync(file, "modified");
   assert.deepEqual(await get(), a);
+  const after = (await preview()).structuredContent;
+  assert.equal(after.data_uri, hd.structuredContent.data_uri);
+  assert(!("file_uri" in after));
+  fs.unlinkSync(file);
+  assert.deepEqual((await preview()).structuredContent, after);
   assert.deepEqual(readLiveImage({ pluginDataDir: f.env.PLUGIN_DATA, jobId: job_id, imageId: image_id,
     conversationId: meta.conversationId }).body, original);
   // Tampering with the private snapshot revokes cached bytes immediately.
   fs.appendFileSync(path.join(f.env.PLUGIN_DATA, "live-images", job_id, image_id + ".png"), "tampered");
   assert.deepEqual(await get(), { status: "unavailable" });
+  assert.deepEqual((await preview()).structuredContent, { status: "unavailable" });
   await c.data("control", { action: "cancel", job_id }, { meta });
 });
 
@@ -373,7 +648,7 @@ function pane() {
     get scrollHeight() { return Math.ceil(this.textContent.length / 20) * 21; }
     setAttribute(k, v) { this.attrs[k] = v; }
     removeAttribute(k) { delete this[k]; }
-    append(child) { this.children.push(child); }
+    append(...children) { this.children.push(...children); }
     replaceChildren(...children) { this.children = children; }
     click() { if (!this.disabled) this.onclick?.(); }
     focus() { focused = this; }
@@ -524,7 +799,7 @@ test("parent-only initialization, size changes, visible 2 s polling, no overlap,
   assert.equal(get("phase").textContent, "Build");
   assert.equal(get("fraction").textContent, "3 / 4");
   assert.deepEqual(get("segments").children.map(n => n.className), ["done", "done", "done", "now"]);
-  assert.equal(get("failures").textContent, "1 失败");
+  assert.equal(get("failures").textContent, "1 项失败");
   h.fire(1000);
   assert.equal(get("elapsed").textContent, "07:15");
   get("root").height = 234.3;
@@ -539,6 +814,8 @@ test("parent-only initialization, size changes, visible 2 s polling, no overlap,
   h.respond("snapshot", { ...running, progress: { ...running.progress, waiting_command_seconds: 87, phase_code: "waiting_command" } });
   await tick();
   assert.equal(get("phase").textContent, "等待命令返回");
+  assert.equal(get("card").className, "active wait");
+  assert(!get("phase").classList.shimmer);
   assert.equal(get("wait").textContent, "无新输出 01:27");
   h.dispatch({ method: "ui/notifications/host-context-changed", params: { theme: "light", locale: "en-US" } });
   assert(!root.classList.dark);
@@ -779,16 +1056,20 @@ test("image callbacks are bounded, ordered, cached between polls, and lazy on hi
   h.mount();
   h.respond("snapshot", sample);
   await tick();
-  assert.equal(h.calls("image").length, 2);
+  assert.equal(h.calls("image").length, 1);
   assert.equal(get("strip").children.length, 3);
   assert(get("strip").children.every(s => s.attrs["aria-hidden"] === "true" && !s.onclick));
   assert.equal(get("extra").textContent, "+3");
-  const [first, second] = h.calls();
-  const data_uri = "data:image/png;base64,AAAA";
-  h.reply(second, { structuredContent: { status: "ok", data_uri } });
+  const [first] = h.calls();
+  h.fire(2000);
+  assert.equal(h.calls("snapshot").length, 1, "thumbnail work leaves room for the visible heartbeat");
+  h.respond("snapshot", sample);
   await tick();
-  assert(get("strip").children[1].onclick && !get("strip").children[0].onclick);
+  const data_uri = "data:image/png;base64,AAAA";
   h.reply(first, { structuredContent: { status: "ok", data_uri } });
+  await tick();
+  assert(get("strip").children[0].onclick && !get("strip").children[1].onclick);
+  h.respond("image", { status: "ok", data_uri });
   h.respond("image", { status: "unavailable" });
   await tick();
   assert.equal(get("strip").children.length, 2);
@@ -822,6 +1103,196 @@ test("image callbacks are bounded, ordered, cached between polls, and lazy on hi
   assert(archived.get("card").hidden);
   assert.equal(archived.get("currentReport").textContent, "");
   assert.equal(archived.get("notice").textContent, "任务记录已过期或已清理");
+});
+
+test("previews paint the thumbnail immediately, decode on demand, page through older images and ignore stale results", async () => {
+  const h = pane(), { get } = h;
+  await h.start({ locale: "zh-CN" });
+  const images = Array.from({ length: 6 }, (_, i) => ({ image_id: "i" + i, basename: i + ".png", available: true }));
+  const data = value => ({ status: "ok", data_uri: "data:image/png;base64," + value });
+  h.mount();
+  h.respond("snapshot", { ...running, images, image_count: 6 });
+  await tick();
+  for (let i = 2; i < 6; i++) {
+    assert.equal(h.calls("image")[0].params.arguments.image_id, "i" + i);
+    h.respond("image", data("thumb" + i));
+    await tick();
+  }
+  assert.equal(h.calls("image_preview", true).length, 0);
+  assert.equal(get("extra").textContent, "+2");
+  get("strip").children[0].click();
+  assert(!get("preview").hidden);
+  assert.equal(get("photo").src, data("thumb2").data_uri);
+  assert.equal(get("position").textContent, "3 / 6");
+  assert(!get("photoNote").hidden);
+  h.respond("image_preview", { status: "retry_later" });
+  await tick();
+  assert(!get("retryPhoto").hidden && !get("photo").hidden);
+  assert.equal(get("photo").src, data("thumb2").data_uri);
+  get("retryPhoto").click();
+  h.respond("image_preview", { ...data("hd2"), original: true, file_uri: "file:///work/2.png" });
+  await tick();
+  assert.equal(get("photo").src, data("hd2").data_uri);
+  Object.assign(get("photo"), { naturalWidth: 848, naturalHeight: 2080 });
+  get("photo").onload();
+  assert.equal(get("resolution").textContent, "原图 · 848×2080");
+  assert(get("photoStage").classList.portrait && !get("photoStage").classList.actual);
+  get("photo").click();
+  assert(get("photoStage").classList.actual);
+  assert.equal(get("zoomPhoto").textContent, "适配");
+  get("zoomPhoto").click();
+  assert(!get("photoStage").classList.actual);
+  h.listeners.keydown({ key: "ArrowRight" });
+  assert.equal(get("photo").src, data("thumb3").data_uri);
+  h.listeners.keydown({ key: "ArrowLeft" });
+  h.respond("image_preview", { ...data("hd3"), file_uri: "file:///work/3.png" });
+  await tick();
+  assert.equal(get("photo").src, data("hd2").data_uri);
+  get("nextPhoto").click();
+  assert.equal(get("photo").src, data("hd3").data_uri);
+  assert.equal(h.calls("image_preview", true).length, 3);
+  Object.assign(get("photo"), { naturalWidth: 1600, naturalHeight: 900 });
+  get("photo").onload();
+  assert.equal(get("resolution").textContent, "1600×900");
+  assert(!get("photoStage").classList.portrait);
+  get("openPhoto").click();
+  get("prevPhoto").click();
+  h.respond("image_preview", { ...data("hd3"), file_uri: "file:///work/3.png" });
+  await tick();
+  assert.equal(get("photo").src, data("hd2").data_uri);
+  assert(!get("openPhoto").hidden && !get("openPhoto").disabled);
+  assert(!h.sent.some(m => m.method === "com.google.antigravity/toggle-aux-pane"));
+  get("extra").click();
+  assert.equal(get("position").textContent, "2 / 6");
+  assert.equal(h.calls("image_preview")[0].params.arguments.image_id, "i1");
+  assert.equal(h.calls("image", true).length, 4);
+  h.respond("image_preview", data("hd1"));
+  await tick();
+  get("prevPhoto").click();
+  assert(get("prevPhoto").disabled);
+  get("commands").click();
+  assert(get("preview").hidden && !get("drawer").hidden);
+  h.respond("image_preview", data("hd0"));
+  await tick();
+  assert(get("preview").hidden && !get("drawer").hidden);
+  get("strip").children[0].click();
+  assert(!get("preview").hidden && get("drawer").hidden);
+  h.respond("details", { section: "commands", status: "ok", commands: [] });
+  await tick();
+  assert(get("drawer").hidden);
+  h.listeners.keydown({ key: "Escape" });
+  assert(get("preview").hidden);
+  assert.equal(h.focus(), get("strip").children[0]);
+});
+
+test("summary reading freezes report animation, and live detail refresh respects selection, scroll and mutually exclusive sections", async () => {
+  const h = pane(), { get } = h;
+  const animations = [];
+  get("summary").animate = () => {
+    const a = { cancel() { this.cancelled = true; } };
+    animations.push(a);
+    return a;
+  };
+  await h.start({ locale: "zh-CN" });
+  const report = { current: "短句", previous: "", seq: 1, segment_id: 1, streaming: true };
+  const poll = async (item, revision, change = {}) => {
+    if (!h.calls("snapshot").length) h.fire(2000);
+    h.respond("snapshot", { ...running, report: item, updated_at: revision, ...change });
+    await tick();
+  };
+  h.mount();
+  await poll(report, 1);
+  assert(get("summary").disabled && get("fullSummary").hidden && get("drawer").hidden);
+  assert(!h.calls("details").length);
+  await poll({ ...report, current: "进展".repeat(100) }, 2);
+  assert(!get("summary").disabled);
+  get("summary").click();
+  assert(animations[0].cancelled);
+  assert.equal(h.calls("details")[0].params.arguments.section, "summary");
+  h.respond("details", { status: "ok", section: "summary", text: "First\n\n<script>not markup</script>" });
+  await tick();
+  get("fullSummary").scrollTop = 40;
+  assert.equal(get("fullSummary").textContent, "First\n\n<script>not markup</script>");
+  assert.equal(get("summary").attrs["aria-expanded"], "true");
+  await poll({ ...report, seq: 2, current: "最新", truncated: true }, 3);
+  assert.equal(animations.length, 1);
+  assert.equal(get("fullSummary").scrollTop, 40);
+  assert.equal(h.calls("details", true).length, 1);
+  h.listeners.keydown({ key: "Escape" });
+  assert.equal(get("currentReport").textContent, "最新");
+  assert(get("fullSummary").hidden && !get("summary").disabled);
+  get("summary").click();
+  get("summary").click();
+  h.respond("details", { section: "summary", status: "ok", text: "stale" });
+  await tick();
+  assert(get("fullSummary").hidden && !get("fullSummary").textContent);
+  get("failures").click();
+  assert.equal(h.calls("details")[0].params.arguments.section, "failures");
+  h.respond("details", { section: "failures", status: "ok", failed_count: 1, commands: [
+    { status: "failed", exit_code: 2, command: "check", output: "failed tail" }] });
+  await tick();
+  assert.equal(get("failures").attrs["aria-expanded"], "true");
+  assert.equal(get("onlyFailures").attrs["aria-pressed"], "true");
+  assert.equal(get("detailRows").children[0].children[1].children[1].textContent, "failed tail");
+  get("allCommands").click();
+  assert.equal(h.calls("details")[0].params.arguments.section, "commands");
+  assert.equal(get("failures").attrs["aria-expanded"], "false");
+  assert.equal(get("commands").attrs["aria-expanded"], "true");
+  h.respond("details", { status: "ok", section: "commands", commands: [] });
+  await tick();
+  get("detailRows").scrollTop = 25;
+  await poll(report, 4);
+  assert.equal(h.calls("details").length, 0);
+  assert.equal(get("detailRows").scrollTop, 25);
+  get("detailRows").scrollTop = 0;
+  await poll(report, 4);
+  assert.equal(h.calls("details").length, 1);
+  get("changes").click();
+  h.respond("details", { status: "ok", section: "commands", commands: [] });
+  h.respond("details", { status: "ok", section: "changes", file_count: 23, edit_count: 4,
+    files: Array.from({ length: 20 }, (_, i) => ({ path: "src/" + i + ".ts" })) });
+  await tick();
+  assert.equal(get("drawerTitle").textContent, "4 次改动 · 23 个文件");
+  assert.equal(get("detailRows").children.at(-1).textContent, "+3");
+  assert(get("filters").hidden);
+  get("summary").click();
+  assert(get("drawer").hidden && !get("fullSummary").hidden);
+  h.respond("details", { status: "ok", section: "summary", text: "Latest" });
+  await tick();
+  await poll(report, 5, complete);
+  assert(get("drawer").hidden && get("fullSummary").hidden && get("preview").hidden);
+  assert.equal(h.timers.size, 0);
+});
+
+test("fileView rechecks a live target before opening and silently disables unsupported host actions", async () => {
+  for (const mode of ["gone", "unsupported", "isError"]) {
+    const h = pane(), { get } = h;
+    await h.start();
+    h.mount();
+    h.respond("snapshot", { ...running, file_count: 1, progress: {} });
+    await tick();
+    assert(get("commands").disabled && !get("changes").disabled && get("failures").disabled);
+    get("changes").click();
+    const item = { path: "src/app.js", file_uri: "file:///project/src/app.js" };
+    const changed = { status: "ok", section: "changes", file_count: 1, edit_count: 1, files: [item] };
+    h.respond("details", changed);
+    await tick();
+    assert.equal(get("drawerTitle").textContent, "1 file");
+    const button = get("detailRows").children[0].children[1];
+    button.click();
+    assert.equal(h.calls("details")[0].params.arguments.section, "changes");
+    h.respond("details", mode === "gone" ? { ...changed, files: [{ path: item.path }] } : changed);
+    await tick();
+    const req = h.sent.find(m => m.method === "com.google.antigravity/toggle-aux-pane");
+    if (mode === "gone") assert(!req);
+    else {
+      assert.deepEqual(req.params, { tabType: "fileView", uri: item.file_uri });
+      if (mode === "unsupported") h.dispatch({ id: req.id, error: { code: -32601 } });
+      else h.reply(req, { isError: true });
+      await tick();
+    }
+    assert(button.hidden && get("message").hidden && !get("drawer").hidden);
+  }
 });
 
 test("a real bridge receipt drives the shipped script through wait, external steering and a fresh session after the switch is off", async t => {

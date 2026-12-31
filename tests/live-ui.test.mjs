@@ -166,6 +166,44 @@ test("the single-line prompt expands to safe Markdown, as do steering, reasoning
   assert(h.get("promptBody").textContent.includes("<script>evil()</script>"));
 });
 
+test("steering has its own node and badge, and only long instructions fold by task and event", async () => {
+  for (const technical of [false, true]) {
+    const h = pane(technical);
+    const events = [
+      message(1, "Checking", "commentary"), event(2, "steer", "😀".repeat(140)),
+      message(3, "Noted", "commentary"), event(4, "steer", "Short\nbut\nthree lines"),
+      event(5, "steer", "a".repeat(141)),
+    ];
+    const task = job("instructions", events);
+    await h.last().respond(snapshot(task));
+    const rows = h.events.byClass("is-steer");
+    assert.equal(rows.length, 3);
+    for (const row of rows) {
+      assert.equal(row.querySelector(".anchor-glyph").children[0]["data-kind"], "steer");
+      assert.equal(row.querySelector(".steer-badge").textContent, "追加指令");
+      assert.equal(row.byClass("steer-box").length, 1);
+    }
+    assert.equal(h.events.byClass("steer-badge").length, 3);
+    assert.equal(rows[0].querySelector(".steer-fold"), null);
+    assert.equal(rows[0].querySelector(".steer-box").textContent, "😀".repeat(140));
+    const folds = h.events.byClass("steer-fold");
+    assert.equal(folds.length, 2);
+    assert(folds.every(el => !el.open));
+    assert.equal(folds[0].querySelector(".steer-preview").textContent, "Short but three lines");
+    assert.equal(folds[1].querySelector(".steer-full").textContent, "a".repeat(141));
+    folds[0].open = true;
+    await refresh(h, snapshot({ ...task, events: [...events, message(6, "Now working", "commentary")] },
+      { ui_language: "en", live_order: "newest_first" }));
+    const [long, multiline] = h.events.byClass("steer-fold");
+    assert(!long.open && multiline.open);
+    assert.equal(multiline.querySelector(".steer-collapse").textContent, "Collapse");
+    assert.equal(h.events.querySelector(".steer-badge").textContent, "Steering");
+    assert(h.events.querySelector(".is-active"));
+    await refresh(h, snapshot({ ...task, job_id: "other" }));
+    assert(h.events.byClass("steer-fold").every(el => !el.open));
+  }
+});
+
 test("bold replies keep nested code and redacted paths as literal code nodes, never HTML", async () => {
   const h = pane();
   const source = "**复核提交为 `a1823e3`。核对 `[path]` 和 `*.png`。** " +
@@ -995,6 +1033,10 @@ test("native steps, turn usage and quiet command time update without rebuilding 
   await refresh(h, { unchanged: true, progress: wait });
   assert.equal(h.events.children[0], old);
   assert(!old.querySelector(".is-active") && old.querySelector(".is-waiting"));
+  assert(old.querySelector(".wait-dot"));
+  assert.equal(old.querySelector(".anchor-glyph").children.length, 1);
+  assert(!old.querySelector(".anchor-glyph").children[0]["data-kind"]);
+  assert.match(el("status").className, /waiting_command/);
   assert.equal(el("phaseText").textContent, "等待命令返回 · 无新输出 01:32");
   await refresh(h, snapshot({ ...task, progress: wait }, { ui_language: "en" }));
   assert.equal(el("phaseText").textContent, "Waiting for command · No output for 01:32");
@@ -1006,6 +1048,8 @@ test("native steps, turn usage and quiet command time update without rebuilding 
   assert(!h.events.querySelector(".is-active"));
   await refresh(h, snapshot({ ...task, progress }));
   assert(h.events.querySelector(".is-active"));
+  assert(!h.events.querySelector(".wait-dot"));
+  assert.equal(h.events.querySelector(".anchor-glyph").children[0]["data-kind"], "current");
   await refresh(h, snapshot({ ...task, phase: "waiting_input" }));
   assert(!h.events.querySelector(".is-active"));
   await refresh(h, snapshot({ ...task, status: "completed", progress: { ...progress, phase_code: "finished" } }));

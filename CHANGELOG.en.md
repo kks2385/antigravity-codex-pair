@@ -9,13 +9,15 @@ All notable changes to **Codex Pair** (`codex-pair`) are documented in this file
 ### Added
 
 - The **in-chat monitor card** follows the host theme. It shows native plan steps on a 2px segmented line or uses subtle text shimmer and elapsed time for tasks without a plan. One summary of up to three lines fades up and out before the next appears. Finished cards collapse to a single row about 44px high with an **Open in Codex** link when the thread is available.
-- **Process images** come only from this turn’s `imageView` or `ImageView` events. Verified images are snapshotted per task in private plugin storage (up to 48 MiB per task, cleaned up automatically with task retention) so later overwrites or temporary-file cleanups do not break earlier views. The card previews up to four recent images and includes the rest in `+N`. For originals over 180 KiB, Windows and macOS use built-in tools to generate thumbnails on demand; when scaling is unavailable, originals up to 512 KiB can appear inline. Codex Live serves verified originals up to 16 MiB each through its token-protected endpoint.
+- **Process images** come only from this turn’s `imageView` or `ImageView` events. Select one of four thumbnails or `+N` to browse the latest 20 images. Higher-resolution previews load on demand. Scroll through tall images or click to toggle actual size. Private snapshots are limited to 48 MiB per task and expire with it. Codex Live serves verified originals up to 16 MiB each through its token-protected endpoint.
+- **Card details** show the last five commands or failures, edited files and the latest update. Expanding the update holds your reading position. On supported hosts, `↗` opens a verified workspace file.
 
 ### Improved
 
 - New persistent tasks preserve explicit caller instructions and any relative subdirectory needed for project alignment without injecting extra planning prompts. When Codex emits `turn/plan/updated`, the UI displays the native step counts; otherwise, the card shows the phase, elapsed time, and command/edit counts while Codex Live counts progress reports as **Update N**.
 - The card shows the title, phase and counts as soon as the receipt arrives, then loads the summary and thumbnails. Long replies update in place, keeping the newest text visible with one line of context. Model names and reasoning levels are easier to read.
-- Only in `waiting_command`, after a running command has produced no new output for at least 45 seconds, does `waiting_command_seconds` report the full silent interval. It is zero in every other phase.
+- An amber dot pulses in the card and Codex Live when a command has been quiet for 45 seconds and enters `waiting_command`. With reduced motion enabled, the dot stays still. `waiting_command_seconds` reports the full silent interval during this phase and zero otherwise.
+- Codex Live marks steering instructions with an arrow, a label and a lightly tinted card. Long instructions start collapsed and keep their expanded state across refreshes.
 - Hover over the card or use the keyboard to focus the solid square beside the timer. Select it to reveal **Stop** and **Keep**. Confirmation requires a single-use token for that task, valid for 10 seconds. Additional instructions remain available through the console.
 
 ### Changed
@@ -227,7 +229,7 @@ All notable changes to **Codex Pair** (`codex-pair`) are documented in this file
 
 ## [1.0.0] - 2026-12-14
 
-First public open-source release (evolved from internal `codex-bridge` v1.0.0–v1.6.0).
+First open-source release of Codex Pair, previously known as `codex-bridge`.
 
 ### Added
 
@@ -245,7 +247,7 @@ First public open-source release (evolved from internal `codex-bridge` v1.0.0–
 
 ---
 
-## Internal Evolution History (pre-public `codex-bridge` v1.0.0–v1.6.0)
+## Earlier versions (`codex-bridge` v1.0.0–v1.6.0)
 
 - **v1.6.0**: Added three-stage job timeout management (startup handshake 120s, inactivity idle timeout 60–7200s default 1200s, total timeout up to 43200s), progress tracking, and clean process-tree teardown on cancel/shutdown.
 - **v1.5.0**: Added `service_tier` (`default` / `priority` / `ultrafast`), foreground `codex_app_inspect` (`models`, `rate_limits`, `threads`, `thread_read`), single-line persistent thread `title`, local `images` attachments, and structured usage/quota receipt reporting.

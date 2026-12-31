@@ -5,7 +5,8 @@ import { createHash, randomUUID } from "node:crypto";
 import { interfacePreferences, isPidAlive, pluginData, pluginName as draftOwner, preferencesFile, readJson, removeFile, updateJsonFile } from "./common.mjs";
 import { desktopDataDir } from "./reverse-transcript.mjs";
 import { createProgressTracker, planProgress, progressSnapshot } from "./progress.mjs";
-import { defaultSnapshotBudget, forgetImageMap, imageFromView, readMappedImage, saveImageMap, validImageId } from "./live-images.mjs";
+import { defaultSnapshotBudget, forgetImageMap, imageFromView, readMappedImage, saveImageMap, validImageId,
+  workspaceFileUri } from "./live-images.mjs";
 
 const lifetime = 3 * 24 * 60 * 60_000;
 const maxTraces = 20;
@@ -54,6 +55,7 @@ function measurePrefix(value, limit, budget = Infinity) {
 // Match whole paths before deciding which components may be shown. Delimited
 // paths can contain spaces, and a streamed code span may still be open.
 const windowsRoot = /^(?:[a-z]:[\\/]|[\\/]{2})/i;
+const privateImages = /(?:^|[\\/])live-images[\\/]/i;
 // A punctuation mark inside a name (O'Connor, repo,backup) must not
 // terminate the match at a workspace prefix and expose the suffix.
 const punctuation = String.raw`[',:;](?![a-z]:)(?=[^\s\x60\\/"'<>|:,，。；;])`;
@@ -73,7 +75,7 @@ const localPath = new RegExp([
 ].join("|"), "giu");
 
 function displayPath(raw, cwd) {
-  if (!cwd || /^file:\/\//i.test(raw) || /[\0\r\n]/.test(raw)) return "[path]";
+  if (!cwd || /^file:\/\//i.test(raw) || /[\0\r\n]/.test(raw) || privateImages.test(raw)) return "[path]";
   const windows = windowsRoot.test(raw);
   const paths = windows ? path.win32 : path.posix;
   if (windows !== windowsRoot.test(cwd) || !paths.isAbsolute(cwd) ||
@@ -105,6 +107,7 @@ function redact(text, hidden = [], cwd) {
   }
   return text.split(/(https?:\/\/[^\s\x60"'<>\\，。；]+)/i).map((segment, i) => {
     if (i % 2) return segment;
+    // Also mask relative snapshot paths printed without a drive or root.
     return segment.replace(localPath, (raw, quote, at) => {
       if (quote) return quote + displayPath(raw.slice(1, -1), cwd) + quote;
       if (at && /[\w./\\-]/.test(segment[at - 1])) return "[path]";
@@ -114,7 +117,7 @@ function redact(text, hidden = [], cwd) {
         return displayPath(raw.slice(0, -1), cwd) + ")";
       }
       return displayPath(raw, cwd);
-    });
+    }).replace(/(?<![\w-])live-images[\\/][^\s\x60"'<>|]*/gi, "[path]");
   }).join("");
 }
 
@@ -647,7 +650,7 @@ export function createLiveTrace({ pluginDataDir = pluginData, jobId, mode, title
           if (names.size === 50) break;
           for (const name of [change.path, change.kind?.move_path, change.kind?.movePath]) {
             const rel = relativeFile(name, cwd);
-            if (rel && names.size < 50) names.add(clean(rel));
+            if (rel && !privateImages.test(rel) && names.size < 50) names.add(clean(rel));
           }
         }
         if (names.size) {
@@ -1087,7 +1090,8 @@ function exactTrace(pluginDataDir, jobId, conversationId, appDataDir) {
   return { row, trace };
 }
 
-export function readMonitorTrace({ pluginDataDir = pluginData, jobId, conversationId, appDataDir, progress, viewId, mount, action }) {
+export function readMonitorTrace({ pluginDataDir = pluginData, jobId, conversationId, appDataDir, progress,
+  viewId, mount, action, section, cwd }) {
   const match = exactTrace(pluginDataDir, jobId, conversationId, appDataDir);
   if (!match) return null;
   const { row, trace } = match;
@@ -1101,14 +1105,64 @@ export function readMonitorTrace({ pluginDataDir = pluginData, jobId, conversati
   const header = { thread_id: row.thread_id, monitor_id: monitorId, conversation_id: trace.conversation_id,
     status: row.status, phase: row.phase, mode: row.mode };
   if (mount) return { ...header, title: monitorTitle(trace), progress: progress ?? liveProgress(row, trace) };
-  if (action && action !== "snapshot" && action !== "image") return header;
+  if (action === "details") {
+    if (!active(row)) return header;
+    const details = monitorDetails(trace, section, progress ?? liveProgress(row, trace), pluginDataDir, cwd);
+    return { ...header, details };
+  }
+  const image = action === "image" || action === "image_preview";
+  if (action && action !== "snapshot" && !image) return header;
   entry.monitor ??= monitorSummary(trace);
-  if (action === "image") return { ...header, images: entry.monitor.images };
+  if (image) return { ...header, images: entry.monitor.images };
   return { ...header, ...entry.monitor, progress: progress ?? liveProgress(row, trace) };
 }
 
-const latestReport = events => events.findLast(e => (e.type === "agentMessage" || e.type === "exitedReviewMode") &&
+const latestReport = events => events.findLast(e => (e?.type === "agentMessage" || e?.type === "exitedReviewMode") &&
   typeof e.text === "string" && e.text.trim());
+
+// Project only the requested section from the already masked, retained trace.
+// No action accepts a command, a path or a caller-supplied working directory.
+function monitorDetails(trace, section, progress, root, cwd) {
+  const events = Array.isArray(trace.events) ? trace.events : [];
+  if (section === "summary") {
+    const latest = latestReport(events);
+    const saved = latest ? redact(prefix(latest.text, limits.agentMessage)) : "";
+    const text = prefix(saved, 4000);
+    return { section, text, truncated: !!latest?.truncated || text.length < saved.length };
+  }
+  if (section === "changes") {
+    const names = new Set();
+    for (const name of Array.isArray(trace.files) ? trace.files.slice(0, 50) : []) {
+      const rel = relativeFile(name);
+      if (rel && !privateImages.test(rel)) names.add(redact(rel));
+    }
+    const files = [...names].slice(0, 20).map(name => {
+      const uri = !/\[(?:redacted|path)\]/.test(name) && workspaceFileUri(root, cwd, name);
+      return uri ? { path: name, file_uri: uri } : { path: name };
+    });
+    return { section, edit_count: progress?.edit_count ?? 0, file_count: names.size, files };
+  }
+  if (section !== "commands" && section !== "failures") return;
+  const commands = [];
+  for (let i = events.length - 1; i >= 0 && commands.length < 5; i--) {
+    const e = events[i];
+    if (e?.type !== "commandExecution") continue;
+    const exit = Number.isSafeInteger(e.exit_code) ? e.exit_code : undefined;
+    const failed = e.status === "failed" || (exit != null && exit !== 0);
+    if (!failed && section === "failures") continue;
+    const status = failed ? "failed" : ["running", "completed", "cancelled", "interrupted", "declined"].includes(e.status) ?
+      e.status : "unknown";
+    const command = typeof e.text === "string" ? prefix(redact(e.text).replace(/\s+/g, " ").trim(), 400) : "";
+    const item = { status, command };
+    if (exit != null) item.exit_code = exit;
+    if (failed && typeof e.output === "string") {
+      const last = redact(e.output).trim().split(/[\r\n]+/).at(-1).trim();
+      if (last) item.output = prefix(last, 180);
+    }
+    commands.push(item);
+  }
+  return { section, commands, failed_count: progress?.failed_command_count ?? 0 };
+}
 
 // The card needs the end of the current message, even if a fence or link
 // began well before the visible window. The trace already masks private
@@ -1121,7 +1175,12 @@ function monitorReport(event) {
   const text = redact(saved);
   let previous = "", current = "", segment_id = 0, boundary = true;
   let fence, table = false, linkDepth = 0;
-  const tail = (value, limit) => Array.from(value).slice(-limit).join("").trimStart();
+  let clipped = false;
+  const tail = (value, limit) => {
+    const chars = Array.from(value);
+    if (chars.length > limit) clipped = true;
+    return chars.slice(-limit).join("").trimStart();
+  };
   function plainText(line) {
     // Strip targets (including a partially received or nested URL) without
     // discarding the label. Do not turn a literal privacy mask into "path".
@@ -1189,7 +1248,7 @@ function monitorReport(event) {
     current = tail(current ? current + " " + part : part, 240);
     if (lead?.[0].includes("#")) boundary = true;
   }
-  return { seq: event.seq, streaming, segment_id, previous, current, truncated };
+  return { seq: event.seq, streaming, segment_id, previous, current, truncated: truncated || clipped || segment_id > 2 };
 }
 
 // Keep the original short prose preview for older consumers and Live.
@@ -1229,7 +1288,10 @@ function monitorSummary(trace) {
     title: monitorTitle(trace),
     summary: active(trace) ? reportSummary(events) : "",
     report: active(trace) ? monitorReport(latestReport(events)) : undefined,
-    image_count: images.length, images: images.slice(-4),
+    updated_at: Number.isFinite(trace.updated_at) ? trace.updated_at : undefined,
+    file_count: Array.isArray(trace.files) ? Math.min(trace.files.length, 50) : 0,
+    image_count: images.length, images: images.slice(-20).map(({ seq, at, image_id, basename, available }) =>
+      ({ seq, at, image_id, basename, available })),
   };
 }
 

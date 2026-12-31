@@ -35,7 +35,10 @@ button {
   transition: background .15s, opacity .15s, color .15s;
 }
 button:hover { background: var(--hover); color: var(--fg) }
-button:focus-visible { outline: 1.5px solid var(--fg); outline-offset: 1px }
+button:focus-visible {
+  outline: 1.5px solid var(--color-ring-primary, color-mix(in srgb, var(--fg) 34%, transparent));
+  outline-offset: 1px;
+}
 button:disabled { cursor: default; opacity: .45 }
 .ellipsis { white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
 #notice, #message { color: var(--sub); font-size: 12px; padding: 5px 0 }
@@ -52,7 +55,7 @@ button:disabled { cursor: default; opacity: .45 }
 /* Reserve the header, phase and counters even before the host sends a receipt. */
 #card.active { min-height: 113px }
 .pending #phase { min-height: 1.55em }
-.pending #stats span { display: none }
+.pending #stats button { display: none }
 .pending #stats::before, .pending #model::before {
   content: ""; display: block; width: 78px; height: 7px; border-radius: 3px; background: var(--hover);
 }
@@ -74,6 +77,10 @@ header { gap: 9px; height: 42px; padding: 0 14px }
 #spinner { flex: none; width: 12px; height: 12px; border-radius: 50%; border: 1.5px solid var(--edge); border-top-color: var(--fg); animation: spin 1.15s linear infinite }
 @keyframes spin { to { transform: rotate(360deg) } }
 .wait #spinner { width: 6px; height: 6px; margin: 0 3px; border: 0; background: var(--warn); animation: none }
+@keyframes waitPulse {
+  0%, 100% { box-shadow: 0 0 0 1px color-mix(in srgb, var(--warn) 12%, transparent) }
+  50% { box-shadow: 0 0 0 4px color-mix(in srgb, var(--warn) 20%, transparent) }
+}
 #check { width: 14px; height: 14px; color: var(--color-text-success, var(--color-status-ok, light-dark(#15803d, #4ade80))); flex: none }
 .done #title { font-weight: 520 }
 #cancel { display: grid; place-items: center; width: 22px; height: 22px; padding: 0; opacity: .28 }
@@ -91,6 +98,7 @@ header { gap: 9px; height: 42px; padding: 0 14px }
 #phase { font-weight: 500 }
 #wait { font-variant-numeric: tabular-nums; flex: none }
 @media (prefers-reduced-motion: no-preference) and (forced-colors: none) {
+  .wait #spinner { animation: waitPulse 2.4s ease-in-out infinite }
   .shimmer {
     background: linear-gradient(100deg, var(--sub) 28%, var(--fg) 50%, var(--sub) 72%);
     background-size: 240% 100%; background-clip: text; color: transparent;
@@ -99,11 +107,20 @@ header { gap: 9px; height: 42px; padding: 0 14px }
 }
 @keyframes shimmer { from { background-position: 100% 0 } to { background-position: -100% 0 } }
 #summary {
-  margin-top: 10px; font-size: 12.5px; line-height: 1.6;
-  overflow-wrap: anywhere; overflow: hidden; max-height: 3lh;
+  display: block; position: relative; width: calc(100% + 12px); margin: 6px -6px 0; padding: 4px 6px;
+  color: var(--fg); font-size: 12.5px; line-height: 1.6; text-align: start; white-space: normal;
+  overflow-wrap: anywhere; border-radius: 7px;
 }
-#summary.streaming { height: 3lh }
-#reportLines > div { display: flex; flex-direction: column; justify-content: flex-end; overflow: hidden }
+#summary:disabled, #stats button:disabled, #extra:disabled { background: none; opacity: 1 }
+#summary:not(:disabled) { padding-right: 24px }
+#summary:not(:disabled)::after {
+  content: ""; position: absolute; top: 50%; right: 11px; width: 5px; height: 5px; color: var(--muted);
+  border: solid currentColor; border-width: 0 1px 1px 0; transform: translateY(-75%) rotate(45deg);
+}
+#summary[aria-expanded="true"]::after { transform: translateY(-25%) rotate(225deg) }
+#reportLines { display: block; overflow: hidden; max-height: 3lh }
+#summary.streaming #reportLines { height: 3lh }
+#reportLines > span { display: flex; flex-direction: column; justify-content: flex-end; overflow: hidden }
 #reportLines span { flex: none }
 #priorLine { max-height: 1lh; color: color-mix(in srgb, var(--fg) 58%, transparent) }
 #currentLine { max-height: 3lh }
@@ -111,28 +128,93 @@ header { gap: 9px; height: 42px; padding: 0 14px }
 #announcement { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%) }
 #media, #strip { gap: 7px }
 #media { margin-top: 11px }
-.thumb, #photo {
+#summary:not([hidden])[aria-expanded="false"] ~ #media { margin-top: 7px }
+.thumb {
   border-radius: 7px; box-shadow: var(--contact);
   transition: transform .16s ease-out, box-shadow .16s;
 }
 .thumb { position: relative; padding: 0; width: 72px; aspect-ratio: 18 / 11; overflow: hidden; background: var(--hover) }
 .thumb img { width: 100%; height: 100%; display: block; object-fit: cover }
 .thumb::after { content: ""; position: absolute; inset: 0; border-radius: inherit; box-shadow: inset 0 0 0 1px var(--edge); pointer-events: none }
-button.thumb:hover, #photo:hover { transform: translateY(-1px); box-shadow: var(--elevation) }
+button.thumb:hover { transform: translateY(-1px); box-shadow: var(--elevation) }
 .thumb[aria-expanded="true"] { outline: 1px solid var(--sub); outline-offset: 1px }
-#preview { margin-top: 10px; animation: reveal .24s ease-out }
-@keyframes reveal { from { opacity: 0; transform: translateY(4px) } to { opacity: 1; transform: translateY(0) } }
-#photo {
-  display: block; max-width: 100%; max-height: 300px; margin: 0 auto; object-fit: contain;
-  outline: 1px solid var(--edge); outline-offset: -1px;
+#extra { padding-inline: 4px }
+#extra:not(:disabled):hover, #extra[aria-expanded="true"] { color: var(--fg); background: var(--hover) }
+#preview, #drawer, #fullSummary {
+  margin-top: 9px; border-radius: 9px; border: 1px solid var(--line);
+  box-shadow: var(--contact); overflow: hidden; animation: reveal .18s ease-out;
 }
-.preview-head, footer { justify-content: space-between; gap: 10px }
-.preview-head { margin-top: 4px }
-#closePhoto { flex: none }
+@keyframes reveal { from { opacity: 0; transform: translateY(4px) } to { opacity: 1; transform: translateY(0) } }
+#photoStage, #detailRows, #fullSummary {
+  overflow: auto; overscroll-behavior: contain; scrollbar-width: thin;
+  scrollbar-color: var(--edge) transparent;
+}
+#photoStage {
+  --stage: 520px; max-height: var(--stage); background: var(--hover);
+  scroll-behavior: smooth;
+}
+#photo { display: block; width: 100%; height: auto; max-height: var(--stage); object-fit: contain; margin-inline: auto; cursor: zoom-in }
+#photoStage.portrait #photo, #photoStage.actual #photo { max-height: none }
+#photoStage.actual #photo { width: auto; max-width: none; cursor: zoom-out }
+.preview-head, .drawer-head, footer { justify-content: space-between; gap: 10px }
+.preview-head, .drawer-head {
+  padding: 5px 6px 5px 11px; border-bottom: 1px solid var(--line); font-size: 11.5px;
+  background: color-mix(in srgb, var(--fg) 2%, transparent);
+}
+.photo-info, .photo-controls, #pages, .drawer-head, #filters, .detail-row {
+  display: flex; align-items: center; gap: 5px;
+}
+.photo-info { flex: 1; gap: 8px }
+#filename, #drawerTitle, #summaryLabel { font-weight: 520; color: var(--sub) }
+#resolution, #photoNote, .photo-controls, #pages, #filters, .file-button, .close { flex: none }
+#resolution { font-variant-numeric: tabular-nums }
+#resolution:empty { display: none }
+#position { font-family: var(--mono); font-size: 11px }
+#pages { gap: 2px }
+.close, .file-button { font-size: 15px; width: 24px; line-height: 18px; padding-inline: 0 }
+.file-button { font-size: 14px }
+.no-file-view .file-button { display: none }
+#preview:has(#photo[hidden]) .preview-head { border-bottom: 0 }
+#retryPhoto { margin-left: 5px; padding-block: 0; color: var(--sub); font-weight: 520; background: var(--hover) }
+#retryPhoto:hover { color: var(--fg) }
 footer { margin-top: 10px; padding-top: 8px; border-top: 1px solid var(--color-border-tertiary, var(--hover)) }
-#stats { gap: 5px }
-#stats span + span::before { content: "·"; margin-right: 5px; color: var(--muted) }
-#failures { color: var(--warn) }
+#summary:not([hidden])[aria-expanded="false"] ~ #media[hidden] ~ footer { margin-top: 6px }
+#stats { flex: none; gap: 13px }
+#stats button { padding: 0; color: inherit; position: relative; text-overflow: ellipsis }
+#stats button + button::before { content: "·"; position: absolute; left: -8px; color: var(--muted) }
+#stats button:not(:disabled):is(:hover, [aria-expanded="true"]) {
+  color: var(--fg); background: var(--hover); box-shadow: 0 0 0 3px var(--hover);
+}
+#stats #failures { color: var(--warn) }
+#drawer { display: flex; flex-direction: column; max-height: 220px }
+.drawer-head { flex: none }
+#drawerTitle { flex: 1 }
+#filters { gap: 2px }
+#filters button[aria-pressed="true"] { background: var(--hover); color: var(--fg); font-weight: 550 }
+#detailRows { font-size: 12px }
+.detail-row { margin-inline: 11px; gap: 8px; min-height: 33px; padding-block: 4px }
+.detail-row + .detail-row { border-top: 1px solid var(--line) }
+.detail-body { flex: 1; font: 11.5px/1.6 var(--mono) }
+.detail-body > span { display: block }
+.detail-dot { flex: none; width: 6px; height: 6px; border-radius: 50%; background: var(--muted) }
+.completed .detail-dot { background: var(--color-text-success, var(--color-status-ok, light-dark(#15803d, #4ade80))) }
+.running .detail-dot { background: var(--fg) }
+.failed .detail-dot { background: var(--warn) }
+.exit-code, .detail-hint { color: var(--muted); font-size: 11px; font-variant-numeric: tabular-nums }
+.exit-code { flex: none }
+.failed .exit-code, .detail-output { color: var(--warn) }
+.detail-hint { margin: 7px 11px }
+#fullSummary {
+  margin-top: 5px; max-height: 250px; padding: 9px 11px; font-size: 12.5px; line-height: 1.7;
+  white-space: pre-wrap; overflow-wrap: anywhere; user-select: text;
+}
+#photoStage:focus-visible, #detailRows:focus-visible, #fullSummary:focus-visible { outline: 1px solid var(--edge); outline-offset: -1px }
+@media (max-width: 600px) {
+  .preview-head { flex-wrap: wrap; gap: 3px; padding: 7px 7px 4px }
+  .photo-info, .photo-controls { flex-basis: 100%; justify-content: space-between }
+  .photo-info { padding-inline: 4px }
+  #pages { margin-right: auto }
+}
 @media (max-width: 450px) {
   header { gap: 6px; padding-inline: 10px }
   #body { padding-inline: 10px }
@@ -141,6 +223,9 @@ footer { margin-top: 10px; padding-top: 8px; border-top: 1px solid var(--color-b
   #openLabel { display: none }
   #open { font-size: 15px; padding-inline: 3px }
   #archive, #stats, #fraction, #elapsed { font-size: 11px }
+  #photoStage { --stage: 360px }
+  #prevLabel, #nextLabel { display: none }
+  #pages button { font-size: 18px; line-height: 18px; width: 24px; padding-inline: 0 }
 }
 @media (max-width: 320px) {
   header { gap: 5px }
@@ -148,12 +233,15 @@ footer { margin-top: 10px; padding-top: 8px; border-top: 1px solid var(--color-b
   #confirm { gap: 2px; font-size: 11px }
   #confirm button { padding-inline: 4px }
   #plan { gap: 7px; font-size: 11.5px }
-  #stats { gap: 3px; font-size: 10.5px }
-  #stats span + span::before { margin-right: 3px }
+  #stats { gap: 10px; font-size: 10.5px }
+  #stats button + button::before { left: -6px }
+  .photo-controls, .drawer-head { gap: 1px }
+  #pages button { width: 20px }
+  .preview-head, .drawer-head { font-size: 10.5px }
   #archive { font-size: 10.5px }
 }
 @media (prefers-reduced-motion: reduce) {
-  *, *::before, *::after { animation: none !important; transition: none !important }
+  *, *::before, *::after { animation: none !important; transition: none !important; scroll-behavior: auto !important }
 }
 </style>
 </head>
@@ -180,22 +268,51 @@ footer { margin-top: 10px; padding-top: 8px; border-top: 1px solid var(--color-b
         <span id="segments" aria-hidden="true" hidden></span>
         <span id="phase" class="ellipsis" dir="auto"></span><span id="wait" hidden></span>
       </div>
-      <div id="summary" hidden>
-        <div id="reportLines">
-          <div id="priorLine" hidden><span id="previousReport" dir="auto"></span></div>
-          <div id="currentLine"><span id="currentReport" dir="auto"></span></div>
-        </div>
-      </div>
+      <button id="summary" aria-expanded="false" aria-controls="fullSummary" disabled hidden>
+        <span id="reportLines">
+          <span id="priorLine" hidden><span id="previousReport" dir="auto"></span></span>
+          <span id="currentLine"><span id="currentReport" dir="auto"></span></span>
+        </span>
+        <span id="summaryLabel" hidden></span>
+      </button>
+      <div id="fullSummary" tabindex="0" role="region" aria-labelledby="summaryLabel" dir="auto" hidden></div>
       <span id="announcement" aria-live="polite" aria-atomic="true"></span>
-      <div id="media" hidden><div id="strip"></div><span id="extra" hidden></span></div>
+      <div id="media" hidden><div id="strip"></div><button id="extra" aria-controls="preview" aria-expanded="false" hidden></button></div>
       <div id="preview" hidden>
-        <img id="photo" alt="">
-        <div class="preview-head"><span id="filename" class="ellipsis" dir="auto"></span><button id="closePhoto"></button></div>
+        <div class="preview-head">
+          <div class="photo-info">
+            <span id="filename" class="ellipsis" dir="auto"></span><span id="resolution"></span>
+            <span id="photoNote" role="status" hidden><span id="photoMessage"></span><button id="retryPhoto" hidden></button></span>
+          </div>
+          <div class="photo-controls">
+            <div id="pages">
+              <button id="prevPhoto">‹<span id="prevLabel"></span></button>
+              <span id="position" aria-live="polite"></span>
+              <button id="nextPhoto"><span id="nextLabel"></span>›</button>
+            </div>
+            <button id="zoomPhoto" aria-pressed="false"></button>
+            <button id="openPhoto" class="file-button" hidden>↗</button>
+            <button id="closePhoto" class="close">×</button>
+          </div>
+        </div>
+        <div id="photoStage" tabindex="0" role="region" aria-labelledby="filename"><img id="photo" alt="" hidden></div>
       </div>
       <footer>
-        <div id="stats"><span id="commands"></span><span id="changes"></span><span id="failures" hidden></span></div>
+        <div id="stats">
+          <button id="commands" aria-controls="drawer" aria-expanded="false" disabled></button>
+          <button id="changes" aria-controls="drawer" aria-expanded="false" disabled></button>
+          <button id="failures" aria-controls="drawer" aria-expanded="false" disabled hidden></button>
+        </div>
         <span id="model" class="ellipsis"></span>
       </footer>
+      <div id="drawer" hidden>
+        <div class="drawer-head">
+          <span id="drawerTitle" class="ellipsis"></span>
+          <div id="filters" hidden><button id="allCommands"></button><button id="onlyFailures"></button></div>
+          <button id="closeDrawer" class="close">×</button>
+        </div>
+        <div id="detailRows" tabindex="0" role="region" aria-labelledby="drawerTitle"></div>
+      </div>
     </div>
     <div id="message" role="status" hidden></div>
   </article>
@@ -215,8 +332,17 @@ const labels = {
   reworking: ["Revising changes", "修正改动"], verifying: ["Verifying results", "验证结果"], finalizing: ["Finalizing", "正在收尾"],
   waiting_command: ["Waiting for command", "等待命令返回"], waiting_input: ["Waiting for an answer in the main chat", "等待在主对话中确认问题"],
   elapsed: ["Elapsed", "已用时间"], waited: ["No output for", "无新输出"],
-  command: ["command", "项命令"], change: ["edit", "项改动"], image: ["image", "张图"], failedCount: ["failed", "失败"],
+  command: ["command", "项命令"], change: ["edit", "项改动"], image: ["image", "张图"], failedCount: ["failed", "项失败"],
   preview: ["Preview image", "预览图片"], closePhoto: ["Close preview", "关闭预览"], open: ["Open in Codex", "在 Codex 中打开"],
+  earlier: ["Browse earlier images", "查看较早的图片"], previous: ["Previous", "上一张"], next: ["Next", "下一张"],
+  original: ["Original", "原图"], actual: ["Actual size", "实际大小"], fit: ["Fit", "适配"],
+  openFile: ["Open file", "打开文件"], loadingPhoto: ["Loading preview…", "正在加载高清图…"],
+  retry: ["Retry", "重试"], busyPhoto: ["Preview delayed", "高清图暂未就绪"], noPhoto: ["Preview unavailable", "暂时无法预览"],
+  latest: ["Latest update", "最新进展"], expand: ["Read full update", "展开最新进展"], close: ["Collapse", "收起"],
+  recent: ["Recent commands", "最近的命令"], all: ["All", "全部"], errors: ["Failed", "失败"],
+  edits: ["edit", "次改动"], file: ["file", "个文件"], exit: ["Exit", "退出码"],
+  declined: ["Declined", "已拒绝"], unknown: ["Unknown", "未知"], empty: ["No records available", "暂无记录"],
+  reading: ["Loading…", "正在读取…"], noDetails: ["Details unavailable", "暂时无法读取明细"],
   stop: ["Stop task", "停止任务"], question: ["Stop task?", "停止此任务？"], yes: ["Stop", "停止"], keep: ["Keep", "继续"],
   confirmation_required: ["Confirm again to stop.", "请重新确认停止任务。"],
   open_failed: ["Unable to open this thread in Codex.", "暂时无法在 Codex 中打开此线程。"],
@@ -260,8 +386,18 @@ let sequence = 0, connected = false, closed = false, lastHeight = 0;
 function send(message) { window.parent.postMessage({ jsonrpc: "2.0", ...message }, "*"); }
 function pump() {
   while (!closed && queue.length && pending.size < 2) {
-    const next = queue.shift();
-    if (next.passive && (!visible() || (next.passive === "image" && $("body").hidden))) {
+    // A slow native decoder must not occupy both polling slots. A requested
+    // preview can still overtake speculative thumbnails.
+    const inFlight = [...pending.values()].map(item => item.passive);
+    const index = queue.findIndex(item =>
+      item.passive === "image" ? !inFlight.includes("image") && !inFlight.includes("image_preview") :
+      item.passive !== "image_preview" || !inFlight.includes("image_preview"));
+    if (index < 0) return;
+    const [next] = queue.splice(index, 1);
+    const args = next.params?.arguments;
+    if (next.passive && (!visible() || (next.passive !== "snapshot" && $("body").hidden) ||
+        (next.passive === "image_preview" && preview?.id !== args.image_id) ||
+        (next.passive === "details" && drawer?.section !== args.section))) {
       next.reject();
       continue;
     }
@@ -287,7 +423,7 @@ function request(method, params, passive = false) {
 async function call(action, args = {}) {
   const response = await request("tools/call", {
     name: "codex_app_monitor_action", arguments: { job_id: jobId, view_id: viewId, action, ...args },
-  }, action === "snapshot" || action === "image" ? action : false);
+  }, ["snapshot", "image", "image_preview", "details"].includes(action) ? action : false);
   if (!response?.structuredContent || response.isError) throw new Error();
   if (response.structuredContent.status === "expired") expire();
   return response.structuredContent;
@@ -369,9 +505,10 @@ async function refresh() {
     state = next.status === "expired" ? { status: "expired" } : next;
     if (!active()) {
       feedback = "";
-      closePreview();
+      closePanels();
     }
     render();
+    if (drawer && drawer.section !== "summary") void readDetails(drawer);
     resume = false;
   } catch {
     if (!connected) return;
@@ -387,6 +524,15 @@ async function refresh() {
 // Only the two paragraphs of one message may share the viewport. A later
 // snapshot replaces the pending target of an exit, never queues another one.
 let displayed, wanted, animation, movement, leaving = false, resume = false;
+function summaryControl() {
+  const box = $("summary"), reading = drawer?.section === "summary";
+  const clipped = (line, span) => $(span).scrollHeight > $(line).clientHeight + 1;
+  const expandable = reading || (displayed && (displayed.truncated || displayed.segment_id > 2 ||
+    clipped("currentLine", "currentReport") || (displayed.previous && clipped("priorLine", "previousReport"))));
+  box.disabled = !expandable;
+  box.title = reading ? tr("close") : expandable ? tr("expand") : "";
+  box.setAttribute("aria-expanded", String(reading));
+}
 function paintReport(next, push = false) {
   const same = next && displayed && next.seq != null && displayed.seq === next.seq;
   const changedSegment = same && displayed.segment_id !== next.segment_id;
@@ -408,13 +554,15 @@ function paintReport(next, push = false) {
     ], { duration: 220, easing: "cubic-bezier(.2,.7,.2,1)" });
   }
   displayed = next;
+  summaryControl();
 }
 function report(data, fallback = "") {
   const el = $("summary");
   const valid = Number.isSafeInteger(data?.seq) && Number.isSafeInteger(data.segment_id) &&
     typeof data.current === "string" && typeof data.previous === "string";
-  const next = valid ? (data.current ? data : null) : fallback ? { current: fallback } : null;
+  const next = valid ? (data.current ? data : null) : fallback ? { current: fallback, truncated: fallback.endsWith("…") } : null;
   wanted = next;
+  if (drawer?.section === "summary") return;
   if (!next || resume || !visible() || !el.animate || window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) {
     animation?.cancel();
     leaving = false;
@@ -449,58 +597,225 @@ function report(data, fallback = "") {
   };
 }
 
-// Image bytes are never passed through the public tool or requested by path.
+// Images and files are requested only by job-scoped ID or section. The host
+// opens a file only after a fresh check, even when its pixels were cached.
 const cache = new Map();
-let preview, stripKey = "";
-function closePreview() {
-  preview?.button?.setAttribute("aria-expanded", "false");
-  preview = null;
-  $("preview").hidden = true;
-  $("photo").removeAttribute("src");
+let pictures = [], earlier, preview, opener, drawer, stripKey = "", actual = false, fileView = true;
+function label(button, value) {
+  button.title = value;
+  button.setAttribute("aria-label", value);
 }
-function previewImage(entry) {
-  if (preview === entry) closePreview();
-  else {
-    disarm();
-    controls();
-    preview = entry;
-    $("photo").src = entry.uri;
-    $("photo").alt = entry.name;
-    text("filename", entry.name);
-    $("preview").hidden = false;
+function canOpen(uri) {
+  return fileView && typeof uri === "string" && /^file:\/\/\/(?![\\/])/i.test(uri) && !/\/live-images\//i.test(uri);
+}
+async function openFile(button, verify) {
+  if (!fileView || button.disabled || button.hidden || !active()) return;
+  // The preview toolbar is shared by all pages. A late check belongs to
+  // the original image or drawer, even if the button is still in the DOM.
+  const target = preview || drawer;
+  const current = () => !closed && active() && (preview || drawer) === target;
+  button.disabled = true;
+  try {
+    const uri = await verify();
+    if (!current()) return;
+    if (!canOpen(uri)) { button.hidden = true; return; }
+    const response = await request("com.google.antigravity/toggle-aux-pane", { tabType: "fileView", uri });
+    if (response?.isError) throw { code: -32601 };
+  } catch (error) {
+    if (error?.code === -32601) {
+      fileView = false;
+      $("root").classList.toggle("no-file-view", true);
+    }
+    if (current()) button.hidden = true;
+  } finally {
+    button.disabled = false;
   }
-  for (const item of cache.values()) item.button?.setAttribute("aria-expanded", String(item === preview));
+}
+
+function closePanels({ restore = false, switching = false } = {}) {
+  const target = opener;
+  opener = null;
+  if (preview) {
+    preview.button?.setAttribute("aria-expanded", "false");
+    $("extra").setAttribute("aria-expanded", "false");
+    preview = null;
+    $("preview").hidden = true;
+    $("photo").removeAttribute("src");
+    $("photo").hidden = true;
+  }
+  if (drawer) {
+    const { section } = drawer;
+    drawer = null;
+    $(section).setAttribute("aria-expanded", "false");
+    if (section === "summary") {
+      $("fullSummary").hidden = $("summaryLabel").hidden = true;
+      text("fullSummary", "");
+      $("reportLines").hidden = false;
+      paintReport(wanted);
+    } else {
+      $("drawer").hidden = true;
+      $("detailRows").replaceChildren();
+    }
+  }
+  if (restore) target?.focus({ preventScroll: true });
+  if (!switching) resize();
+}
+
+const imageData = uri => typeof uri === "string" && /^data:image\/(?:png|jpeg|webp|gif|bmp);base64,/.test(uri);
+function previewControls() {
+  if (!preview) return;
+  const index = pictures.indexOf(preview);
+  text("filename", preview.name);
+  $("filename").title = preview.name;
+  $("pages").hidden = pictures.length < 2;
+  $("prevPhoto").disabled = index <= 0;
+  $("nextPhoto").disabled = index >= pictures.length - 1;
+  text("prevLabel", " " + tr("previous"));
+  text("nextLabel", tr("next") + " ");
+  label($("prevPhoto"), tr("previous"));
+  label($("nextPhoto"), tr("next"));
+  text("position", (index + 1) + " / " + pictures.length);
+  label($("closePhoto"), tr("closePhoto"));
+  label($("openPhoto"), tr("openFile"));
+  $("openPhoto").hidden = !canOpen(preview.fileUri);
+  $("zoomPhoto").disabled = $("photo").hidden;
+  $("zoomPhoto").setAttribute("aria-pressed", String(actual));
+  text("zoomPhoto", tr(actual ? "fit" : "actual"));
+  const dimensions = preview.size || "";
+  text("resolution", preview.original && dimensions ? tr("original") + " · " + dimensions : dimensions);
+  $("photoNote").hidden = !!preview.hd;
+  text("photoMessage", tr(preview.problem || "loadingPhoto"));
+  text("retryPhoto", tr("retry"));
+  $("retryPhoto").hidden = preview.problem !== "busyPhoto";
+  for (const item of pictures) item.button?.setAttribute("aria-expanded", String(preview === item));
+  $("extra").setAttribute("aria-expanded", String(!pictures.slice(-4).includes(preview) || !preview.button));
+}
+function fitPhoto() {
+  const photo = $("photo");
+  if (!preview || photo.hidden || !photo.naturalWidth) return;
+  $("photoStage").classList.toggle("portrait", photo.naturalHeight > photo.naturalWidth * 1.25);
+  if (preview.hd && photo.src === preview.hd) {
+    preview.size = photo.naturalWidth + "×" + photo.naturalHeight;
+    previewControls();
+  }
   resize();
 }
-$("closePhoto").onclick = () => {
+$("photo").onload = fitPhoto;
+function displayPhoto(entry) {
+  const photo = $("photo"), uri = entry.hd || entry.uri;
+  photo.alt = entry.name;
+  photo.hidden = !uri;
+  if (uri) {
+    if (photo.src !== uri) photo.src = uri;
+    if (photo.complete) fitPhoto();
+  } else photo.removeAttribute("src");
+  previewControls();
+  resize();
+}
+async function loadPreview(entry) {
+  if (entry.loadingHD || entry.hd) return;
+  entry.loadingHD = true;
+  entry.problem = "";
+  previewControls();
+  try {
+    const data = await call("image_preview", { image_id: entry.id });
+    if (closed || cache.get(entry.id) !== entry) return;
+    if (data.status === "ok" && imageData(data.data_uri)) {
+      // Keep the current thumbnail painted until the replacement has decoded.
+      const decoded = document.createElement("img");
+      decoded.src = data.data_uri;
+      await decoded.decode?.();
+      if (closed || cache.get(entry.id) !== entry) return;
+      entry.hd = data.data_uri;
+      entry.original = data.original === true;
+      entry.fileUri = data.file_uri;
+    } else entry.problem = data.status === "retry_later" ? "busyPhoto" : "noPhoto";
+  } catch {
+    entry.problem = "busyPhoto";
+  } finally {
+    entry.loadingHD = false;
+    if (!closed && preview === entry) displayPhoto(entry);
+  }
+}
+function selectPhoto(entry) {
+  if (!entry) return;
+  preview = entry;
+  actual = false;
+  const stage = $("photoStage");
+  stage.classList.toggle("actual", false);
+  stage.classList.toggle("portrait", false);
+  stage.scrollTo?.({ left: 0, top: 0, behavior: "instant" });
+  $("preview").hidden = false;
+  displayPhoto(entry);
+  void loadPreview(entry);
+}
+function previewImage(entry, button) {
+  const toggle = preview === entry;
+  closePanels({ switching: !toggle });
+  if (toggle) return;
+  disarm();
+  controls();
+  opener = button;
+  selectPhoto(entry);
+}
+function turnPage(direction) {
+  if (preview) selectPhoto(pictures[pictures.indexOf(preview) + direction]);
+}
+function zoom(event) {
+  if (!preview || $("photo").hidden) return;
+  const stage = $("photoStage");
+  const center = (offset, viewport, size) => size ? (offset + viewport / 2) / size : .5;
+  const x = event ? event.offsetX / $("photo").clientWidth : center(stage.scrollLeft, stage.clientWidth, stage.scrollWidth);
+  const y = event ? event.offsetY / $("photo").clientHeight : center(stage.scrollTop, stage.clientHeight, stage.scrollHeight);
+  actual = !actual;
+  stage.classList.toggle("actual", actual);
+  stage.scrollTo?.({ left: x * stage.scrollWidth - stage.clientWidth / 2,
+    top: y * stage.scrollHeight - stage.clientHeight / 2, behavior: "instant" });
+  previewControls();
+  resize();
+}
+$("photo").onclick = zoom;
+$("zoomPhoto").onclick = () => zoom();
+$("prevPhoto").onclick = () => turnPage(-1);
+$("nextPhoto").onclick = () => turnPage(1);
+$("retryPhoto").onclick = () => { if (preview) void loadPreview(preview); };
+$("closePhoto").onclick = () => closePanels({ restore: true });
+$("extra").onclick = () => { if (earlier) previewImage(earlier, $("extra")); };
+$("openPhoto").onclick = () => {
   const entry = preview;
-  if (entry) { previewImage(entry); entry.button.focus(); }
+  if (!entry) return;
+  void openFile($("openPhoto"), async () => {
+    const data = await call("image_preview", { image_id: entry.id });
+    entry.fileUri = data.status === "ok" ? data.file_uri : undefined;
+    return entry.fileUri;
+  });
 };
+
 async function loadImage(id, entry) {
   entry.loading = true;
   try {
     const data = await call("image", { image_id: id });
     if (closed || cache.get(id) !== entry) return;
-    if (typeof data.data_uri === "string" && /^data:image\/(?:png|jpeg|webp|gif|bmp);base64,/.test(data.data_uri)) {
+    if (imageData(data.data_uri)) {
       entry.uri = data.data_uri;
       const btn = document.createElement("button"), img = document.createElement("img");
       entry.button = btn;
       btn.className = "thumb";
       btn.setAttribute("aria-expanded", "false");
       btn.setAttribute("aria-controls", "preview");
-      btn.onclick = () => previewImage(entry);
+      btn.onclick = () => previewImage(entry, btn);
       img.alt = entry.name;
       img.onerror = () => {
         if (cache.get(id) !== entry) return;
-        if (preview === entry) closePreview();
         entry.button = entry.uri = null;
         entry.missing = true;
+        if (preview === entry) displayPhoto(entry);
         gallery();
       };
       btn.append(img);
       img.src = entry.uri;
+      if (preview === entry && !entry.hd) displayPhoto(entry);
     } else if (data.status === "retry_later" && !entry.retryAt) {
-      // Reuse the next visible poll. Never retry a revoked or unsupported file.
       entry.retryAt = Date.now() + 2000;
     } else entry.missing = true;
   } catch { entry.missing = visible() && !$("body").hidden; }
@@ -510,24 +825,29 @@ async function loadImage(id, entry) {
   }
 }
 function gallery() {
-  const events = active() ? (state.images || []).slice(-4) : [];
-  const recent = new Map(events.map(e => [e.image_id, e]));
-  for (const [id, entry] of cache) {
-    if (!recent.get(id)?.available) {
-      if (preview === entry) closePreview();
-      cache.delete(id);
-    }
+  const events = active() ? (state.images || []).slice(-20) : [];
+  const recent = new Map();
+  for (const e of events) {
+    recent.delete(e.image_id);
+    if (e.available) recent.set(e.image_id, e);
   }
-  // Reserve each verified image's position on the first snapshot so arriving
-  // thumbnails don't repeatedly resize the host or move adjacent buttons.
-  const tiles = [];
+  for (const [id, entry] of cache) {
+    if (recent.has(id)) continue;
+    if (preview === entry) closePanels();
+    cache.delete(id);
+  }
+  pictures = [];
   for (const [id, event] of recent) {
-    if (!event.available) continue;
-    let entry = cache.get(id);
-    if (!entry) cache.set(id, entry = { name: event.basename });
+    if (!cache.has(id)) cache.set(id, { id, name: event.basename });
+    pictures.push(cache.get(id));
+  }
+  // Only the four visible tiles start background requests. Older entries
+  // have metadata only until someone actually turns to that page.
+  const tiles = [];
+  for (const entry of pictures.slice(-4)) {
+    const id = entry.id;
     if (entry.button) {
-      entry.button.title = tr("preview") + " · " + entry.name;
-      entry.button.setAttribute("aria-label", entry.button.title);
+      label(entry.button, tr("preview") + " · " + entry.name);
       tiles.push([id, entry.button]);
     } else if (!entry.missing) {
       if (!entry.loading && visible() && (!entry.retryAt || entry.retryAt <= Date.now())) void loadImage(id, entry);
@@ -547,19 +867,140 @@ function gallery() {
     stripKey = key;
   }
   $("strip").hidden = !tiles.length;
-  text("closePhoto", tr("closePhoto"));
   const more = active() ? (state.image_count || 0) - tiles.length : 0;
   showText("extra", more > 0 ? "+" + more : "");
+  earlier = pictures.at(-5) || pictures.find(entry => !entry.button && !entry.placeholder?.isConnected);
+  $("extra").disabled = !earlier;
+  label($("extra"), tr("earlier") + " · +" + Math.max(0, more));
   $("media").hidden = !(tiles.length || more > 0);
+  previewControls();
   resize();
 }
+
+function node(tag, value, cls) {
+  const el = document.createElement(tag);
+  if (cls) el.className = cls;
+  if (value != null) el.textContent = value;
+  return el;
+}
+function commandRow(item) {
+  const row = node("div", null, "detail-row " + item.status);
+  const dot = node("span", null, "detail-dot");
+  dot.setAttribute("role", "img");
+  label(dot, tr(item.status));
+  const body = node("div", null, "detail-body");
+  const command = node("span", item.command || "—", "ellipsis");
+  command.title = item.command;
+  body.append(command);
+  if (item.output) {
+    const output = node("span", item.output, "detail-output ellipsis");
+    output.title = item.output;
+    body.append(output);
+  }
+  row.append(dot, body);
+  if (item.exit_code != null) row.append(node("span", tr("exit") + " " + item.exit_code, "exit-code"));
+  else row.append(node("span", tr(item.status), "exit-code"));
+  return row;
+}
+function fileRow(item) {
+  const row = node("div", null, "detail-row");
+  const path = node("span", item.path, "detail-body ellipsis");
+  path.title = item.path;
+  row.append(path);
+  if (canOpen(item.file_uri)) {
+    const open = node("button", "↗", "file-button");
+    label(open, tr("openFile") + " · " + item.path);
+    open.onclick = () => openFile(open, async () => {
+      const data = await call("details", { section: "changes" });
+      if (data.status === "ok") return data.files?.find(file => file.path === item.path)?.file_uri;
+    });
+    row.append(open);
+  }
+  return row;
+}
+function renderDetails(panel) {
+  const { section, data, error } = panel;
+  if (section === "summary") {
+    text("summaryLabel", tr("latest"));
+    text("fullSummary", data ? (data.text || tr("empty")) + (data.truncated ? "…" : "") : tr(error ? "noDetails" : "reading"));
+    summaryControl();
+  } else {
+    const changes = section === "changes";
+    const edits = data?.edit_count ?? state.progress?.edit_count ?? 0, files = data?.file_count ?? state.file_count ?? 0;
+    const fileLabel = (edits === files ? "" : count(edits, "edits") + " · ") + count(files, "file");
+    text("drawerTitle", changes ? fileLabel : tr("recent"));
+    $("filters").hidden = changes || !(data?.failed_count || state.progress?.failed_command_count);
+    text("allCommands", tr("all"));
+    text("onlyFailures", tr("errors"));
+    $("allCommands").setAttribute("aria-pressed", String(section === "commands"));
+    $("onlyFailures").setAttribute("aria-pressed", String(section === "failures"));
+    label($("closeDrawer"), tr("close"));
+    const rows = !data ? [] : changes ? data.files.map(fileRow) : data.commands.map(commandRow);
+    if (data && changes && files > rows.length) rows.push(node("div", "+" + (files - rows.length), "detail-hint"));
+    if (!rows.length) rows.push(node("div", tr(data ? "empty" : error ? "noDetails" : "reading"), "detail-hint"));
+    $("detailRows").replaceChildren(...rows);
+  }
+  resize();
+}
+function readingDetails() {
+  return $("detailRows").scrollTop > 0 || $("detailRows").contains?.(document.activeElement) ||
+    window.getSelection?.()?.isCollapsed === false;
+}
+async function readDetails(panel) {
+  if (panel.loading || !active() || !visible()) return;
+  const p = state.progress || {};
+  const revision = [state.updated_at, p.command_count, p.failed_command_count, p.edit_count, state.file_count].join("/");
+  if (panel.data && (panel.revision === revision || readingDetails())) return;
+  panel.loading = true;
+  try {
+    const data = await call("details", { section: panel.section });
+    if (closed || drawer !== panel || (panel.data && readingDetails())) return;
+    if (data.status !== "ok" || data.section !== panel.section) throw new Error();
+    panel.revision = revision;
+    if (panel.data && JSON.stringify(panel.data) === JSON.stringify(data)) return;
+    panel.data = data;
+  } catch {
+    if (closed || drawer !== panel || panel.data) return;
+    panel.error = true;
+  } finally { panel.loading = false; }
+  renderDetails(panel);
+}
+function toggleDetails(section, control = $(section)) {
+  const toggle = drawer?.section === section;
+  closePanels({ switching: !toggle });
+  if (toggle || !active()) return;
+  disarm();
+  controls();
+  opener = control;
+  drawer = { section };
+  $(section).setAttribute("aria-expanded", "true");
+  if (section === "summary") {
+    animation?.cancel();
+    movement?.cancel();
+    leaving = false;
+    $("reportLines").hidden = true;
+    $("summaryLabel").hidden = $("fullSummary").hidden = false;
+    $("fullSummary").scrollTop = 0;
+  } else {
+    $("drawer").hidden = false;
+    $("detailRows").scrollTop = 0;
+  }
+  renderDetails(drawer);
+  void readDetails(drawer);
+}
+for (const section of ["commands", "changes", "failures", "summary"]) {
+  $(section).onclick = () => toggleDetails(section);
+}
+$("allCommands").onclick = () => { if (drawer?.section === "failures") toggleDetails("commands", opener); };
+$("onlyFailures").onclick = () => { if (drawer?.section === "commands") toggleDetails("failures", opener); };
+$("closeDrawer").onclick = () => closePanels({ restore: true });
 function disarm() {
   clearTimeout(confirmTimer);
   confirmation = null;
 }
 function expire() {
   state = { status: "expired" };
-  closePreview();
+  closePanels();
   disarm();
   schedule();
   render();
@@ -588,7 +1029,7 @@ function steps(p, phase) {
   const label = current ? p.plan_current : tr(phase) || tr("starting");
   text("phase", label);
   $("phase").title = label;
-  $("phase").classList.toggle("shimmer", !waiting && phase !== "stopping");
+  $("phase").classList.toggle("shimmer", !waiting && phase !== "waiting_command" && phase !== "stopping");
   const total = p.plan_total, done = p.plan_done;
   $("segments").hidden = waiting || !total || total > 20;
   const key = [total, done, !!current].join("/");
@@ -638,12 +1079,16 @@ function render() {
     text("commands", count(p.command_count || 0, "command"));
     text("changes", count(p.edit_count || 0, "change"));
     showText("failures", p.failed_command_count ? count(p.failed_command_count, "failedCount") : "");
+    $("commands").disabled = !p.command_count;
+    $("changes").disabled = !p.edit_count && !state.file_count;
+    $("failures").disabled = !p.failed_command_count;
     showText("model", [modelLabel(state.model), efforts.get(state.effort) ?? state.effort].filter(Boolean).join(" · "));
   }
   const stepLabel = fraction && fraction + (zh ? " 步" : p.plan_total === 1 ? " step" : " steps");
   showText("archive", live ? "" : [stepLabel, duration(p.elapsed_seconds),
     state.image_count ? count(state.image_count, "image") : ""].filter(Boolean).join(" · "));
   $("archive").title = $("archive").textContent;
+  if (phase === "waiting_input" && drawer?.section === "summary") closePanels();
   if (live && phase !== "waiting_input") report(state.report, state.summary);
   else report(null);
   controls();
@@ -688,7 +1133,10 @@ async function perform(action, args) {
   }
 }
 $("cancel").onclick = () => {
-  if (state?.can_cancel && !confirmation) void perform("prepare_cancel");
+  if (state?.can_cancel && !confirmation) {
+    closePanels();
+    void perform("prepare_cancel");
+  }
 };
 $("yes").onclick = () => {
   if (state?.can_cancel && confirmation) void perform("cancel", { confirmation_id: confirmation });
@@ -698,11 +1146,15 @@ $("open").onclick = () => {
   if (!active() && state?.can_open) void perform("open_in_codex");
 };
 document.addEventListener("keydown", ev => {
-  if (ev.key !== "Escape" || ev.isComposing || !state) return;
-  if (confirmation) keep();
-  else if (preview) $("closePhoto").click();
+  if (ev.isComposing || ev.altKey || ev.ctrlKey || ev.metaKey || !state) return;
+  if (ev.key === "Escape" && confirmation) keep();
+  else if (ev.key === "Escape" && (preview || drawer)) closePanels({ restore: true });
+  else if (preview && (ev.key === "ArrowLeft" || ev.key === "ArrowRight")) {
+    turnPage(ev.key === "ArrowLeft" ? -1 : 1);
+  } else return;
+  ev.preventDefault?.();
 });
-const observer = new ResizeObserver(resize);
+const observer = new ResizeObserver(() => { summaryControl(); resize(); });
 observer.observe($("root"));
 document.addEventListener("visibilitychange", () => {
   if (!visible()) {
@@ -765,7 +1217,9 @@ window.addEventListener("message", ev => {
       }
       pending.clear();
       queue.length = 0;
+      closePanels();
       cache.clear();
+      pictures = [];
       send({ id: m.id, result: {} });
     } else if (m.id != null) send({ id: m.id, error: { code: -32601, message: "Method not found" } });
     return;
@@ -774,7 +1228,7 @@ window.addEventListener("message", ev => {
   if (!task) return;
   clearTimeout(task.timer);
   pending.delete(m.id);
-  if (m.error) task.reject();
+  if (m.error) task.reject(m.error);
   else task.resolve(m.result);
   pump();
 });

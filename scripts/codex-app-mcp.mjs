@@ -2765,6 +2765,8 @@ function createCodexAppJob(mode, args, requestFingerprint, conversationId, inlin
           }
           expireIfDue(receivedAt);
           job.turnId = turnId;
+          // Only the local owner can offer fileView. Never persist this path in the Live trace.
+          if (!job.ephemeral) Object.defineProperty(job, "cwd", { value: workdir });
           trace.start({ workdir, draftId: job.draftId, name: traceTitle(), threadId: job.threadId });
           if (!abortIntent && !finalizationStarted) {
             job.phase = "running";

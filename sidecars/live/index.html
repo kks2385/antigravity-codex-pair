@@ -241,6 +241,9 @@ details[open] > summary::before, .p-toggle::after, .brow-cmd::after { transform:
     animation: spin 1.15s linear infinite;
   }
   #status:is(.starting, .running, .finalizing) { animation: breathe 2.8s ease-in-out infinite }
+  #status:is(.waiting_command, .waiting_input), .is-waiting > .anchor-glyph > .wait-dot {
+    animation: waitPulse 2.4s ease-in-out infinite;
+  }
   #task:has(#status:is(.starting, .running, .finalizing))::after {
     content: ""; position: absolute; inset: auto 0 -1px; height: 1.5px; pointer-events: none;
     background: linear-gradient(90deg, transparent 32%, var(--live-fg) 50%, transparent 68%) no-repeat;
@@ -253,6 +256,10 @@ details[open] > summary::before, .p-toggle::after, .brow-cmd::after { transform:
   }
 }
 @keyframes spin { to { transform: rotate(360deg) } }
+@keyframes waitPulse {
+  0%, 100% { box-shadow: 0 0 0 1px color-mix(in srgb, var(--live-warning) 12%, transparent) }
+  50% { box-shadow: 0 0 0 4px color-mix(in srgb, var(--live-warning) 20%, transparent) }
+}
 @keyframes breathe {
   0%, 100% { box-shadow: 0 0 0 1px color-mix(in srgb, var(--live-active) 12%, transparent) }
   55% { box-shadow: 0 0 0 4px color-mix(in srgb, var(--live-active) 5%, transparent) }
@@ -291,6 +298,7 @@ details[open] > summary::before, .p-toggle::after, .brow-cmd::after { transform:
 .anchor-glyph .icon { width: 13px; height: 13px }
 .is-active > .anchor-glyph { color: var(--live-active) }
 .is-waiting > .anchor-glyph { color: var(--live-warning) }
+.wait-dot { width: 6px; height: 6px; border-radius: 50%; background: currentColor }
 .is-final > .anchor-glyph { color: var(--live-success) }
 .rail-body { font-size: 12.8px }
 .rail-body > .markdown { line-height: 1.62 }
@@ -337,7 +345,7 @@ details[open] > summary::before, .p-toggle::after, .brow-cmd::after { transform:
 .step-label .step-state { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%) }
 .step-fold .step-running { flex: none; color: var(--live-sub) }
 .shell-bar time { margin-left: auto }
-.shell-box, .changes, pre, .question-card, .steer-card {
+.shell-box, .changes, pre, .question-card {
   background: var(--live-tint); border-radius: 6px; padding: 8px 10px;
 }
 .shell-box {
@@ -353,6 +361,27 @@ details[open] > summary::before, .p-toggle::after, .brow-cmd::after { transform:
 .question-card { white-space: pre-wrap }
 .question-card small { display: block; margin: 5px 0 }
 .question-card.waiting small { color: var(--live-warning) }
+.is-steer > .anchor-glyph { color: var(--live-active) }
+.is-steer .steer-badge {
+  padding: 0 6px; border-radius: 5px; font-size: 10.5px; line-height: 16px;
+  border: 1px solid color-mix(in srgb, var(--live-active) 18%, transparent);
+  color: color-mix(in srgb, var(--live-active) 75%, var(--live-fg));
+  background: color-mix(in srgb, var(--live-active) 8%, transparent);
+}
+.steer-box {
+  border: 1px solid color-mix(in srgb, var(--live-active) 18%, var(--live-card-border));
+  border-radius: 9px; box-shadow: var(--live-shadow-xs); overflow: hidden;
+  background: color-mix(in srgb, var(--live-active) 4.5%, var(--live-surface));
+}
+.markdown.steer-box, .steer-full, .steer-fold > summary { padding: 8px 10px }
+.steer-fold > summary { display: flex; align-items: center; gap: 8px; color: var(--live-fg) }
+.steer-fold > summary:focus-visible { outline-offset: -2px }
+.steer-fold > summary:hover { background: var(--live-tint) }
+.steer-preview { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden }
+.steer-fold[open] > summary { padding-block: 4px; border-bottom: 1px solid var(--live-line) }
+.steer-fold[open] .steer-preview, .steer-fold[open] .steer-expand, .steer-fold:not([open]) .steer-collapse { display: none }
+.steer-fold .p-toggle { color: var(--live-sub) }
+.steer-fold[open] .p-toggle::after { transform: translateY(1px) rotate(-45deg) }
 .reasoning-summary { color: var(--live-sub) }
 .markdown { color: inherit; line-height: 1.65; white-space: normal; overflow-wrap: anywhere }
 .markdown > * + * { margin-top: 7px }
@@ -621,6 +650,7 @@ const paths = {
   commandExecution: "m4 6 6 6-6 6m9 0h7", fileChange: "M14 3H5v18h14V8Z M14 3v5h5 M9 13h6m-6 4h4",
   diff: "M4 4h16v16H4Z M12 4v16 M6.5 12h3m5 0h3m-1.5-1.5v3",
   note: "M3 4.5h10M3 8h7M3 11.5h5",
+  steer: "M3 2.5v5a2 2 0 0 0 2 2h8m-3.5-3.5L13 9.5 9.5 13",
   picture: "M4.3 3h7.4a1.8 1.8 0 0 1 1.8 1.8v6.4a1.8 1.8 0 0 1-1.8 1.8H4.3a1.8 1.8 0 0 1-1.8-1.8V4.8A1.8 1.8 0 0 1 4.3 3Z " +
     "M5 6.5a1 1 0 1 0 2 0 1 1 0 1 0-2 0M3.5 11.5l3-3 2.2 2.2 1.8-1.8 2 2.6",
   current: "M5.5 12.33a5 5 0 1 1 6.83-6.83",
@@ -771,15 +801,14 @@ function syncNode(job) {
   const quiet = code === "waiting_command";
   const spinning = active(job) && !quiet && !["waiting_input", "stopping"].includes(code);
   const { row, glyph, idleKind, classes } = latestNode;
-  const kind = spinning || quiet ? "current" : idleKind;
   const state = spinning ? " is-active" : quiet ? " is-waiting" : "";
   if (latestNode.state === state) return;
   latestNode.state = state;
   row.className = classes + state;
-  const svg = icon(kind, true);
+  const mark = quiet ? node("span", null, "wait-dot") : icon(spinning ? "current" : idleKind, true);
   // Rebuilding a row for new output must not reset its angle every second.
-  if (spinning) svg.style.animationDelay = "-" + (Date.now() % 1150) + "ms";
-  glyph.replaceChildren(svg);
+  if (spinning) mark.style.animationDelay = "-" + (Date.now() % 1150) + "ms";
+  glyph.replaceChildren(mark);
 }
 function renderProgress(job) {
   const p = job.progress || {};
@@ -1329,6 +1358,20 @@ function eventLabel(event, final) {
   if (final) return tr("final_answer");
   return tr(event.phase === "partial_answer" ? event.phase : "agentMessage");
 }
+function steerBox(event) {
+  const text = event.text.trim();
+  const chars = Array.from(text);
+  if (chars.length <= 140 && text.split(/\r\n?|\n/).length <= 2) return markdown(text, "steer-box");
+  const box = fold("steer-fold", [event.seq], false);
+  box.className += " steer-box";
+  const summary = node("summary");
+  const preview = chars.slice(0, 140).join("").replace(/\s+/g, " ").trim() + (chars.length > 140 ? "…" : "");
+  const toggle = node("span", null, "p-toggle");
+  toggle.append(node("span", tr("expand"), "steer-expand"), node("span", tr("collapse"), "steer-collapse"));
+  summary.append(node("span", preview, "steer-preview"), toggle);
+  box.append(summary, markdown(text, "steer-full"));
+  return box;
+}
 function renderEvent(body, event, current) {
   if (event.type === "question") {
     const tone = event.status === "answered" ? "" : (current || event.status === "running" ? " waiting" : " muted-card");
@@ -1339,8 +1382,7 @@ function renderEvent(body, event, current) {
     if (event.answer) card.append(node("div", event.answer));
     body.append(card);
   } else if (event.type === "steer") {
-    const text = event.text && event.text !== "Steering applied" ? event.text : "";
-    if (text) body.append(markdown(text, "steer-card"));
+    if (event.text?.trim() && event.text !== "Steering applied") body.append(steerBox(event));
   } else {
     if (event.text) body.append(markdown(event.text));
     if (event.type === "agentMessage" && event.truncated) {
@@ -1355,16 +1397,18 @@ function timelineItem(block, job, reverse, latest, final = false) {
   const { event, items, work, images = [] } = block;
   const seq = event?.seq ?? block.seq ?? items[0].seq;
   const note = event?.type === "agentMessage" && !final && !event.review && (!technical || event.phase === "commentary");
-  const kind = final ? "conclusion" : images.length ? "picture" : "note";
+  const steering = event?.type === "steer";
+  const kind = steering ? "steer" : final ? "conclusion" : images.length ? "picture" : "note";
   const row = node("li", null, "rail-item");
   row.dataset.anchor = event ? String(seq) : "group:" + seq;
   if (final) row.className += " final-response is-final";
   if (note) row.className += " brief-note";
+  if (steering) row.className += " is-steer";
   if (!event && !items) row.className += images.length && !work?.length ? " picture-group" : " brief-work";
   if (event?.type === "reasoning" && event.text?.trim()) row.className += " reasoning-summary";
   const glyph = node("span", null, "anchor-glyph");
   glyph.setAttribute("aria-hidden", "true");
-  if (latest) {
+  if (latest && !steering) {
     latestNode = { row, glyph, idleKind: kind, classes: row.className };
     syncNode(job);
   } else glyph.append(icon(kind, true));
@@ -1378,7 +1422,7 @@ function timelineItem(block, job, reverse, latest, final = false) {
     if (!note) {
       const label = final && !technical && !event.review ? tr("result") : eventLabel(event, final);
       const head = node("span", null, "row event-head");
-      head.append(node("strong", label));
+      head.append(node("strong", label, steering ? "steer-badge" : ""));
       if (event.status && event.type !== "question" && (current || !["running", "completed"].includes(event.status))) {
         head.append(node("small", tr(event.status), event.status));
       }

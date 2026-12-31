@@ -2,7 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import os from "node:os";
 import childProcess from "node:child_process";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { createHash } from "node:crypto";
 import { readJson, removeFile, updateJsonFile } from "./common.mjs";
 
@@ -224,7 +224,7 @@ export function saveImageMap(root, jobId, images) {
   } catch { return false; }
 }
 
-export function readMappedImage(root, jobId, id, verifyOnly) {
+function mappedSource(root, jobId, id) {
   try {
     if (!validImageId(id)) return;
     const file = indexFile(root, jobId);
@@ -233,22 +233,66 @@ export function readMappedImage(root, jobId, id, verifyOnly) {
     if (!stat.isFile() || stat.nlink !== 1 || stat.size > maxIndexSize) return;
     const map = readJson(file);
     if (map?.job_id !== jobId || !map.files || !Object.hasOwn(map.files, id)) return;
-    if (map.snapshots && Object.hasOwn(map.snapshots, id)) {
-      const snap = map.snapshots[id];
-      if (snap?.file !== map.files[id]) return;
-      return readSnapshot(root, jobId, id, snap, verifyOnly);
-    }
-    return openImage(jobId, map.files[id], undefined, id, verifyOnly);
+    const source = map.files[id];
+    if (typeof source !== "string") return;
+    if (!map.snapshots || !Object.hasOwn(map.snapshots, id)) return { source };
+    const snap = map.snapshots[id];
+    if (snap?.file === source) return { source, snap };
   } catch { /* Missing, revoked, linked or malformed index. */ }
 }
 
+export function readMappedImage(root, jobId, id, verifyOnly) {
+  const record = mappedSource(root, jobId, id);
+  if (!record) return;
+  if (record.snap) return readSnapshot(root, jobId, id, record.snap, verifyOnly);
+  return openImage(jobId, record.source, undefined, id, verifyOnly);
+}
+
+function inside(base, file) {
+  const rel = path.relative(base, file);
+  return !!rel && !path.isAbsolute(rel) && rel !== ".." && !rel.startsWith(".." + path.sep);
+}
+
+// fileView opens a *current workspace file*. A retained snapshot can authorize
+// pixels, but can never authorize opening the path that used to contain them.
+export function workspaceFileUri(root, cwd, value, expected) {
+  try {
+    if (!local(cwd) || !path.isAbsolute(cwd)) return;
+    const file = localPath(value, cwd);
+    if (!file || !inside(cwd, file)) return;
+    const base = fs.realpathSync.native(cwd), real = fs.realpathSync.native(file);
+    if (!local(real) || base === path.parse(base).root || path.relative(cwd, base) ||
+        path.relative(file, real) || !inside(base, real)) return;
+    const privateDir = path.join(root, "live-images");
+    if (inside(privateDir, file) ||
+        (fs.existsSync(privateDir) && inside(fs.realpathSync.native(privateDir), real))) return;
+    const stat = fs.lstatSync(file, { bigint: true });
+    if (!stat.isFile() || stat.nlink !== 1n) return;
+    if (expected && identity(expected.jobId, file, stat) !== expected.id) return;
+    const uri = pathToFileURL(real).href;
+    if (uri.length <= 8192) return uri;
+  } catch { /* Deleted, inaccessible and redirected files have no open action. */ }
+}
+
+export function imageFileUri(root, jobId, id, cwd) {
+  if (!cwd) return;
+  const record = mappedSource(root, jobId, id);
+  if (record) return workspaceFileUri(root, cwd, record.source, { jobId, id });
+}
+
 const thumbnailLimit = 180 * 1024;
-const inlineLimit = 512 * 1024;
+const previewLimit = 640 * 1024;
+const webImages = new Set(["image/png", "image/jpeg", "image/webp", "image/gif"]);
 const thumbnails = new Map(), pending = new Map();
+const previews = new Map(), pendingPreviews = new Map();
+const thumbSteps = [[480, 85]];
+// A zero quality selects lossless PNG. Always sample from the verified original.
+const previewSteps = [[1600, 0], [1440, 0], [1920, 92], [1600, 90], [1280, 85]];
 
 // No filenames or task data are interpolated into the script. The child sees
 // exactly the bytes read from the checked descriptor, even if a path moves.
-const scaleWindows = String.raw`
+function scaleWindows(steps, limit) {
+  return String.raw`
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.Drawing
 $inputBytes = [IO.MemoryStream]::new()
@@ -256,29 +300,52 @@ $inputBytes = [IO.MemoryStream]::new()
 $inputBytes.Position = 0
 $source = [Drawing.Image]::FromStream($inputBytes, $false, $false)
 if (([long]$source.Width * $source.Height) -gt 67108864) { exit 1 }
-$ratio = [Math]::Min(1.0, 480.0 / [Math]::Max($source.Width, $source.Height))
-$w = [Math]::Max(1, [int]($source.Width * $ratio))
-$h = [Math]::Max(1, [int]($source.Height * $ratio))
-$bitmap = [Drawing.Bitmap]::new($w, $h)
-$graphics = [Drawing.Graphics]::FromImage($bitmap)
-$graphics.Clear([Drawing.Color]::White)
-$graphics.InterpolationMode = [Drawing.Drawing2D.InterpolationMode]::HighQualityBicubic
-$graphics.DrawImage($source, 0, 0, $w, $h)
 $codec = [Drawing.Imaging.ImageCodecInfo]::GetImageEncoders() | Where-Object MimeType -eq 'image/jpeg'
-$options = [Drawing.Imaging.EncoderParameters]::new(1)
-$options.Param[0] = [Drawing.Imaging.EncoderParameter]::new([Drawing.Imaging.Encoder]::Quality, [long]85)
-$out = [IO.MemoryStream]::new()
-$bitmap.Save($out, $codec, $options)
-$out.WriteTo([Console]::OpenStandardOutput())
+foreach ($step in @(${steps.map(([edge, quality]) => `'${edge} ${quality}'`).join(", ")})) {
+  $edge, $quality = [int[]]($step -split ' ')
+  $ratio = [Math]::Min(1.0, $edge / [double][Math]::Max($source.Width, $source.Height))
+  $w = [Math]::Max(1, [int]($source.Width * $ratio))
+  $h = [Math]::Max(1, [int]($source.Height * $ratio))
+  $bitmap = [Drawing.Bitmap]::new($w, $h)
+  $graphics = [Drawing.Graphics]::FromImage($bitmap)
+  $out = [IO.MemoryStream]::new()
+  $options = $null
+  try {
+    if ($quality) { $graphics.Clear([Drawing.Color]::White) }
+    $graphics.InterpolationMode = [Drawing.Drawing2D.InterpolationMode]::HighQualityBicubic
+    $graphics.PixelOffsetMode = [Drawing.Drawing2D.PixelOffsetMode]::Half
+    $graphics.SmoothingMode = [Drawing.Drawing2D.SmoothingMode]::HighQuality
+    $graphics.CompositingQuality = [Drawing.Drawing2D.CompositingQuality]::HighQuality
+    $graphics.DrawImage($source, 0, 0, $w, $h)
+    if ($quality) {
+      $options = [Drawing.Imaging.EncoderParameters]::new(1)
+      $options.Param[0] = [Drawing.Imaging.EncoderParameter]::new([Drawing.Imaging.Encoder]::Quality, [long]$quality)
+      $bitmap.Save($out, $codec, $options)
+    } else {
+      $bitmap.Save($out, [Drawing.Imaging.ImageFormat]::Png)
+    }
+    if ($out.Length -le ${limit}) {
+      $out.WriteTo([Console]::OpenStandardOutput())
+      break
+    }
+  } finally {
+    if ($options) { $options.Dispose() }
+    $out.Dispose()
+    $graphics.Dispose()
+    $bitmap.Dispose()
+  }
+}
+$source.Dispose()
+$inputBytes.Dispose()
 `;
+}
 
-function convert(exe, args, input) {
+function convert(exe, args, input, timeout, maxBuffer) {
   return new Promise((resolve, reject) => {
     let inputError;
-    const child = childProcess.execFile(exe, args, { cwd: path.dirname(exe), windowsHide: true, timeout: 3000,
-      killSignal: "SIGKILL", maxBuffer: thumbnailLimit, encoding: "buffer" }, (error, stdout) => {
+    const child = childProcess.execFile(exe, args, { cwd: path.dirname(exe), windowsHide: true, timeout,
+      killSignal: "SIGKILL", maxBuffer, encoding: "buffer" }, (error, stdout) => {
       // On Windows the pipe can close with EOF before the timeout callback.
-      // Prefer the process result so a busy decoder still gets its one retry.
       if (error || inputError) reject(error || inputError);
       else resolve(stdout);
     });
@@ -287,62 +354,89 @@ function convert(exe, args, input) {
   });
 }
 
-async function scaleMac(bytes) {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "codex-pair-thumb-"));
-  const input = path.join(dir, "source"), output = path.join(dir, "preview.jpg");
+async function scaleMac(bytes, steps, limit, timeout, maxBuffer) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "codex-pair-image-"));
+  const input = path.join(dir, "source"), deadline = Date.now() + timeout;
   try {
     fs.writeFileSync(input, bytes, { flag: "wx", mode: 0o600 });
-    await convert("/usr/bin/sips", ["-s", "format", "jpeg", "-s", "formatOptions", "85",
-      "-Z", "480", input, "--out", output]);
-    const stat = fs.lstatSync(output);
-    if (stat.isFile() && stat.nlink === 1 && stat.size <= thumbnailLimit) return fs.readFileSync(output);
+    for (const [edge, quality] of steps) {
+      const remaining = deadline - Date.now();
+      if (remaining <= 0) return;
+      const format = quality ? "jpeg" : "png";
+      const output = path.join(dir, edge + "." + format);
+      const options = quality ? ["-s", "formatOptions", String(quality), "--padColor", "FFFFFF"] : [];
+      await convert("/usr/bin/sips", ["-s", "format", format, ...options, "-Z", String(edge), input, "--out", output],
+        undefined, remaining, maxBuffer);
+      const stat = fs.lstatSync(output);
+      if (!stat.isFile() || stat.nlink !== 1) return;
+      if (stat.size <= limit) return fs.readFileSync(output);
+    }
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
 }
 
-async function thumbnail(bytes) {
+async function scale(bytes, preview) {
+  const steps = preview ? previewSteps : thumbSteps;
+  const limit = preview ? previewLimit : thumbnailLimit;
+  // A cold PowerShell start alone can exceed three seconds on a busy host.
+  // Both deadlines leave room for the card's 15 s JSON-RPC timeout.
+  const timeout = preview ? 12000 : process.platform === "win32" ? 10000 : 3000;
+  const maxBuffer = preview ? 1024 * 1024 : thumbnailLimit;
   try {
     const body = process.platform === "win32" ?
       await convert(path.join(process.env.SystemRoot, "System32", "WindowsPowerShell", "v1.0", "powershell.exe"),
-        ["-NoLogo", "-NonInteractive", "-NoProfile", "-Command", scaleWindows], bytes) :
-      await scaleMac(bytes);
-    if (body?.length > 12 && body.length <= thumbnailLimit && matchesFormat(body.subarray(0, 12), "image/jpeg")) {
-      return { contentType: "image/jpeg", body };
-    }
+        ["-NoLogo", "-NonInteractive", "-NoProfile", "-Command", scaleWindows(steps, limit)], bytes, timeout, maxBuffer) :
+      await scaleMac(bytes, steps, limit, timeout, maxBuffer);
+    if (!body?.length || body.length > limit) return { retry: true };
+    if (body.length <= 12) return;
+    const header = body.subarray(0, 12);
+    if (matchesFormat(header, "image/jpeg")) return { contentType: "image/jpeg", body };
+    if (preview && matchesFormat(header, "image/png")) return { contentType: "image/png", body };
   } catch (error) {
-    // A busy machine can delay starting the native decoder. Distinguish this
-    // from an unsupported format, unavailable tool or revoked source.
-    if (bytes.length > inlineLimit && (error?.killed || ["EAGAIN", "ETIMEDOUT"].includes(error?.code))) {
+    if (error?.killed || ["EAGAIN", "ETIMEDOUT", "ERR_CHILD_PROCESS_STDIO_MAXBUFFER"].includes(error?.code)) {
       return { retry: true };
     }
   }
 }
 
-// An ID is a cache key, never authorization. Each caller verifies its own
-// live view, event, mapping, file identity and signature again after any wait.
-export async function cardImage(id, read) {
+// Only encoded bytes are shared. Every caller verifies its own view, event,
+// private mapping and file again on a cache hit or after waiting for a decoder.
+async function cardBytes(id, read, preview) {
   if (!validImageId(id)) return;
-  if (thumbnails.has(id)) return read(true) ? thumbnails.get(id) : undefined;
-  const existing = pending.get(id);
-  if (existing) {
-    const scaled = await existing;
-    if (scaled) return read(true) ? scaled : undefined;
-  }
-  const image = read(false);
-  if (!image || image.body.length <= thumbnailLimit) return image;
-  if (!existing && ["win32", "darwin"].includes(process.platform)) {
-    if (pending.size >= 4) return image.body.length <= inlineLimit ? image : { retry: true };
-    const work = thumbnail(image.body);
-    pending.set(id, work);
-    const scaled = await work.finally(() => pending.delete(id));
+  const cache = preview ? previews : thumbnails;
+  const work = preview ? pendingPreviews : pending;
+  const hit = cache.get(id);
+  if (hit) {
     if (!read(true)) return;
-    if (scaled?.retry) return scaled;
-    if (scaled) {
-      if (thumbnails.size >= 24) thumbnails.delete(thumbnails.keys().next().value);
-      thumbnails.set(id, scaled);
-      return scaled;
-    }
+    cache.delete(id);
+    cache.set(id, hit);
+    return hit;
   }
-  if (image.body.length <= inlineLimit) return image;
+  const existing = work.get(id);
+  if (existing) {
+    const image = await existing;
+    return read(true) ? image : undefined;
+  }
+  const source = read(false);
+  if (!source) return;
+  if (!preview && source.body.length <= thumbnailLimit) return source;
+  let image;
+  if (preview && source.body.length <= previewLimit && webImages.has(source.contentType)) {
+    image = { contentType: source.contentType, body: source.body, original: true };
+  } else {
+    if (!["win32", "darwin"].includes(process.platform)) return;
+    if (work.size >= (preview ? 2 : 4)) return { retry: true };
+    const task = scale(source.body, preview);
+    work.set(id, task);
+    image = await task.finally(() => work.delete(id));
+    if (!read(true)) return;
+    if (!image || image.retry) return image;
+  }
+  if (cache.size >= (preview ? 8 : 24)) cache.delete(cache.keys().next().value);
+  cache.set(id, image);
+  return image;
 }
+
+export const cardImage = (id, read) => cardBytes(id, read, false);
+export const cardPreviewImage = (id, read) => cardBytes(id, read, true);
