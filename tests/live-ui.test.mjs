@@ -929,7 +929,7 @@ test("missing and invalid image responses degrade locally and a previous task ca
   assert.equal(el("galleryLabel").textContent, "4 images");
   el("galleryButton").onclick();
   await tick();
-  assert.equal(el("imageStatus").textContent, "Image unavailable");
+  assert.equal(el("imageStatus").textContent, "Image unavailable — original file was overwritten, removed, or expired");
   assert(el("zoom").disabled);
   el("previousImage").onclick();
   const late = h.last();

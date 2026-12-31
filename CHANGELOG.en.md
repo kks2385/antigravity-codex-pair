@@ -9,7 +9,7 @@ All notable changes to **Codex Pair** (`codex-pair`) are documented in this file
 ### Added
 
 - The **in-chat monitor card** follows the host theme. It shows native plan steps on a 2px segmented line or uses subtle text shimmer and elapsed time for tasks without a plan. One summary of up to three lines fades up and out before the next appears. Finished cards collapse to a single row about 44px high with an **Open in Codex** link when the thread is available.
-- **Process images** come only from this turn’s `imageView` or `ImageView` events. The card previews up to four recent images and includes the rest in `+N`. For originals over 180 KiB, Windows and macOS use built-in tools to generate thumbnails on demand. When scaling is unavailable, originals up to 512 KiB can appear inline. Codex Live serves verified originals up to 16 MiB each through its token-protected endpoint.
+- **Process images** come only from this turn’s `imageView` or `ImageView` events. Verified images are snapshotted per task in private plugin storage (up to 48 MiB per task, cleaned up automatically with task retention) so later overwrites or temporary-file cleanups do not break earlier views. The card previews up to four recent images and includes the rest in `+N`. For originals over 180 KiB, Windows and macOS use built-in tools to generate thumbnails on demand; when scaling is unavailable, originals up to 512 KiB can appear inline. Codex Live serves verified originals up to 16 MiB each through its token-protected endpoint.
 
 ### Improved
 

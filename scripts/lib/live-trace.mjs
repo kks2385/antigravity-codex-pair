@@ -5,7 +5,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { interfacePreferences, isPidAlive, pluginData, pluginName as draftOwner, preferencesFile, readJson, removeFile, updateJsonFile } from "./common.mjs";
 import { desktopDataDir } from "./reverse-transcript.mjs";
 import { createProgressTracker, planProgress, progressSnapshot } from "./progress.mjs";
-import { forgetImageMap, imageFromView, readMappedImage, saveImageMap, validImageId } from "./live-images.mjs";
+import { defaultSnapshotBudget, forgetImageMap, imageFromView, readMappedImage, saveImageMap, validImageId } from "./live-images.mjs";
 
 const lifetime = 3 * 24 * 60 * 60_000;
 const maxTraces = 20;
@@ -265,9 +265,9 @@ export function pruneLiveTraces(pluginDataDir = pluginData) {
   // that is still waiting for its first public trace.
   const maps = path.join(pluginDataDir, "live-images");
   for (const entry of entries(maps)) {
-    if (!entry.isFile() || !entry.name.endsWith(".json")) continue;
-    const id = entry.name.slice(0, -5);
-    if (!validId(id) || retained.has(id)) continue;
+    const isIndex = entry.isFile() && entry.name.endsWith(".json");
+    const id = isIndex ? entry.name.slice(0, -5) : entry.isDirectory() ? entry.name : "";
+    if (!id || !validId(id) || retained.has(id)) continue;
     try {
       if (Date.now() - fs.lstatSync(path.join(maps, entry.name)).mtimeMs >= lifetime) forgetImageMap(pluginDataDir, id);
     } catch { /* A concurrent writer may have revoked the index. */ }
@@ -311,7 +311,8 @@ function outputTail(e, clean) {
 }
 
 export function createLiveTrace({ pluginDataDir = pluginData, jobId, mode, title, cwd, prompt,
-  startedAt = Date.now(), privateValues = [], conversationId, monitorId, ephemeral = false, deferWrite = false }) {
+  startedAt = Date.now(), privateValues = [], conversationId, monitorId, ephemeral = false, deferWrite = false,
+  imageSnapshotBudget = defaultSnapshotBudget }) {
   if (!validId(jobId)) throw new Error("Invalid live job ID.");
   const file = path.join(pluginDataDir, "live", jobId + ".json");
   let sourceName = cwd ? path.win32.basename(cwd) : undefined;
@@ -594,7 +595,19 @@ export function createLiveTrace({ pluginDataDir = pluginData, jobId, mode, title
       const prior = events.get(item.id);
       if (prior && !prior.image) return;
       const failed = ["failed", "rejected", "declined", "cancelled", "interrupted"].includes(item.status);
-      const image = !failed && imageFromView(jobId, item, cwd);
+      const usedSnapshots = new Set();
+      let usedSnapshotBytes = 0;
+      for (const existing of events.values()) {
+        const snap = existing.image?.snapshot;
+        if (snap && !usedSnapshots.has(existing.image.image_id)) {
+          usedSnapshots.add(existing.image.image_id);
+          usedSnapshotBytes += snap.size || 0;
+        }
+      }
+      const remainingBudget = Math.max(0, imageSnapshotBudget - usedSnapshotBytes);
+      const image = !failed && imageFromView(jobId, item, cwd, {
+        root: pluginDataDir, remainingBudget, prior: prior?.image,
+      });
       if (!image || (prior && prior.image.image_id !== image.image_id)) {
         if (!prior || !done || (!failed && item.path == null)) return;
         events.delete(item.id);

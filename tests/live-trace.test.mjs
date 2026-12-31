@@ -475,6 +475,10 @@ if (fs.existsSync(loader)) test("installed sidecar_sdk requires a token on every
       assert.deepEqual((await (await api("/api/live", token, args)).json()).job.events, []);
     }
     fs.unlinkSync(picture);
+    const preserved = await get();
+    assert.equal(preserved.status, 200);
+    assert.deepEqual(Buffer.from(await preserved.arrayBuffer()), pixel);
+    fs.unlinkSync(path.join(pluginDataDir, "live-images", "viewed", job.events[0].image_id + ".png"));
     assert.equal((await get()).status, 404);
     assert.deepEqual(readJson(registration), state);
     const closed = once(child, "exit", { signal: AbortSignal.timeout(4000) });
@@ -1306,14 +1310,60 @@ test("image access binds job, retained event, file identity and private index, i
   fs.unlinkSync(hard);
   assert.deepEqual(read().body, pixel);
   fs.renameSync(file, file + ".bak");
-  fs.writeFileSync(file, pixel);
+  fs.writeFileSync(file, Buffer.concat([pixel, Buffer.from("modified")]));
+  // Private snapshots keep the exact viewed image readable even after the source is overwritten or removed.
+  assert.deepEqual(read().body, pixel);
+  fs.unlinkSync(file);
+  assert.deepEqual(read().body, pixel);
+  // Tampering with or linking the private snapshot fails closed.
+  const snapFile = path.join(dir, "one", a + ".png");
+  assert(fs.existsSync(snapFile));
+  const snapLink = path.join(dir, "one", "linked.png");
+  fs.linkSync(snapFile, snapLink);
   assert.equal(read(), null);
+  fs.unlinkSync(snapLink);
+  assert.deepEqual(read().body, pixel);
+  fs.appendFileSync(snapFile, "tampered");
+  assert.equal(read(), null);
+  fs.writeFileSync(file, pixel);
   const fresh = run("fresh");
   assert.deepEqual(read("fresh", fresh).body, pixel);
   now += 73 * 3600000;
   assert.equal(read("fresh", fresh), null);
   pruneLiveTraces(pluginDataDir);
   assert.deepEqual(fs.readdirSync(dir), []);
+});
+
+test("private image snapshots preserve overwritten versions side by side and fall back cleanly beyond budget", t => {
+  const f = fixture(t), pluginDataDir = f.env.PLUGIN_DATA;
+  const file = path.join(f.dir, "card-01.png");
+  const v1 = Buffer.concat([pixel, Buffer.from("render-v1")]);
+  const v2 = Buffer.concat([pixel, Buffer.from("render-v2-longer")]);
+  fs.writeFileSync(file, v1);
+  const trace = createLiveTrace({ pluginDataDir, jobId: "versions" });
+  trace.start({});
+  trace.record("item/completed", { item: { id: "view-1", type: "ImageView", path: file } });
+  // Overwrite the same filename, then inspect again and delete the temporary file.
+  fs.writeFileSync(file, v2);
+  trace.record("item/completed", { item: { id: "view-2", type: "ImageView", path: file } });
+  fs.unlinkSync(file);
+  trace.finish("completed");
+  const events = readLiveSnapshot({ pluginDataDir, jobId: "versions" }).job.events.filter(e => e.type === "imageView");
+  assert.equal(events.length, 2);
+  assert.notEqual(events[0].image_id, events[1].image_id);
+  assert.deepEqual(readLiveImage({ pluginDataDir, jobId: "versions", imageId: events[0].image_id }).body, v1);
+  assert.deepEqual(readLiveImage({ pluginDataDir, jobId: "versions", imageId: events[1].image_id }).body, v2);
+  // Beyond the per-job snapshot budget, images fall back to the TOCTOU-checked source file.
+  const tightFile = path.join(f.dir, "over-budget.png");
+  fs.writeFileSync(tightFile, v2);
+  const capped = createLiveTrace({ pluginDataDir, jobId: "capped", imageSnapshotBudget: 16 });
+  capped.start({});
+  capped.record("item/completed", { item: { id: "over", type: "ImageView", path: tightFile } });
+  capped.finish("completed");
+  const overId = readLiveSnapshot({ pluginDataDir, jobId: "capped" }).job.events[0].image_id;
+  assert.deepEqual(readLiveImage({ pluginDataDir, jobId: "capped", imageId: overId }).body, v2);
+  fs.writeFileSync(tightFile, v1);
+  assert.equal(readLiveImage({ pluginDataDir, jobId: "capped", imageId: overId }), null);
 });
 
 test("a changed file between ImageView notifications is withdrawn and file URIs in command output stay redacted", t => {

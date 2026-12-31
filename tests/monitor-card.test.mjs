@@ -278,7 +278,8 @@ test("card images are the four recent verified ImageView events, bound to job an
   for (const args of [{ image_id: "../unviewed.png" }, { image_id: small.image_id, path: files[4] }]) {
     await action(c, job_id, "image", args, { meta, error: true });
   }
-  assert.equal((await image(small)).data_uri, "data:image/png;base64," + fs.readFileSync(files[1], "base64"));
+  const originalSmall = "data:image/png;base64," + fs.readFileSync(files[1], "base64");
+  assert.equal((await image(small)).data_uri, originalSmall);
   const response = await c.rpc("tools/call", { name: "codex_app_monitor_action", _meta: meta,
     arguments: { job_id, view_id: views.get(job_id), action: "image", image_id: limit.image_id } });
   assert.equal(Buffer.from(response.structuredContent.data_uri.split(",")[1], "base64").length, 524288);
@@ -287,6 +288,8 @@ test("card images are the four recent verified ImageView events, bound to job an
   assert.equal(readLiveImage({ pluginDataDir: f.env.PLUGIN_DATA, jobId: job_id, imageId: large.image_id,
     conversationId: meta.conversationId }).body.length, 524289);
   fs.appendFileSync(files[1], "changed");
+  assert.equal((await image(small)).data_uri, originalSmall);
+  fs.unlinkSync(path.join(f.env.PLUGIN_DATA, "live-images", job_id, small.image_id + ".png"));
   assert.equal((await image(small)).status, "unavailable");
   for (const id of [another.job_id, job_id]) await c.data("control", { action: "cancel", job_id: id }, { meta });
   fs.unlinkSync(traceFile(f, job_id));
@@ -338,7 +341,13 @@ test("a real 4K ImageView is downscaled over MCP, the Live original is untouched
   assert.deepEqual(a, b);
   assert.deepEqual(readLiveImage({ pluginDataDir: f.env.PLUGIN_DATA, jobId: job_id, imageId: image_id,
     conversationId: meta.conversationId }).body, original);
+  // Modifying the source path later preserves the snapshotted viewed image without exposing new bytes.
   fs.appendFileSync(file, "modified");
+  assert.deepEqual(await get(), a);
+  assert.deepEqual(readLiveImage({ pluginDataDir: f.env.PLUGIN_DATA, jobId: job_id, imageId: image_id,
+    conversationId: meta.conversationId }).body, original);
+  // Tampering with the private snapshot revokes cached bytes immediately.
+  fs.appendFileSync(path.join(f.env.PLUGIN_DATA, "live-images", job_id, image_id + ".png"), "tampered");
   assert.deepEqual(await get(), { status: "unavailable" });
   await c.data("control", { action: "cancel", job_id }, { meta });
 });

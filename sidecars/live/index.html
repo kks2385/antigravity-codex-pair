@@ -598,7 +598,9 @@ const words = {
   images: ["Process images", "过程图片"], timed_out: ["Timed out", "超时"], archived: ["Archived", "已归档"],
   previousImage: ["Previous", "上一张"], nextImage: ["Next", "下一张"], close: ["Close", "关闭"],
   zoom: ["Zoom in", "放大"], fit: ["Fit to view", "适应窗口"], viewed: ["Viewed", "查看时间"],
-  unavailable: ["Image unavailable", "图片不可用"], loadingImage: ["Loading image…", "正在加载图片…"],
+  unavailable: ["Image unavailable", "图片不可用"],
+  unavailableDetail: ["Image unavailable — original file was overwritten, removed, or expired", "图片不可用 — 原图已被覆盖、清理或已过期"],
+  loadingImage: ["Loading image…", "正在加载图片…"],
   imageView: ["Image viewed", "查看图片"], shell: ["Shell", "命令行"],
 };
 const resolveZh = lang => lang === "zh-CN" ? true : lang === "en" ? false : /^zh/i.test(navigator.language);
@@ -1027,7 +1029,7 @@ async function loadImage(e, img, status) {
     img.hidden = true;
     if (img === $("largeImage")) $("zoom").disabled = true;
     status.hidden = false;
-    status.textContent = tr("unavailable");
+    status.textContent = img === $("largeImage") ? tr("unavailableDetail") : tr("unavailable");
   };
   if (!url) return unavailable();
   img.onerror = unavailable;
