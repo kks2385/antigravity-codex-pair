@@ -8,7 +8,9 @@ import { fileURLToPath } from "node:url";
 export const root = fileURLToPath(new URL("../", import.meta.url));
 const bridge = path.join(root, "scripts/codex-app-mcp.mjs");
 const mock = path.join(root, "tests/mock-codex-app-server.mjs");
-const dist = path.join(root, "dist");
+// Keep cwd, PLUGIN_DATA and file URLs on the same physical path, including
+// checkouts reached through macOS aliases such as /var and /private/var.
+const dist = path.join(fs.realpathSync.native(root), "dist");
 export const identity = { name: "codex-pair", version: "2.6.0" };
 export const readJson = file => JSON.parse(fs.readFileSync(file, "utf8"));
 

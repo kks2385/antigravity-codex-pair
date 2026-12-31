@@ -286,8 +286,41 @@ const webImages = new Set(["image/png", "image/jpeg", "image/webp", "image/gif"]
 const thumbnails = new Map(), pending = new Map();
 const previews = new Map(), pendingPreviews = new Map();
 const thumbSteps = [[480, 85]];
+const macThumbSteps = [...thumbSteps, [480, "normal"]];
 // A zero quality selects lossless PNG. Always sample from the verified original.
 const previewSteps = [[1600, 0], [1440, 0], [1920, 92], [1600, 90], [1280, 85]];
+
+// Walk marker segments up to the first scan. APP data can itself contain
+// another JPEG (for example an EXIF thumbnail), including its own SOF.
+export function jpegDimensions(bytes) {
+  if (bytes.length < 4 || bytes.readUInt16BE(0) !== 0xffd8) return;
+  let pos = 2;
+  while (pos < bytes.length) {
+    if (bytes[pos++] !== 0xff) return;
+    while (bytes[pos] === 0xff) pos++;
+    const marker = bytes[pos++];
+    if (!marker || marker === 0xd8 || marker === 0xd9 || marker === 0xda) return;
+    if (marker === 0x01 || (marker >= 0xd0 && marker <= 0xd7)) continue;
+    if (pos + 2 > bytes.length) return;
+    const length = bytes.readUInt16BE(pos);
+    if (length < 2 || pos + length > bytes.length) return;
+    // C4, C8 and CC are not frame headers.
+    if (marker >= 0xc0 && marker <= 0xcf && ![0xc4, 0xc8, 0xcc].includes(marker)) {
+      if (length < 11 || length !== 8 + 3 * bytes[pos + 7]) return;
+      const height = bytes.readUInt16BE(pos + 3), width = bytes.readUInt16BE(pos + 5);
+      if (width && height) return { width, height };
+      return;
+    }
+    pos += length;
+  }
+}
+
+function pngDimensions(bytes) {
+  if (bytes.length < 33 || !matchesFormat(bytes.subarray(0, 8), "image/png") ||
+      bytes.readUInt32BE(8) !== 13 || bytes.toString("latin1", 12, 16) !== "IHDR") return;
+  const width = bytes.readUInt32BE(16), height = bytes.readUInt32BE(20);
+  if (width && height) return { width, height };
+}
 
 // No filenames or task data are interpolated into the script. The child sees
 // exactly the bytes read from the checked descriptor, even if a path moves.
@@ -349,52 +382,95 @@ function convert(exe, args, input, timeout, maxBuffer) {
       if (error || inputError) reject(error || inputError);
       else resolve(stdout);
     });
-    child.stdin?.on("error", error => { inputError = error; });
-    child.stdin?.end(input);
+    // sips reads a file. Closing its unused pipe sends no bytes and a closed
+    // pipe cannot invalidate an otherwise successful file conversion.
+    child.stdin?.on("error", error => { if (input !== undefined) inputError = error; });
+    if (input === undefined) child.stdin?.end();
+    else child.stdin?.end(input);
   });
 }
 
-async function scaleMac(bytes, steps, limit, timeout, maxBuffer) {
+async function scaleMac(bytes, contentType, steps, limit, timeout) {
+  const ext = extForType.get(contentType);
+  if (!ext) return;
+  const deadline = Date.now() + timeout;
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "codex-pair-image-"));
-  const input = path.join(dir, "source"), deadline = Date.now() + timeout;
+  const input = path.join(dir, "source" + ext);
+  const sips = args => {
+    const remaining = deadline - Date.now();
+    if (remaining <= 0) throw Object.assign(new Error("Image processing timed out"), { code: "ETIMEDOUT" });
+    // Only diagnostics and property queries use stdout/stderr. Image bytes go to --out.
+    return convert("/usr/bin/sips", args, undefined, remaining, 1024 * 1024);
+  };
   try {
     fs.writeFileSync(input, bytes, { flag: "wx", mode: 0o600 });
+    let size;
+    if (contentType === "image/png") size = pngDimensions(bytes);
+    else if (contentType === "image/jpeg") size = jpegDimensions(bytes);
+    else {
+      const info = (await sips(["-g", "pixelWidth", "-g", "pixelHeight", input])).toString();
+      size = { width: Number(info.match(/^\s*pixelWidth:\s*(\d+)/m)?.[1]),
+        height: Number(info.match(/^\s*pixelHeight:\s*(\d+)/m)?.[1]) };
+    }
+    if (!size?.width || !size.height) return;
+    const longest = Math.max(size.width, size.height);
+    // -Z also enlarges small images. Re-encode those at their native size once per quality.
+    const tried = new Set();
     for (const [edge, quality] of steps) {
-      const remaining = deadline - Date.now();
-      if (remaining <= 0) return;
+      const target = Math.min(longest, edge);
       const format = quality ? "jpeg" : "png";
-      const output = path.join(dir, edge + "." + format);
-      const options = quality ? ["-s", "formatOptions", String(quality), "--padColor", "FFFFFF"] : [];
-      await convert("/usr/bin/sips", ["-s", "format", format, ...options, "-Z", String(edge), input, "--out", output],
-        undefined, remaining, maxBuffer);
-      const stat = fs.lstatSync(output);
+      const output = path.join(dir, target + "-" + quality + (quality ? ".jpg" : ".png"));
+      if (tried.has(output)) continue;
+      tried.add(output);
+      // An oversized or unscaled thumbnail gets a second encoding from the
+      // original with a named quality and an explicit long-axis constraint.
+      const resize = quality === "normal" ? (size.width >= size.height ? "--resampleWidth" : "--resampleHeight") : "-Z";
+      const dimensions = longest > target ? [resize, String(target)] : [];
+      const options = quality ? ["-s", "formatOptions", String(quality)] : [];
+      try {
+        await sips([...dimensions, "-s", "format", format, ...options, input, "--out", output]);
+      } catch (error) {
+        if (!error.killed && typeof error.code === "number" && error.code > 0) continue;
+        throw error;
+      }
+      const stat = fs.lstatSync(output, { throwIfNoEntry: false });
+      if (!stat) continue;
       if (!stat.isFile() || stat.nlink !== 1) return;
-      if (stat.size <= limit) return fs.readFileSync(output);
+      if (!stat.size || stat.size > limit) continue;
+      const body = fs.readFileSync(output);
+      const actual = quality ? jpegDimensions(body) : pngDimensions(body);
+      if (body.length === stat.size && actual && Math.max(actual.width, actual.height) === target) {
+        return { contentType: "image/" + format, body };
+      }
     }
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
 }
 
-async function scale(bytes, preview) {
-  const steps = preview ? previewSteps : thumbSteps;
+export async function scale({ body: bytes, contentType }, preview, platform = process.platform) {
   const limit = preview ? previewLimit : thumbnailLimit;
-  // A cold PowerShell start alone can exceed three seconds on a busy host.
-  // Both deadlines leave room for the card's 15 s JSON-RPC timeout.
-  const timeout = preview ? 12000 : process.platform === "win32" ? 10000 : 3000;
-  const maxBuffer = preview ? 1024 * 1024 : thumbnailLimit;
+  // Both deadlines leave room for the card's 15 s JSON-RPC timeout on busy hosts.
+  const timeout = preview ? 12000 : 10000;
   try {
-    const body = process.platform === "win32" ?
-      await convert(path.join(process.env.SystemRoot, "System32", "WindowsPowerShell", "v1.0", "powershell.exe"),
-        ["-NoLogo", "-NonInteractive", "-NoProfile", "-Command", scaleWindows(steps, limit)], bytes, timeout, maxBuffer) :
-      await scaleMac(bytes, steps, limit, timeout, maxBuffer);
+    if (platform === "darwin") {
+      // Exhausting the encodings is deterministic. Only a transient failure
+      // below warrants asking the card to repeat the same work.
+      return await scaleMac(bytes, contentType, preview ? previewSteps : macThumbSteps, limit, timeout);
+    }
+    if (platform !== "win32") return;
+    const steps = preview ? previewSteps : thumbSteps;
+    const maxBuffer = preview ? 1024 * 1024 : thumbnailLimit;
+    const body = await convert(path.join(process.env.SystemRoot, "System32", "WindowsPowerShell", "v1.0", "powershell.exe"),
+      ["-NoLogo", "-NonInteractive", "-NoProfile", "-Command", scaleWindows(steps, limit)], bytes, timeout, maxBuffer);
     if (!body?.length || body.length > limit) return { retry: true };
     if (body.length <= 12) return;
     const header = body.subarray(0, 12);
     if (matchesFormat(header, "image/jpeg")) return { contentType: "image/jpeg", body };
     if (preview && matchesFormat(header, "image/png")) return { contentType: "image/png", body };
   } catch (error) {
-    if (error?.killed || ["EAGAIN", "ETIMEDOUT", "ERR_CHILD_PROCESS_STDIO_MAXBUFFER"].includes(error?.code)) {
+    if (error?.killed || ["EAGAIN", "ETIMEDOUT"].includes(error?.code) ||
+        (platform === "win32" && error?.code === "ERR_CHILD_PROCESS_STDIO_MAXBUFFER")) {
       return { retry: true };
     }
   }
@@ -427,7 +503,7 @@ async function cardBytes(id, read, preview) {
   } else {
     if (!["win32", "darwin"].includes(process.platform)) return;
     if (work.size >= (preview ? 2 : 4)) return { retry: true };
-    const task = scale(source.body, preview);
+    const task = scale(source, preview);
     work.set(id, task);
     image = await task.finally(() => work.delete(id));
     if (!read(true)) return;

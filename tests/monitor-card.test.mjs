@@ -8,7 +8,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { pathToFileURL } from "node:url";
 import vm from "node:vm";
 import { fixture, identity, readJson, root } from "./fixture.mjs";
-import { cardImage, cardPreviewImage, workspaceFileUri } from "../scripts/lib/live-images.mjs";
+import { cardImage, cardPreviewImage, jpegDimensions, scale, workspaceFileUri } from "../scripts/lib/live-images.mjs";
 import { createLiveTrace, readLiveImage, readLiveSnapshot, readMonitorTrace } from "../scripts/lib/live-trace.mjs";
 
 const ui = { extensions: { "io.modelcontextprotocol/ui": {} } };
@@ -449,6 +449,9 @@ test("an 848×2080 PNG passes through intact, without granting access to sibling
   for (const file of [outside, source]) fs.writeFileSync(file, bytes);
   const fileView = name => workspaceFileUri(f.env.PLUGIN_DATA, cwd, name);
   assert.equal(fileView("shots/screen.png"), pathToFileURL(source).href);
+  const alias = path.join(f.dir, "alias");
+  fs.symlinkSync(cwd, alias, process.platform === "win32" ? "junction" : "dir");
+  assert.equal(workspaceFileUri(f.env.PLUGIN_DATA, alias, "shots/screen.png"), undefined);
   for (const name of [cwd, folder, outside, "../project-other/screen.png", "missing", "file://server/no", "shots/screen.png:secret"]) {
     assert.equal(fileView(name), undefined);
   }
@@ -482,6 +485,168 @@ test("an 848×2080 PNG passes through intact, without granting access to sibling
   assert.equal(fileView("shots/screen.png"), undefined);
   assert.deepEqual(await preview(0), { status: "ok", original: true, data_uri: "data:image/png;base64," + bytes.toString("base64") });
   await c.data("control", { action: "cancel", job_id }, { meta });
+});
+
+// Minimal headers for the simulated encoder. The 4K MCP case below still uses
+// the platform's real decoder and encoder.
+function jpegFrame(width, height, marker = 0xc0) {
+  const header = Buffer.from("ffd8ffc0000b080000000001011100", "hex");
+  header[3] = marker;
+  header.writeUInt16BE(height, 7);
+  header.writeUInt16BE(width, 9);
+  return header;
+}
+
+function pngHeader(width, height) {
+  const header = Buffer.alloc(33);
+  Buffer.from("89504e470d0a1a0a0000000d49484452", "hex").copy(header);
+  header.writeUInt32BE(width, 16);
+  header.writeUInt32BE(height, 20);
+  return header;
+}
+
+test("JPEG dimensions skip embedded APP thumbnails, tables and fill bytes and stop before scan data", () => {
+  const embedded = jpegFrame(32, 18);
+  const app = Buffer.from("ffd8ffe10000", "hex");
+  app.writeUInt16BE(embedded.length + 2, 4);
+  for (const marker of [0xc0, 0xc1, 0xc2]) {
+    const frame = jpegFrame(480, 270, marker);
+    const jpeg = Buffer.concat([app, embedded, Buffer.from("ffc40004ffc0ff", "hex"), frame.subarray(2)]);
+    assert.deepEqual(jpegDimensions(jpeg), { width: 480, height: 270 });
+    for (let i = 0; i < jpeg.length; i++) assert.equal(jpegDimensions(jpeg.subarray(0, i)), undefined);
+  }
+  for (const prefix of ["", "ffd8ffe00000", "ffd8ffe00001", "ffd8ffe0ffff", "ffd8ffda", "ffd8ffd9", "ffd8ff00"]) {
+    assert.equal(jpegDimensions(Buffer.concat([Buffer.from(prefix, "hex"), embedded.subarray(2)])), undefined);
+  }
+  assert.equal(jpegDimensions(jpegFrame(0, 270)), undefined);
+  const bad = jpegFrame(480, 270);
+  bad[11] = 3; // component count disagrees with the segment length
+  assert.equal(jpegDimensions(bad), undefined);
+});
+
+// Exercise the actual execFile wrapper, private files and cleanup on every OS.
+function mockSips(t, respond) {
+  const calls = [];
+  t.mock.method(childProcess, "execFile", (exe, args, options, done) => {
+    const stdin = new EventEmitter();
+    stdin.end = (...chunks) => {
+      const output = args.at(-2) === "--out" ? args.at(-1) : undefined;
+      const input = args.at(output ? -3 : -1);
+      const flags = args.slice(0, output ? -3 : -1);
+      const call = { exe, flags, options, input, output, chunks, bytes: fs.readFileSync(input) };
+      calls.push(call);
+      const result = respond(call, calls.length - 1);
+      if (output && Buffer.isBuffer(result)) fs.writeFileSync(output, result, { flag: "wx" });
+      stdin.emit("error", Object.assign(new Error("unused pipe closed"), { code: "EPIPE" }));
+      queueMicrotask(() => done(result instanceof Error ? result : null, output ? Buffer.from("sips log") : result));
+    };
+    return { stdin };
+  });
+  t.after(() => {
+    for (const call of calls) {
+      assert.equal(call.exe, "/usr/bin/sips");
+      assert.deepEqual(call.chunks, []);
+      assert.equal(fs.existsSync(path.dirname(call.input)), false);
+    }
+  });
+  return calls;
+}
+
+test("macOS thumbnails use a typed private source and retry an oversized or unscaled JPEG at the same edge", async t => {
+  t.mock.method(Date, "now", () => 0);
+  const source = { contentType: "image/png", body: pngHeader(3840, 2160) };
+  const jpeg = Buffer.alloc(180 * 1024);
+  jpegFrame(480, 270, 0xc2).copy(jpeg);
+  const outputs = [Buffer.concat([jpeg, Buffer.alloc(1)]), jpeg, jpegFrame(3840, 2160), jpeg, jpeg];
+  const calls = mockSips(t, (_, i) => outputs[i]);
+  for (let i = 0; i < 3; i++) {
+    assert.deepEqual(await scale(source, false, "darwin"), { contentType: "image/jpeg", body: jpeg });
+  }
+  assert.equal(calls.length, 5);
+  for (const [i, call] of calls.entries()) {
+    assert.equal(path.basename(call.input), "source.png");
+    assert.deepEqual(call.bytes, source.body);
+    assert.equal(path.dirname(call.output), path.dirname(call.input));
+    assert.equal(path.extname(call.output), ".jpg");
+    assert.deepEqual(call.flags, [i % 2 ? "--resampleWidth" : "-Z", "480", "-s", "format", "jpeg",
+      "-s", "formatOptions", i % 2 ? "normal" : "85"]);
+    assert.equal(call.options.timeout, 10000);
+  }
+  assert.notEqual(calls[0].input, calls[2].input);
+});
+
+test("macOS previews try PNG then JPEG from the original with one 12 second deadline and an inclusive 640 KiB limit", async t => {
+  let now = 0;
+  t.mock.method(Date, "now", () => now);
+  const source = { contentType: "image/jpeg", body: jpegFrame(3840, 2160) };
+  const large = Buffer.alloc(640 * 1024 + 1);
+  const jpeg = Buffer.alloc(640 * 1024);
+  jpegFrame(1920, 1080).copy(jpeg);
+  const calls = mockSips(t, ({ flags }, i) => {
+    now += 1000;
+    if (i === 2) return jpeg;
+    if (i === 7) return jpegFrame(1280, 720);
+    const width = Number(flags[1]);
+    (flags.includes("png") ? pngHeader : jpegFrame)(width, width * 9 / 16).copy(large);
+    return large;
+  });
+  assert.deepEqual(await scale(source, true, "darwin"), { contentType: "image/jpeg", body: jpeg });
+  assert.equal(calls.length, 3);
+  assert.deepEqual(await scale(source, true, "darwin"), { contentType: "image/jpeg", body: jpegFrame(1280, 720) });
+  assert.deepEqual(calls.slice(3).map(c => c.flags), [
+    ["-Z", "1600", "-s", "format", "png"],
+    ["-Z", "1440", "-s", "format", "png"],
+    ["-Z", "1920", "-s", "format", "jpeg", "-s", "formatOptions", "92"],
+    ["-Z", "1600", "-s", "format", "jpeg", "-s", "formatOptions", "90"],
+    ["-Z", "1280", "-s", "format", "jpeg", "-s", "formatOptions", "85"],
+  ]);
+  assert.deepEqual(calls.map(c => c.options.timeout), [12000, 11000, 10000, 12000, 11000, 10000, 9000, 8000]);
+  for (const call of calls) {
+    assert.equal(path.basename(call.input), "source.jpg");
+    assert.deepEqual(call.bytes, source.body);
+    assert.equal(path.extname(call.output), call.flags.includes("png") ? ".png" : ".jpg");
+  }
+});
+
+test("macOS re-encodes small images without upscaling or repeating identical PNG attempts", async t => {
+  const source = { contentType: "image/png", body: pngHeader(240, 360) };
+  const calls = mockSips(t, ({ output }, i) => {
+    if (!output) return Buffer.from("  pixelWidth: 240\n  pixelHeight: 360\n");
+    if (i === 1) return Buffer.alloc(640 * 1024 + 1);
+    return output.endsWith(".png") ? source.body : jpegFrame(240, 360);
+  });
+  assert.deepEqual((await scale(source, false, "darwin")).body, jpegFrame(240, 360));
+  assert.equal((await scale(source, true, "darwin")).contentType, "image/jpeg");
+  const bmp = { contentType: "image/bmp", body: Buffer.from("BM") };
+  assert.deepEqual(await scale(bmp, true, "darwin"), source);
+  assert.equal(path.basename(calls[3].input), "source.bmp");
+  assert.deepEqual(calls.map(c => c.flags), [
+    ["-s", "format", "jpeg", "-s", "formatOptions", "85"],
+    ["-s", "format", "png"],
+    ["-s", "format", "jpeg", "-s", "formatOptions", "92"],
+    ["-g", "pixelWidth", "-g", "pixelHeight"],
+    ["-s", "format", "png"],
+  ]);
+});
+
+test("macOS distinguishes unusable output from transient decoder failures and an exhausted preview deadline", async t => {
+  let now = 0, result;
+  t.mock.method(Date, "now", () => now);
+  const source = { contentType: "image/png", body: pngHeader(2160, 3840) };
+  const calls = mockSips(t, () => { now += 3000; return result; });
+  for (result of [undefined, Buffer.alloc(0), pngHeader(270, 480), Buffer.alloc(180 * 1024 + 1),
+    Object.assign(new Error("unsupported image"), { code: 13 })]) {
+    assert.equal(await scale(source, false, "darwin"), undefined);
+  }
+  assert.equal(calls.length, 10);
+  assert.equal(calls[1].flags[0], "--resampleHeight");
+  for (result of [Object.assign(new Error("timeout"), { killed: true }), Object.assign(new Error("busy"), { code: "EAGAIN" })]) {
+    assert.deepEqual(await scale(source, false, "darwin"), { retry: true });
+  }
+  assert.equal(calls.length, 12);
+  result = Buffer.alloc(640 * 1024 + 1);
+  assert.deepEqual(await scale(source, true, "darwin"), { retry: true });
+  assert.deepEqual(calls.slice(12).map(c => c.options.timeout), [12000, 9000, 6000, 3000]);
 });
 
 test("one Windows preview process tries the ordered encodings, with no grant after a timeout or revocation", {
@@ -587,10 +752,8 @@ test("a real 4K ImageView is downscaled over MCP, the Live original is untouched
     assert.equal(a.status, "ok");
     assert.match(a.data_uri, /^data:image\/jpeg;base64,/);
     const bytes = Buffer.from(a.data_uri.split(",")[1], "base64");
-    const sof = bytes.indexOf(Buffer.from([255,192]));
-    assert(sof > 0 && bytes.length < 180 * 1024);
-    assert.equal(bytes.readUInt16BE(sof + 7), 480);
-    assert(bytes.readUInt16BE(sof + 5) <= 480);
+    assert(bytes.length <= 180 * 1024);
+    assert.deepEqual(jpegDimensions(bytes), { width: 480, height: 270 });
     assert.deepEqual(await get(), a);
     assert.equal(hd.structuredContent.status, "ok");
     assert.equal(hd.structuredContent.original, false);
@@ -600,6 +763,15 @@ test("a real 4K ImageView is downscaled over MCP, the Live original is untouched
     if (process.platform === "win32") {
       assert.match(hd.structuredContent.data_uri, /^data:image\/png;base64,/);
       assert.deepEqual([large.readUInt32BE(16), large.readUInt32BE(20)], [1600, 900]);
+    } else if (hd.structuredContent.data_uri.startsWith("data:image/png;base64,")) {
+      const width = large.readUInt32BE(16);
+      assert([1600, 1440].includes(width));
+      assert.equal(large.readUInt32BE(20), width * 9 / 16);
+    } else {
+      assert.match(hd.structuredContent.data_uri, /^data:image\/jpeg;base64,/);
+      const { width, height } = jpegDimensions(large);
+      assert([1920, 1600, 1280].includes(width));
+      assert.equal(height, width * 9 / 16);
     }
     assert.deepEqual(await preview(), hd);
     const peer = await f.connect(false, ui);
