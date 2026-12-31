@@ -1661,12 +1661,11 @@ function createCodexAppJob(mode, args, requestFingerprint, conversationId, inlin
   const trace = createLiveTrace({
     jobId, mode, startedAt: job.wallStart, title: args.title, cwd: args.cwd, conversationId, ephemeral: isEphemeral,
     monitorId: job.monitorId,
-    effort: args.effort, serviceTier: args.service_tier,
     prompt: args.prompt || args.reviewTarget?.instructions,
     privateValues: [clientRequestKey, args.developer_instructions], deferWrite: true,
   });
   job.forgetTrace = trace.forget;
-  job.estimateProgress = trace.progress;
+  job.progress = trace.progress;
 
   function notifyWaitersHandshake() {
     if (handshakeResolved) return;
@@ -2015,6 +2014,10 @@ function createCodexAppJob(mode, args, requestFingerprint, conversationId, inlin
         if (!job.projectId) job.notices.push("Project ID unavailable on this server. Desktop grouping depends on cwd.");
       }
       let instructions = args.developer_instructions;
+      if (mode === "start" && !isEphemeral) {
+        const planHint = "For multi-step tasks, prefer the native plan tool to keep 3–6 concise steps up to date as you work, skipping it for simple one-step questions.";
+        instructions = [instructions, planHint].filter(Boolean).join("\n");
+      }
       if (job.requestedRelativeDir) {
         const hint = "Requested working subdirectory relative to project root: " + JSON.stringify(job.requestedRelativeDir);
         instructions = [instructions, hint].filter(Boolean).join("\n");
@@ -2398,7 +2401,6 @@ function createCodexAppJob(mode, args, requestFingerprint, conversationId, inlin
       const tier = confirmedTier(settings);
       if (tier !== undefined) job.serviceTier = tier;
       if (Object.hasOwn(settings, "effort")) job.confirmedEffort = settings.effort;
-      trace.settings({ effort: job.confirmedEffort, serviceTier: job.serviceTier });
     }
 
     async function prepareTurn(result) {
@@ -2476,6 +2478,7 @@ function createCodexAppJob(mode, args, requestFingerprint, conversationId, inlin
       if (msg.method === "thread/tokenUsage/updated") {
         const usage = msg.params.tokenUsage;
         if (currentTurn && recordUsage(usage)) {
+          trace.updateUsage(job.turnUsage, job.usageExact);
           recordProgress("Turn token usage increased", null, receivedAt);
         } else {
           if (!turnPending && !job.turnId && tid === job.threadId && evTurnId && usage?.total) priorUsage = usage.total;
@@ -2765,8 +2768,7 @@ function createCodexAppJob(mode, args, requestFingerprint, conversationId, inlin
           }
           expireIfDue(receivedAt);
           job.turnId = turnId;
-          trace.settings({ effort: job.confirmedEffort, serviceTier: job.serviceTier ?? job.configTier });
-          trace.start({ workdir, projectDir: job.draft?.sourceCwd, draftId: job.draftId, name: traceTitle(), threadId: job.threadId });
+          trace.start({ workdir, draftId: job.draftId, name: traceTitle(), threadId: job.threadId });
           if (!abortIntent && !finalizationStarted) {
             job.phase = "running";
             job.lastProgressAt = receivedAt;
@@ -2833,7 +2835,7 @@ function jobSnapshot(job) {
     deep_link: job.confirmed && !job.ephemeral ? "codex://threads/" + encodeURIComponent(thread) : null,
     forked_from: job.forkedFrom, archive_status: job.archiveStatus, ephemeral: job.ephemeral,
     phase: job.phase, activity: job.lastActivity, elapsed_seconds: secondsSince(job.startedAt, job.finishedAt ?? performance.now()),
-    progress: job.estimateProgress?.(job.phase),
+    progress: job.progress?.(job.phase),
     timeout_kind: job.timeoutKind, notices: job.notices,
     question_policy: job.questionPolicy, needs_input: job.phase === "waiting_input",
     project_id: job.projectId, project_resolution: job.projectResolution, requested_relative_dir: job.requestedRelativeDir,

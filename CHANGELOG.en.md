@@ -8,17 +8,17 @@ All notable changes to **Codex Pair** (`codex-pair`) are documented in this file
 
 ### Added
 
-- Hosts that support MCP Apps show an **in-chat monitor card** for persistent tasks by default. It shows progress, the latest report, and command and change counts. You can add instructions during an ordinary running task, except while an answer is pending or during a native review. Cancellation requires confirmation. The card collapses when the task ends. Expand the summary or open Codex when the thread is available.
-- **Process images** come only from Codex `imageView` or `ImageView` events in the current turn. The plugin does not scan the project for other images. Codex Live reads verified local images up to 16 MiB each through a token-protected endpoint. The card previews up to the 3 latest images and directs you to Codex Live for files over 512 KiB.
+- The **in-chat monitor card** follows the host theme. It shows native plan steps on a 2px segmented line or uses subtle text shimmer and elapsed time for tasks without a plan. One summary of up to three lines fades up and out before the next appears. Finished cards collapse to a single row about 44px high with an **Open in Codex** link when the thread is available.
+- **Process images** come only from this turn’s `imageView` or `ImageView` events. The card previews up to four recent images and includes the rest in `+N`. For originals over 180 KiB, Windows and macOS use built-in tools to generate thumbnails on demand. When scaling is unavailable, originals up to 512 KiB can appear inline. Codex Live serves verified originals up to 16 MiB each through its token-protected endpoint.
 
 ### Improved
 
-- **Progress estimates** use local task durations for the same project and reasoning effort, the current plan, and execution phases. The remaining time range adjusts as time passes. After 45 seconds without new command output, the UI shows “Waiting for command” and the time spent waiting.
-- `PLUGIN_DATA/progress-stats.json` keeps duration summaries for the 200 most recent successfully completed persistent tasks, without prompts, reply text, or plain-text paths. Local image path mappings are stored separately in `PLUGIN_DATA/live-images/` and removed with the corresponding Live records.
+- New persistent tasks preserve caller instructions and suggest a native plan of 3–6 steps for multi-step work. Progress reports the current phase, observed steps, elapsed time, commands and edits. Only in `waiting_command`, after a running command has produced no new output for at least 45 seconds, does `waiting_command_seconds` report the full silent interval. It is zero in every other phase.
+- Hover over the card or use the keyboard to focus the solid square beside the timer. Select it to reveal **Stop** and **Keep**. Confirmation requires a single-use token for that task, valid for 10 seconds. Additional instructions remain available through the console.
 
 ### Changed
 
-- Codex Live opens in **Briefing** by default. Select the command or file change counts under a report to expand them. Switch to **Technical details** for command output, reasoning summaries, and interactions. Thumbnails appear under the relevant reports. The gallery at the top shows images from the current turn.
+- **Codex Live** puts the task selector, **Brief** and **Details** controls, project, steps, timer and turn usage in a two-row sticky header. The prompt starts collapsed. Brief puts the latest update or result and a three-column gallery first, with links to the full reply and full-screen originals. Expand command and edit counts in place or switch to Details for output, exit codes, file changes, reasoning summaries and interactions.
 - The installation guide includes a request you can paste into an Antigravity chat to install the plugin and run its health checks.
 
 ### Compatibility

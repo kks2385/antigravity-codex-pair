@@ -6,179 +6,120 @@
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
 <title>Codex Pair</title>
 <style>
-:root {
-  color-scheme: light;
-  --canvas: #edf3fa; --paper: #fff; --ink: #16253a; --sub: #52647a;
-  --line: #dae3ee; --edge: #c9d5e3; --glint: #fff; --well: #f0f5fb;
-  --blue: #096598; --tint: #e7f4ff; --bar: #356fe2; --tip: #059996;
-  --amber: #8b4d05; --sand: #fff4e1; --gold: #db8b20; --honey: #f0b548;
-  --green: #087253; --mint: #e2f6ed; --red: #ae3545; --rose: #fff0f0;
-  --aura: #d4e7fbab;
-  --elevate: inset 0 1px var(--glint), 0 1px 2px #142e4a12, 0 6px 14px -5px #1c366029;
-  --inset: inset 0 1px 3px #17395a14, 0 1px 0 var(--glint);
-  --control: inset 0 1px var(--glint), 0 1px 2px #13375a14;
-}
-:root.dark {
-  color-scheme: dark;
-  --canvas: #111923; --paper: #1e2938; --ink: #eff5ff; --sub: #aec0d5;
-  --line: #37475a; --edge: #46586d; --glint: #eff7ff10; --well: #141e2b;
-  --blue: #88d5ff; --tint: #153c56; --bar: #518bff; --tip: #37d9c5;
-  --amber: #ffd18b; --sand: #3e2e1c; --gold: #eba343; --honey: #ffcf72;
-  --green: #7ee0bb; --mint: #173e34; --red: #ffa0a7; --rose: #46232c;
-  --aura: #1e3c5d8a;
-  --elevate: inset 0 1px var(--glint), 0 1px 2px #0005, 0 6px 14px -5px #0009;
-  --inset: inset 0 2px 4px #0004, 0 1px 0 var(--glint);
-  --control: inset 0 1px var(--glint), 0 1px 3px #0003;
-}
+:root { color-scheme: light dark }
+:root.light { color-scheme: light }
+:root.dark { color-scheme: dark }
 * { box-sizing: border-box; min-width: 0 }
 [hidden] { display: none !important }
-html, body { margin: 0; overflow: hidden }
+html, body { background: transparent; margin: 0; padding: 0; overflow: hidden }
 body {
-  --fg: var(--color-text-primary, var(--ink));
-  --muted: var(--color-text-secondary, var(--sub));
-  --surface: color-mix(in srgb, var(--color-background-primary, var(--paper)) 45%, var(--paper));
-  --stroke: color-mix(in srgb, var(--color-border-tertiary, var(--line)) 35%, var(--line));
-  color: var(--fg); font: 13px/1.55 var(--font-sans, system-ui, "Segoe UI", "Microsoft YaHei", sans-serif);
+  --fg: var(--color-text-primary, light-dark(#141416, #f2f3f5));
+  --sub: var(--color-text-secondary, color-mix(in srgb, var(--fg) 68%, transparent));
+  --muted: var(--color-text-tertiary, color-mix(in srgb, var(--fg) 55%, transparent));
+  --line: var(--color-border-secondary, color-mix(in srgb, var(--fg) 10%, transparent));
+  --edge: var(--color-border-primary, color-mix(in srgb, var(--fg) 16%, transparent));
+  --hover: color-mix(in srgb, var(--fg) 6%, transparent);
+  --warn: var(--color-status-warn, light-dark(#a45708, #e7ad51));
+  --mono: var(--font-mono, ui-monospace, "SFMono-Regular", Consolas, monospace);
+  color: var(--fg);
+  font: 13px/1.55 var(--font-sans, -apple-system, BlinkMacSystemFont, "Segoe UI", "Microsoft YaHei UI", system-ui, sans-serif);
   -webkit-font-smoothing: antialiased;
 }
-main {
-  padding: 8px 9px 11px; border-radius: 20px;
-  background: radial-gradient(ellipse at top left, var(--aura), transparent 65%), var(--canvas);
-}
-article, #notice {
-  --tone: var(--blue); --tag: var(--tint); --dot: var(--bar);
-  background: var(--surface); border: 1px solid var(--stroke); border-radius: 14px;
-  box-shadow: var(--elevate); padding: 13px 15px 11px;
-}
-#notice { font-size: 12px; padding: 10px 13px; color: var(--muted) }
-article.wait { --tone: var(--amber); --tag: var(--sand); --dot: var(--gold) }
-article.done { --tone: var(--green); --tag: var(--mint); --dot: var(--green) }
-article.error { --tone: var(--red); --tag: var(--rose); --dot: var(--red) }
-article.stopped { --tone: var(--muted); --tag: var(--well); --dot: var(--sub) }
-button, input { font: inherit; color: inherit }
-svg { display: inline-block; width: 14px; height: 14px; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; fill: none; flex: none }
 button {
-  display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0; gap: 5px;
-  background: transparent; border: 1px solid transparent; border-radius: 8px;
-  padding: 5px 8px; min-height: 30px; line-height: 18px; font-size: 12px; font-weight: 550;
-  color: var(--blue); cursor: pointer; transition: background .16s, border-color .16s, box-shadow .16s;
+  background: transparent; color: var(--sub); border: 0; border-radius: 5px;
+  padding: 3px 6px; cursor: pointer; font: inherit; white-space: nowrap;
+  transition: background .15s, opacity .15s, color .15s;
 }
-button:enabled:hover { background: var(--tag); border-color: color-mix(in srgb, currentColor 20%, transparent) }
-button:enabled:active { box-shadow: var(--inset) }
-button:disabled { cursor: default; color: var(--muted); opacity: .72 }
-:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px }
-.raised { background: var(--surface); border-color: var(--edge); box-shadow: var(--control) }
-#cancel { color: var(--muted) }
-#cancel:enabled:hover, #cancel.armed { color: var(--red); border-color: color-mix(in srgb, var(--red) 32%, transparent); background: var(--rose) }
-header, .identity, .detail, #archive, #phaseRow, footer, #actions, #media, #composer, #paging, .previewHead, .stat {
-  display: flex; align-items: center;
+button:hover { background: var(--hover); color: var(--fg) }
+button:focus-visible { outline: 1.5px solid var(--fg); outline-offset: 1px }
+button:disabled { cursor: default; opacity: .45 }
+.ellipsis { white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
+#notice, #message { color: var(--sub); font-size: 12px; padding: 5px 0 }
+#message { margin: 5px 14px }
+#card {
+  background: color-mix(in srgb, var(--fg) 2.5%, transparent);
+  border: 1px solid var(--line); border-radius: 11px; transition: border-color .18s;
 }
-header, footer { gap: 8px; justify-content: space-between; flex-wrap: wrap }
-.identity { gap: 9px; flex: 1 1 176px }
-.dot {
-  display: block; width: 8px; height: 8px; margin-left: 3px; border-radius: 50%;
-  background: var(--dot); box-shadow: 0 0 0 4px color-mix(in srgb, var(--dot) 12%, transparent); flex: none;
+#card:hover { border-color: var(--edge) }
+header, #plan, #media, #strip, footer, #stats, .preview-head, #confirm { display: flex; align-items: center }
+header { gap: 9px; height: 42px; padding: 0 14px }
+.active header { height: 34px; padding-top: 12px }
+#title { flex: 1; margin: 0; font-size: 13px; font-weight: 580; letter-spacing: -.01em }
+#status, #fraction, #elapsed, #archive, #extra, footer, #confirm, #open, .preview-head {
+  color: var(--muted); font-size: 11.5px; font-variant-numeric: tabular-nums; white-space: nowrap;
 }
-.active .dot { animation: pulse 2.8s ease-in-out infinite }
-@keyframes pulse { 50% { box-shadow: 0 0 0 5px color-mix(in srgb, var(--dot) 22%, transparent) } }
-h1, .ellipsis { overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
-h1 { flex: 1; font-size: 14px; font-weight: 650; line-height: 22px; margin: 0; letter-spacing: .01em }
-.detail { gap: 10px; flex-shrink: 0 }
-#status { color: var(--tone); background: var(--tag); font-size: 11.5px; font-weight: 600; line-height: 21px; padding: 0 8px; border-radius: 12px }
-.time { display: inline-flex; gap: 5px; align-items: center; color: var(--muted); font-variant-numeric: tabular-nums; font-size: 12px; font-weight: 550 }
-.time svg { width: 13px; height: 13px }
-#progress, #preview, #composer {
-  border-radius: 10px; background: var(--well); border: 1px solid var(--stroke); box-shadow: var(--inset);
+#status, #fraction, #elapsed, #archive, #open, #extra, #cancel, #confirm { flex: none }
+#fraction, #elapsed, #extra { font-family: var(--mono) }
+#archive { max-width: 65%; overflow: hidden; text-overflow: ellipsis }
+.stopped #archive { max-width: 48% }
+#fraction, #open, #confirm { color: var(--sub) }
+#status { color: var(--warn) }
+.active #status, .done #status { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%) }
+#spinner { flex: none; width: 12px; height: 12px; border-radius: 50%; border: 1.5px solid var(--edge); border-top-color: var(--fg); animation: spin 1.15s linear infinite }
+@keyframes spin { to { transform: rotate(360deg) } }
+.wait #spinner { width: 6px; height: 6px; margin: 0 3px; border: 0; background: var(--warn); animation: none }
+#check { width: 14px; height: 14px; color: var(--color-status-ok, light-dark(#15803d, #4ade80)); flex: none }
+.done #title { font-weight: 520 }
+#cancel { display: grid; place-items: center; width: 22px; height: 22px; padding: 0; opacity: .28 }
+#cancel::after { content: ""; width: 7px; height: 7px; border-radius: 1.5px; background: currentColor }
+#card:hover #cancel, #card:focus-within #cancel { opacity: 1 }
+#confirm { gap: 4px; animation: reveal .18s ease-out }
+#confirm button { font-weight: 550 }
+#yes { color: var(--color-status-danger, light-dark(#b42318, #ff8f85)) }
+#body { padding: 0 14px 12px }
+#plan { margin-top: 9px; gap: 10px; color: var(--sub); font-size: 12px }
+#segments { display: flex; gap: 4px; max-width: 42%; flex: none }
+#segments i { width: 14px; height: 2px; border-radius: 2px; background: var(--edge) }
+#segments .done { background: var(--fg); opacity: .65 }
+#segments .now { background: var(--fg); width: 22px }
+#phase { font-weight: 500 }
+#wait { font-variant-numeric: tabular-nums; flex: none }
+@media (prefers-reduced-motion: no-preference) and (forced-colors: none) {
+  .shimmer {
+    background: linear-gradient(100deg, var(--sub) 28%, var(--fg) 50%, var(--sub) 72%);
+    background-size: 240% 100%; background-clip: text; color: transparent;
+    animation: shimmer 3.2s ease-in-out infinite;
+  }
 }
-#progress { padding: 9px 12px 11px; margin: 12px 0 10px; transition: background .45s, border-color .45s }
-.wait #progress { background: color-mix(in srgb, var(--sand) 82%, var(--well)); border-color: color-mix(in srgb, var(--gold) 36%, var(--stroke)) }
-#phaseRow { gap: 4px 9px; flex-wrap: wrap; font-size: 12px; margin-bottom: 8px }
-#phase { color: var(--tone); font-weight: 650 }
-#estimate { font-size: 11.5px; color: var(--muted) }
-.wait #estimate { color: var(--amber) }
-#percent { margin-left: auto; font-size: 13px; font-weight: 700; color: var(--tone); font-variant-numeric: tabular-nums }
-#track { height: 6px; overflow: hidden; border-radius: 9px; background: color-mix(in srgb, var(--edge) 63%, transparent); box-shadow: inset 0 1px 2px #112d5017 }
-#bar {
-  height: 100%; width: 0; position: relative; overflow: hidden; border-radius: inherit;
-  background: linear-gradient(100deg, var(--bar), var(--tip)); transition: width 1.75s cubic-bezier(.23,.65,.34,1);
-}
-#bar::after { content: ""; position: absolute; inset: 0; background: linear-gradient(100deg, transparent 25%, #ffffff57, transparent 75%); animation: glint 4s ease-in-out infinite }
-@keyframes glint { 0%,20% { transform: translateX(-110%) } 80%,100% { transform: translateX(110%) } }
-.wait #bar { background: linear-gradient(90deg, var(--gold), var(--honey)); animation: breathe 3s ease-in-out infinite }
-.wait #bar::after { display: none }
-@keyframes breathe { 50% { opacity: .65 } }
+@keyframes shimmer { from { background-position: 100% 0 } to { background-position: -100% 0 } }
 #summary {
-  line-height: 21px; font-size: 13px; margin: 0; overflow-wrap: anywhere; white-space: pre-wrap;
-  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 4; overflow: hidden;
+  margin: 10px 0 0; font-size: 12.5px; line-height: 1.6;
+  overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden;
 }
-#summary.expanded { display: block; -webkit-line-clamp: unset }
-#paging { gap: 4px; margin-top: 3px; flex-wrap: wrap }
-#paging button, .previewHead button { padding: 2px 5px; min-height: 24px; font-size: 11.5px }
-#more[aria-expanded="true"] svg, #detailToggle[aria-expanded="true"] svg { transform: rotate(180deg) }
-#page { font-size: 11px; color: var(--muted) }
-#media { gap: 7px; margin-top: 10px; flex-wrap: wrap }
-#strip { display: flex; align-items: center; gap: 6px; max-width: 100% }
-.thumb { position: relative; border-radius: 8px; padding: 2px; width: clamp(48px, 15vw, 77px); height: clamp(34px, 10vw, 49px);
-  background: var(--well); border: 1px solid var(--edge); box-shadow: var(--control); flex-shrink: 1 }
-.thumb img { display: block; width: 100%; height: 100%; object-fit: cover; border-radius: 5px }
-.thumb:hover img { filter: brightness(1.08) }
-.thumb[aria-expanded="true"] { border-color: var(--blue); box-shadow: 0 0 0 1px var(--blue) }
-#extra, #large, #missing, #reason, #message, #archiveCount {
-  font-size: 11.5px; color: var(--muted); line-height: 17px; overflow-wrap: anywhere;
+#media, #strip { gap: 7px }
+#media { margin-top: 11px }
+.thumb { padding: 0; width: 72px; aspect-ratio: 18 / 11; overflow: hidden; border-radius: 6px; background: var(--hover); transition: transform .16s }
+.thumb img { width: 100%; height: 100%; display: block; object-fit: cover }
+.thumb:hover { transform: translateY(-1px) }
+.thumb[aria-expanded="true"] { outline: 1px solid var(--sub); outline-offset: 1px }
+#preview { margin-top: 10px; animation: reveal .24s ease-out }
+@keyframes reveal { from { opacity: 0; transform: translateY(4px) } to { opacity: 1; transform: translateY(0) } }
+#photo { display: block; max-width: 100%; max-height: 300px; margin: 0 auto; border-radius: 5px; object-fit: contain }
+.preview-head, footer { justify-content: space-between; gap: 10px }
+.preview-head { margin-top: 4px }
+#closePhoto { flex: none }
+footer { margin-top: 10px; padding-top: 8px; border-top: 1px solid var(--color-border-tertiary, var(--hover)) }
+#stats { gap: 5px }
+#stats span + span::before { content: "·"; margin-right: 5px; color: var(--muted) }
+#failures { color: var(--warn) }
+@media (max-width: 450px) {
+  header { gap: 6px; padding-inline: 10px }
+  #body { padding-inline: 10px }
+  #media, #strip { gap: 5px }
+  #model { display: none }
+  #openLabel { display: none }
+  #open { font-size: 15px; padding-inline: 3px }
+  #archive, #stats, #fraction, #elapsed { font-size: 11px }
 }
-#extra { white-space: nowrap; font-weight: 550 }
-#large, #missing { background: var(--well); padding: 3px 7px; border-radius: 7px; border: 1px solid var(--stroke) }
-#preview { margin: 9px 0 0; padding: 6px 9px 9px }
-.previewHead { gap: 8px; margin: 0 0 6px; font-size: 11.5px; color: var(--muted) }
-#filename { flex: 1 }
-#photo { display: block; width: 100%; height: clamp(100px, 33vw, 180px); object-fit: contain }
-footer { position: relative; margin-top: 12px; border-top: 1px solid var(--stroke); padding-top: 9px }
-#stats { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 12px; font-size: 11.5px; color: var(--muted); font-variant-numeric: tabular-nums }
-.stat { gap: 4px; white-space: nowrap }
-#failures { color: var(--amber); background: var(--sand); padding: 1px 6px; border-radius: 5px; font-weight: 550 }
-#actions, #archive { gap: 6px; margin-left: auto; flex-wrap: wrap; justify-content: flex-end }
-#reason, #message { margin: 7px 0 0; text-align: right }
-#message { color: var(--tone) }
-#message.problem { color: var(--amber) }
-#composer { gap: 6px; margin-top: 8px; padding: 5px }
-#composer:focus-within { border-color: var(--blue) }
-#input { flex: 1; background: transparent; outline: none; border: none; padding: 4px 6px }
-#input::placeholder { color: var(--muted) }
-#send:enabled { background: #0a6caa; color: white; border-color: #076097; padding-inline: 11px; box-shadow: var(--control) }
-#send:enabled:hover { background: #075f99 }
-article:not(.active) { padding: 9px 12px }
-article:not(.active) .identity { flex-basis: 120px }
-article:not(.active) h1 { font-size: 13px; letter-spacing: normal }
-article:not(.active) .detail { gap: 7px }
-article:not(.active) #archive { gap: 3px }
-article:not(.active) #detailToggle { padding-inline: 5px }
-article:not(.active) #body { border-top: 1px solid var(--stroke); margin-top: 9px; padding-top: 10px }
-article:not(.active) footer { border: 0; padding: 0; margin-top: 9px }
-#archiveCount { white-space: nowrap }
-@media (max-width: 500px) {
-  .identity { flex-basis: 120px }
-  #estimate { order: 3; flex-basis: 100% }
-  #phaseRow { row-gap: 1px }
-  #progress { padding: 8px 10px 10px }
-  #actions { gap: 4px }
-  #stats { gap: 4px 9px }
-}
-@media (max-width: 380px) {
-  main { padding: 5px 5px 8px; border-radius: 15px }
-  article, article:not(.active) { padding: 10px 11px; border-radius: 12px }
-  header, footer, .detail { gap: 7px }
-  .identity, article:not(.active) .identity { flex-basis: 82px; gap: 8px }
-  #archiveCount { display: none }
-  h1 { font-size: 13px }
-  #status { padding-inline: 6px }
-  #actions button, #archive button { padding-inline: 6px; font-size: 11.5px }
-  #summary { line-height: 20px }
-  #media { gap: 5px }
-}
-@media (max-width: 260px) {
-  #actions svg, #archive svg, .time svg { display: none }
-  .identity, article:not(.active) .identity { flex-basis: 100% }
-  #archive, #actions { margin-left: 0; justify-content: flex-start }
+@media (max-width: 320px) {
+  header { gap: 5px }
+  #title { font-size: 12px }
+  #confirm { gap: 2px; font-size: 11px }
+  #confirm button { padding-inline: 4px }
+  #plan { gap: 7px; font-size: 11.5px }
+  #stats { gap: 3px; font-size: 10.5px }
+  #stats span + span::before { margin-right: 3px }
+  #archive { font-size: 10.5px }
 }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important }
@@ -190,52 +131,34 @@ article:not(.active) footer { border: 0; padding: 0; margin-top: 9px }
   <div id="notice" role="status" class="ellipsis">Codex Pair</div>
   <article id="card" aria-labelledby="title" hidden>
     <header>
-      <div class="identity"><span class="dot"></span><h1 id="title" dir="auto"></h1></div>
-      <div class="detail">
-        <span id="status" role="status"></span>
-        <span class="time"><svg aria-hidden="true" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg><span id="elapsed"></span></span>
-        <span id="archiveCount"></span>
+      <span id="spinner" aria-hidden="true"></span>
+      <span id="check" hidden><svg width="14" height="14" aria-hidden="true" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 8.5 6.5 11.5 12.5 4.5"/></svg></span>
+      <h1 id="title" class="ellipsis" dir="auto"></h1>
+      <span id="status" role="status"></span>
+      <span id="fraction" hidden></span>
+      <span id="elapsed"></span>
+      <button id="cancel" aria-controls="confirm" hidden></button>
+      <div id="confirm" role="group" aria-labelledby="question" hidden>
+        <span id="question"></span><button id="yes"></button><button id="keep"></button>
       </div>
-      <div id="archive" hidden>
-        <button id="detailToggle" aria-expanded="false" aria-controls="body"><span id="detailLabel"></span><svg aria-hidden="true" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></svg></button>
-        <button id="open" class="raised" hidden><span id="openLabel"></span><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M9 5H6a2 2 0 0 0-2 2v11a2 2 0 0 0 2 2h11a2 2 0 0 0 2-2v-3M13 4h7v7m0-7L10 14"/></svg></button>
-      </div>
+      <span id="archive" hidden></span>
+      <button id="open" hidden><span id="openLabel"></span> ↗</button>
     </header>
     <div id="body">
-      <section id="progress">
-        <div id="phaseRow"><span id="phase"></span><span id="estimate"></span><span id="percent"></span></div>
-        <div id="track" role="progressbar" aria-labelledby="phase" aria-valuemin="0" aria-valuemax="100"><div id="bar"></div></div>
-      </section>
-      <p id="summary" dir="auto"></p>
-      <div id="paging" hidden>
-        <button id="more" aria-expanded="false" aria-controls="summary"><span id="moreLabel"></span><svg aria-hidden="true" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></svg></button>
-        <button id="prev" hidden></button><span id="page" hidden></span><button id="next" hidden></button>
+      <div id="plan">
+        <span id="segments" aria-hidden="true" hidden></span>
+        <span id="phase" class="ellipsis" dir="auto"></span><span id="wait" hidden></span>
       </div>
-      <div id="media" hidden>
-        <div id="strip"></div><span id="extra"></span><span id="large" hidden></span><span id="missing" hidden></span>
-      </div>
+      <p id="summary" dir="auto" aria-live="polite" aria-atomic="true" hidden></p>
+      <div id="media" hidden><div id="strip"></div><span id="extra" hidden></span></div>
       <div id="preview" hidden>
-        <div class="previewHead"><span id="filename" class="ellipsis" dir="auto"></span><button id="closePhoto"></button></div>
         <img id="photo" alt="">
+        <div class="preview-head"><span id="filename" class="ellipsis" dir="auto"></span><button id="closePhoto"></button></div>
       </div>
       <footer>
-        <div id="stats">
-          <span class="stat"><svg aria-hidden="true" viewBox="0 0 24 24"><rect x="2" y="4" width="20" height="16" rx="3"/><path d="m6 9 3 3-3 3m6 0h5"/></svg><span id="commands"></span></span>
-          <span class="stat"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M13 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9l-7-6Zm0 0v6h7M8 13h8m-8 4h5"/></svg><span id="changes"></span></span>
-          <span id="failures" hidden></span>
-        </div>
-        <div id="actions">
-          <button id="steer" class="raised" aria-controls="composer" aria-expanded="false" aria-describedby="reason">
-            <svg aria-hidden="true" viewBox="0 0 24 24"><path id="steerIcon"/></svg><span id="steerLabel"></span>
-          </button>
-          <button id="cancel"><svg aria-hidden="true" viewBox="0 0 24 24"><rect x="5" y="5" width="14" height="14" rx="2"/></svg><span id="cancelLabel"></span></button>
-        </div>
+        <div id="stats"><span id="commands"></span><span id="changes"></span><span id="failures" hidden></span></div>
+        <span id="model" class="ellipsis"></span>
       </footer>
-      <div id="reason" hidden></div>
-      <div id="composer" hidden>
-        <input id="input" type="text" maxlength="4000" autocomplete="off" dir="auto">
-        <button id="send" disabled><span id="sendLabel"></span><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 20V4m-7 7 7-7 7 7"/></svg></button>
-      </div>
     </div>
     <div id="message" role="status" hidden></div>
   </article>
@@ -253,22 +176,12 @@ const labels = {
   archived: ["Archived", "已归档"], timed_out: ["Timed out", "已超时"], stopped: ["Stopped", "已停止"], stopping: ["Stopping", "正在停止"],
   exploring: ["Examining context", "核对上下文"], planning: ["Planning", "制定计划"], editing: ["Editing files", "修改文件"],
   reworking: ["Revising changes", "修正改动"], verifying: ["Verifying results", "验证结果"], finalizing: ["Finalizing", "正在收尾"],
-  waiting_command: ["Waiting for command", "等待命令返回"], waiting_input: ["Awaiting confirmation", "等待确认问题"],
-  awaiting: ["Answer in the conversation", "请在主对话中回答"], elapsed: ["Elapsed", "已用时间"], waited: ["Waited", "已等待"],
-  eta: ["Estimated finish", "预计收尾"], estimating: ["Estimating remaining time", "正在估算剩余时间"],
-  command: ["command", "项命令"], change: ["change", "项改动"], image: ["image", "张图片"], failedCount: ["failed", "失败"],
-  expand: ["Expand summary", "展开摘要"], collapse: ["Collapse", "收起"], prev: ["Previous", "上一页"], next: ["Next", "下一页"],
-  preview: ["Preview image", "预览图片"], closePhoto: ["Close preview", "关闭预览"],
-  moreImages: ["more", "张"], large: ["View large images in Codex Live", "大图请在 Codex Live 查看"],
-  missing: ["Image unavailable", "图片不可用"], open: ["Open in Codex", "在 Codex 中打开"],
-  steer: ["Add instruction", "追加指令"], hide: ["Hide", "收起"], enter: ["Enter an additional instruction", "输入追加指令"], send: ["Send", "发送"],
-  cancel: ["Cancel task", "取消任务"], confirm: ["Confirm cancellation", "确认取消"], sending: ["Sending…", "正在发送…"],
-  input_pending: ["Answer the pending question before adding instructions.", "请先在主对话中回答问题，再追加指令。"],
-  native_review: ["Additional instructions are unavailable during a native review.", "原生审查期间无法追加指令。"],
-  other_process: ["Read-only. This task is running in another process.", "任务由其他进程执行，仅可查看。"],
-  not_ready: ["Additional instructions are currently unavailable.", "当前阶段无法追加指令。"],
-  steered: ["Instruction sent", "指令已发送"], uncertain: ["Delivery unconfirmed. Check the task before retrying.", "发送结果未确认，请先核对任务状态。"],
-  confirmation_required: ["Confirm cancellation again.", "请重新确认取消操作。"],
+  waiting_command: ["Waiting for command", "等待命令返回"], waiting_input: ["Waiting for an answer in the main chat", "等待在主对话中确认问题"],
+  elapsed: ["Elapsed", "已用时间"], waited: ["No output for", "无新输出"],
+  command: ["command", "项命令"], change: ["edit", "项改动"], image: ["image", "张图"], failedCount: ["failed", "失败"],
+  preview: ["Preview image", "预览图片"], closePhoto: ["Close preview", "关闭预览"], open: ["Open in Codex", "在 Codex 中打开"],
+  stop: ["Stop task", "停止任务"], question: ["Stop task?", "停止此任务？"], yes: ["Stop", "停止"], keep: ["Keep", "继续"],
+  confirmation_required: ["Confirm again to stop.", "请重新确认停止任务。"],
   open_failed: ["Unable to open this thread in Codex.", "暂时无法在 Codex 中打开此线程。"],
   unavailable: ["Action unavailable. Check the task status.", "操作暂不可用，请核对任务状态。"],
 };
@@ -289,22 +202,10 @@ function duration(value) {
   const two = n => String(n).padStart(2, "0");
   return (s >= 3600 ? two(Math.floor(s / 3600)) + ":" : "") + two(Math.floor(s / 60) % 60) + ":" + two(s % 60);
 }
-function estimate(progress) {
-  const [lo, hi] = progress.eta_range_seconds || [];
-  if (!Number.isFinite(lo) || !Number.isFinite(hi) || hi <= lo || lo < 0) return "";
-  if (progress.confidence === "low" && hi > Math.max(60, lo * 30)) return tr("estimating");
-  const unit = hi >= 10800 ? 3600 : 60;
-  const low = Math.floor(lo / unit), high = Math.ceil(hi / unit);
-  const label = unit === 60 ? (zh ? " 分钟" : " min") : (zh ? " 小时" : " h");
-  const span = low < 1 ? (zh ? high + label + "内" : "within " + high + label) :
-    (zh ? low + "–" + high + label + "后" : "in " + low + "–" + high + label);
-  return tr("eta") + (zh ? " · " : " ") + span;
-}
-
 // Opaque MCP iframes address the parent with "*". Only accept replies from
 // that parent. At most two in-flight requests, including image transfers.
 const pending = new Map(), queue = [];
-let sequence = 0, connected = false, closed = false, lastHeight = 0, lastWidth;
+let sequence = 0, connected = false, closed = false, lastHeight = 0;
 function send(message) { window.parent.postMessage({ jsonrpc: "2.0", ...message }, "*"); }
 function pump() {
   while (!closed && queue.length && pending.size < 2) {
@@ -326,7 +227,9 @@ function pump() {
 function request(method, params, passive = false) {
   return new Promise((resolve, reject) => {
     if (closed) { reject(); return; }
-    queue.push({ method, params, resolve, reject, passive });
+    const entry = { method, params, resolve, reject, passive };
+    if (passive === "image") queue.push(entry);
+    else queue.unshift(entry);
     pump();
   });
 }
@@ -346,12 +249,23 @@ function resize() {
     send({ method: "ui/notifications/size-changed", params: { height } });
   }
 }
-function context(ctx = {}) {
+const themeKeys = new Set();
+function onhostcontextchanged(ctx = {}) {
   const root = document.documentElement;
-  if (ctx.theme) root.classList.toggle("dark", ctx.theme === "dark");
-  for (const [key, value] of Object.entries(ctx.styles?.variables || {})) {
-    if (/^--(?:color|font|border|spacing|shadow)-[\w-]+$/.test(key) && typeof value === "string" &&
-        !/url\s*\(|[;{}\\]/i.test(value)) root.style.setProperty(key, value);
+  if (ctx.theme) {
+    root.classList.toggle("dark", ctx.theme === "dark");
+    root.classList.toggle("light", ctx.theme === "light");
+  }
+  const variables = ctx.styles?.variables;
+  if (variables && typeof variables === "object") {
+    for (const key of themeKeys) root.style.removeProperty(key);
+    themeKeys.clear();
+    for (const [key, value] of Object.entries(variables)) {
+      if (/^--[\w-]+$/.test(key) && typeof value === "string" && !/url\s*\(|[;{}\\]/i.test(value)) {
+        root.style.setProperty(key, value);
+        themeKeys.add(key);
+      }
+    }
   }
   if (typeof ctx.locale === "string") locale = ctx.locale;
   render();
@@ -360,24 +274,25 @@ function context(ctx = {}) {
 const visible = () => document.visibilityState === "visible";
 const active = () => state?.status === "running" || state?.status === "starting";
 let state, jobId, viewId, receiptReady = false, fetching = false, acting = "", feedback = "", problem = false, notice = "loading";
-let receivedAt = 0, pollTimer, tickTimer, confirmTimer, confirmation, archiveOpen = false, composing = false;
-let expanded = false, page = 0, pages = [], layoutKey = "";
+let receivedAt = 0, pollTimer, tickTimer, confirmTimer, confirmation;
+const phaseCode = () => ["waiting_input", "finalizing", "stopping"].includes(state.phase) ?
+  state.phase : state.progress?.phase_code;
 function timing() {
   const p = state.progress || {};
-  const delta = active() && !problem ? Math.floor((Date.now() - receivedAt) / 1000) : 0;
+  const delta = active() && !problem ? Math.max(0, Math.floor((Date.now() - receivedAt) / 1000)) : 0;
   const elapsed = duration((p.elapsed_seconds || 0) + delta);
   text("elapsed", elapsed);
   $("elapsed").title = tr("elapsed") + " · " + elapsed;
   $("elapsed").setAttribute("aria-label", $("elapsed").title);
-  if (p.phase_code === "waiting_command") {
-    text("estimate", tr("waited") + " " + duration((p.waiting_command_seconds || 0) + delta));
-  }
+  showText("wait", phaseCode() === "waiting_command" && p.waiting_command_seconds ?
+    tr("waited") + " " + duration(p.waiting_command_seconds + delta) : "");
 }
 function schedule() {
   clearTimeout(pollTimer);
   clearTimeout(tickTimer);
-  if (!connected || !visible() || !active()) return;
+  if (!connected || !visible() || !receiptReady || (state && !active())) return;
   if (!fetching && !acting) pollTimer = setTimeout(refresh, 2000);
+  if (!state) return;
   const tick = () => {
     if (!connected || !visible() || !active()) return;
     timing();
@@ -396,13 +311,10 @@ async function refresh() {
     if (feedback === "disconnected") feedback = "";
     problem = false;
     uiLanguage = next.ui_language;
-    if (!next.can_steer) composing = false;
     if (!next.can_cancel) disarm();
     state = next.status === "expired" ? { status: "expired" } : next;
     if (!active()) {
-      archiveOpen = expanded = false;
       feedback = "";
-      $("input").value = "";
       closePreview();
     }
     render();
@@ -417,57 +329,40 @@ async function refresh() {
   }
 }
 
-// Wrap at actual rendered lines. Longer reports are paged in place so even
-// narrow views can show all of the excerpt without an iframe scrollbar.
-function report() {
-  if ($("body").hidden || !state) return;
-  const el = $("summary"), value = state.summary || "";
-  const key = [value, expanded, el.clientWidth, zh].join("|");
-  if (key !== layoutKey) {
-    layoutKey = key;
-    el.classList.toggle("expanded", expanded);
-    text("summary", value);
-    el.hidden = !value;
-    pages = [value];
-    if (expanded && value) {
-      pages = [];
-      const chars = Array.from(value);
-      let start = 0;
-      const height = (el.clientWidth < 270 ? 6 : 8) * parseFloat(getComputedStyle(el).lineHeight) + 1;
-      while (start < chars.length) {
-        let lo = start + 1, hi = chars.length;
-        while (lo < hi) {
-          const mid = Math.ceil((lo + hi) / 2);
-          el.textContent = chars.slice(start, mid).join("");
-          if (el.scrollHeight > height) hi = mid - 1;
-          else lo = mid;
-        }
-        pages.push(chars.slice(start, lo).join(""));
-        start = lo;
-      }
-    }
-    $("paging").hidden = !expanded && el.scrollHeight <= el.clientHeight + 1;
+// A single live region and sequential animations prevent overlap. A newer
+// poll during the exit replaces the target without reviving an older line.
+let wanted = "", animation, leaving = false;
+function report(value) {
+  const el = $("summary");
+  wanted = value;
+  if (!value || !el.animate || window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) {
+    animation?.cancel();
+    leaving = false;
+    showText("summary", value);
+    return;
   }
-  page = Math.max(0, Math.min(page, pages.length - 1));
-  if (expanded) text("summary", pages[page]);
-  $("prev").hidden = $("page").hidden = $("next").hidden = pages.length <= 1;
-  $("prev").disabled = !page;
-  $("next").disabled = page + 1 === pages.length;
-  text("page", (page + 1) + " / " + pages.length);
-  text("prev", tr("prev"));
-  text("next", tr("next"));
-  text("moreLabel", tr(expanded ? "collapse" : "expand"));
-  $("more").setAttribute("aria-expanded", String(expanded));
+  if (leaving || el.textContent === value) return;
+  animation?.cancel();
+  const enter = () => {
+    leaving = false;
+    showText("summary", wanted);
+    animation = el.animate([
+      { opacity: 0, transform: "translateY(8px)" }, { opacity: 1, transform: "translateY(0)" },
+    ], { duration: 300, easing: "cubic-bezier(.16, 1, .3, 1)" });
+    resize();
+  };
+  if (!el.textContent) { enter(); return; }
+  leaving = true;
+  const exit = el.animate([
+    { opacity: 1, transform: "translateY(0)" }, { opacity: 0, transform: "translateY(-6px)" },
+  ], { duration: 180, easing: "ease-in", fill: "forwards" });
+  animation = exit;
+  exit.onfinish = () => {
+    if (animation !== exit || !leaving) return;
+    exit.cancel();
+    enter();
+  };
 }
-$("more").onclick = () => {
-  expanded = !expanded;
-  if (expanded) closePreview();
-  page = 0;
-  report();
-  resize();
-};
-$("prev").onclick = () => { page--; report(); resize(); };
-$("next").onclick = () => { page++; report(); resize(); };
 
 // Image bytes are never passed through the public tool or requested by path.
 const cache = new Map();
@@ -481,10 +376,8 @@ function closePreview() {
 function previewImage(entry) {
   if (preview === entry) closePreview();
   else {
-    composing = expanded = false;
     disarm();
     controls();
-    report();
     preview = entry;
     $("photo").src = entry.uri;
     $("photo").alt = entry.name;
@@ -503,8 +396,7 @@ async function loadImage(id, entry) {
   try {
     const data = await call("image", { image_id: id });
     if (closed || cache.get(id) !== entry) return;
-    if (data.too_large_for_inline) entry.large = true;
-    else if (typeof data.data_uri === "string" && /^data:image\/(?:png|jpeg|webp|gif|bmp);base64,/.test(data.data_uri)) {
+    if (typeof data.data_uri === "string" && /^data:image\/(?:png|jpeg|webp|gif|bmp);base64,/.test(data.data_uri)) {
       entry.uri = data.data_uri;
       const btn = document.createElement("button"), img = document.createElement("img");
       entry.button = btn;
@@ -514,6 +406,7 @@ async function loadImage(id, entry) {
       btn.onclick = () => previewImage(entry);
       img.alt = entry.name;
       img.onerror = () => {
+        if (cache.get(id) !== entry) return;
         if (preview === entry) closePreview();
         entry.button = entry.uri = null;
         entry.missing = true;
@@ -521,6 +414,9 @@ async function loadImage(id, entry) {
       };
       btn.append(img);
       img.src = entry.uri;
+    } else if (data.status === "retry_later" && !entry.retryAt) {
+      // Reuse the next visible poll. Never retry a revoked or unsupported file.
+      entry.retryAt = Date.now() + 2000;
     } else entry.missing = true;
   } catch { entry.missing = visible() && !$("body").hidden; }
   finally {
@@ -529,27 +425,28 @@ async function loadImage(id, entry) {
   }
 }
 function gallery() {
-  const events = state?.status === "expired" ? [] : (state?.images || []).slice(-3);
+  const events = active() ? (state.images || []).slice(-4) : [];
   const recent = new Map(events.map(e => [e.image_id, e]));
   for (const [id, entry] of cache) {
-    if (!recent.has(id)) {
+    if (!recent.get(id)?.available) {
       if (preview === entry) closePreview();
       cache.delete(id);
     }
   }
   const buttons = [];
-  let large = false, missing = false;
+  let loading = 0;
   for (const [id, event] of recent) {
+    if (!event.available) continue;
     let entry = cache.get(id);
     if (!entry) cache.set(id, entry = { name: event.basename });
-    if (!event.available) { missing = true; continue; }
     if (entry.button) {
       entry.button.title = tr("preview") + " · " + entry.name;
       entry.button.setAttribute("aria-label", entry.button.title);
       buttons.push([id, entry.button]);
-    } else if (entry.large) large = true;
-    else if (entry.missing) missing = true;
-    else if (visible() && !$("body").hidden && !entry.loading) void loadImage(id, entry);
+    } else if (!entry.missing) {
+      if (!entry.loading && visible() && (!entry.retryAt || entry.retryAt <= Date.now())) void loadImage(id, entry);
+      if (entry.loading && !entry.retryAt) loading++;
+    }
   }
   const key = buttons.map(([id]) => id).join("|");
   if (key !== stripKey) {
@@ -558,11 +455,9 @@ function gallery() {
   }
   $("strip").hidden = !buttons.length;
   text("closePhoto", tr("closePhoto"));
-  const more = (state?.image_count || 0) - events.length;
-  showText("extra", more > 0 ? "+" + more + " " + tr("moreImages") : "");
-  showText("large", large ? tr("large") : "");
-  showText("missing", missing ? tr("missing") : "");
-  $("media").hidden = !(buttons.length || large || missing);
+  const more = active() ? (state.image_count || 0) - buttons.length - loading : 0;
+  showText("extra", more > 0 ? "+" + more : "");
+  $("media").hidden = !(buttons.length || more > 0);
   resize();
 }
 function disarm() {
@@ -571,36 +466,47 @@ function disarm() {
 }
 function expire() {
   state = { status: "expired" };
-  pages = [];
-  layoutKey = "";
-  $("input").value = "";
   closePreview();
   disarm();
   schedule();
   render();
 }
 function controls() {
-  const live = active(), steerable = live && state.can_steer;
-  $("actions").hidden = !live;
-  $("steer").disabled = !steerable || !!acting;
-  $("steer").setAttribute("aria-expanded", String(composing));
-  $("cancel").disabled = !state.can_cancel || !!acting;
-  $("cancel").classList.toggle("armed", !!confirmation);
-  $("composer").hidden = !steerable || !composing;
-  $("input").disabled = !!acting;
-  $("input").placeholder = tr("enter");
-  $("input").setAttribute("aria-label", tr("enter"));
-  $("send").disabled = !steerable || !!acting || !$("input").value.trim();
+  const live = active();
+  $("cancel").hidden = !live || !state.can_cancel || !!confirmation;
+  $("cancel").disabled = !!acting;
+  $("cancel").title = tr("stop");
+  $("cancel").setAttribute("aria-label", tr("stop"));
+  $("confirm").hidden = !confirmation;
+  $("elapsed").hidden = !live || !!confirmation;
+  $("fraction").hidden = !live || !state.progress?.plan_total || phaseCode() === "waiting_input" || !!confirmation;
+  for (const key of ["question", "yes", "keep"]) text(key, tr(key));
+  $("open").hidden = live || !state.can_open;
   $("open").disabled = !!acting;
-  text("sendLabel", tr(acting === "steer" ? "sending" : "send"));
-  $("steerIcon").setAttribute("d", composing ? "M5 12h14" : "M5 12h14M12 5v14");
-  text("steerLabel", tr(composing ? "hide" : "steer"));
-  text("cancelLabel", tr(confirmation ? "confirm" : "cancel"));
-  const reason = state.steer_reason === "review" ? "native_review" : state.steer_reason;
-  showText("reason", live && !steerable ? tr(reason || "not_ready") : "");
-  $("steer").title = $("reason").textContent;
-  showText("message", feedback ? tr(feedback) : "");
-  $("message").classList.toggle("problem", feedback !== "steered");
+  $("open").title = tr("open");
+  $("open").setAttribute("aria-label", tr("open"));
+  text("openLabel", tr("open"));
+  showText("message", tr(feedback));
+}
+let segmentKey;
+function steps(p, phase) {
+  const waiting = phase === "waiting_input";
+  const current = p.plan_current && !["waiting_input", "waiting_command", "finalizing", "stopping"].includes(phase);
+  const label = current ? p.plan_current : tr(phase) || tr("starting");
+  text("phase", label);
+  $("phase").title = label;
+  $("phase").classList.toggle("shimmer", !waiting && phase !== "stopping");
+  const total = p.plan_total, done = p.plan_done;
+  $("segments").hidden = waiting || !total || total > 20;
+  const key = [total, done, !!current].join("/");
+  if (!$("segments").hidden && key !== segmentKey) {
+    segmentKey = key;
+    $("segments").replaceChildren(...Array.from({ length: total }, (_, i) => {
+      const el = document.createElement("i");
+      el.className = i < done ? "done" : current && i === done ? "now" : "";
+      return el;
+    }));
+  }
 }
 function render() {
   zh = /^zh\b/i.test(uiLanguage || locale || navigator.language || "");
@@ -609,7 +515,7 @@ function render() {
     $("card").hidden = true;
     showText("notice", tr(state ? "expired" : notice));
     if (state) {
-      text("summary", "");
+      report("");
       text("title", "");
       gallery();
     }
@@ -619,45 +525,42 @@ function render() {
   $("notice").hidden = true;
   $("card").hidden = false;
   const live = active(), p = state.progress || {};
-  const phase = ["waiting_input", "stopping"].includes(state.phase) ? state.phase : p.phase_code;
+  const phase = phaseCode();
   const waiting = live && ["waiting_command", "waiting_input"].includes(phase);
-  $("card").className = live ? (waiting ? "active wait" : "active") : state.status === "completed" ? "done" :
-    ["failed", "timed_out"].includes(state.status) ? "error" : "stopped";
+  const done = state.status === "completed";
+  $("card").className = live ? (waiting ? "active wait" : "active") : done ? "done" : "stopped";
   const title = state.title || tr(state.mode) || "Codex Pair";
   text("title", title);
   $("title").title = title;
   text("status", tr(waiting ? "waiting" : state.status) || tr("stopped"));
-  $("progress").hidden = !live;
-  if (live) {
-    text("phase", tr(phase) || tr("starting"));
-    if (phase !== "waiting_command") showText("estimate", phase === "waiting_input" ? tr("awaiting") :
-      ["finalizing", "stopping"].includes(phase) ? "" : estimate(p));
-    else $("estimate").hidden = false;
-    const percent = Math.min(99, Math.max(3, Number(p.percent) || 3));
-    text("percent", Math.floor(percent) + "%");
-    $("track").setAttribute("aria-valuenow", String(Math.floor(percent)));
-    $("bar").style.width = percent + "%";
-  }
+  $("spinner").hidden = !live;
+  $("check").hidden = !done;
+  $("body").hidden = !live;
+  const fraction = p.plan_total ? p.plan_done + " / " + p.plan_total : "";
+  text("fraction", fraction);
   timing();
-  $("body").hidden = !live && !archiveOpen;
-  $("archive").hidden = live;
-  $("archiveCount").hidden = live;
-  if (!live) {
-    text("archiveCount", state.image_count ? count(state.image_count, "image") :
-      state.changes ? count(state.changes, "change") : count(state.commands, "command"));
-    text("detailLabel", tr(archiveOpen ? "collapse" : "expand"));
-    $("detailToggle").setAttribute("aria-expanded", String(archiveOpen));
-    $("open").hidden = !state.can_open;
-    text("openLabel", tr("open"));
+  if (live) {
+    steps(p, phase);
+    text("commands", count(p.command_count || 0, "command"));
+    text("changes", count(p.edit_count || 0, "change"));
+    showText("failures", p.failed_command_count ? count(p.failed_command_count, "failedCount") : "");
+    showText("model", [state.model, state.effort].filter(Boolean).join(" · "));
   }
-  text("commands", count(state.commands, "command"));
-  text("changes", count(state.changes, "change"));
-  showText("failures", state.failures ? count(state.failures, "failedCount") : "");
-  report();
+  const stepLabel = fraction && fraction + (zh ? " 步" : p.plan_total === 1 ? " step" : " steps");
+  showText("archive", live ? "" : [stepLabel, duration(p.elapsed_seconds),
+    state.image_count ? count(state.image_count, "image") : ""].filter(Boolean).join(" · "));
+  $("archive").title = $("archive").textContent;
+  report(live && phase !== "waiting_input" ? state.summary || "" : "");
   controls();
   gallery();
 }
 
+function keep() {
+  disarm();
+  controls();
+  $("cancel").focus();
+  resize();
+}
 async function perform(action, args) {
   if (acting || !connected) return;
   acting = action;
@@ -665,78 +568,45 @@ async function perform(action, args) {
   disarm();
   controls();
   schedule();
-  resize();
   try {
     const result = await call(action, args);
-    if (closed) return;
+    if (closed || state.status === "expired") return;
     if (result.status === "confirm_cancel" && result.confirmation_id && state.can_cancel) {
-      confirmation = result.confirmation_id;
-      confirmTimer = setTimeout(() => { disarm(); controls(); resize(); }, 10000);
-    } else if (result.status === "steered") {
-      $("input").value = "";
-      composing = false;
-      feedback = "steered";
+      if (visible()) {
+        confirmation = result.confirmation_id;
+        confirmTimer = setTimeout(keep, 10000);
+      }
     } else if (result.status !== "opened" && result.status !== "cancelled") {
-      feedback = ["uncertain", "confirmation_required", "open_failed"].includes(result.status) ? result.status : "unavailable";
+      feedback = ["confirmation_required", "open_failed"].includes(result.status) ? result.status : "unavailable";
     }
-  } catch { feedback = action === "steer" ? "uncertain" : "unavailable"; }
+  } catch { feedback = "unavailable"; }
   finally {
     acting = "";
-    if (connected) {
+    if (connected && state.status !== "expired") {
       controls();
       resize();
-      if (action === "steer" && feedback === "steered") $("steer").focus();
+      if (confirmation) $("keep").focus();
       if (active() && !confirmation) void refresh();
       schedule();
     }
   }
 }
-$("detailToggle").onclick = () => {
-  archiveOpen = !archiveOpen;
-  if (!archiveOpen) { expanded = false; closePreview(); }
-  render();
-};
-$("steer").onclick = () => {
-  if (!state?.can_steer || acting) return;
-  disarm();
-  feedback = "";
-  composing = !composing;
-  if (composing) closePreview();
-  controls();
-  if (composing) $("input").focus();
-  resize();
-};
-$("input").oninput = controls;
-$("send").onclick = () => {
-  const prompt = $("input").value.trim();
-  if (composing && prompt && state?.can_steer) void perform("steer", { prompt });
-};
-$("input").onkeydown = ev => {
-  if (!ev.isComposing && ev.key === "Enter") { ev.preventDefault(); $("send").click(); }
-};
 $("cancel").onclick = () => {
-  composing = false;
-  if (state?.can_cancel) void perform(confirmation ? "cancel" : "prepare_cancel", confirmation ? { confirmation_id: confirmation } : {});
+  if (state?.can_cancel && !confirmation) void perform("prepare_cancel");
 };
+$("yes").onclick = () => {
+  if (state?.can_cancel && confirmation) void perform("cancel", { confirmation_id: confirmation });
+};
+$("keep").onclick = keep;
 $("open").onclick = () => {
   if (!active() && state?.can_open) void perform("open_in_codex");
 };
 document.addEventListener("keydown", ev => {
   if (ev.key !== "Escape" || ev.isComposing || !state) return;
-  if (confirmation) { disarm(); controls(); }
+  if (confirmation) keep();
   else if (preview) $("closePhoto").click();
-  else if (composing) { composing = false; controls(); $("steer").focus(); }
-  else if (archiveOpen) { $("detailToggle").click(); $("detailToggle").focus(); }
-  resize();
 });
-const observer = new ResizeObserver(() => {
-  const width = $("root").clientWidth;
-  if (width !== lastWidth) {
-    lastWidth = width;
-    report();
-  }
-  resize();
-});
+const observer = new ResizeObserver(resize);
 observer.observe($("root"));
 document.addEventListener("visibilitychange", () => {
   if (!visible()) {
@@ -776,7 +646,7 @@ window.addEventListener("message", ev => {
   if (closed || ev.source !== window.parent || !m || m.jsonrpc !== "2.0") return;
   if (m.method) {
     if (m.method === "ping") send({ id: m.id, result: {} });
-    else if (m.method === "ui/notifications/host-context-changed") context(m.params);
+    else if (m.method === "ui/notifications/host-context-changed") onhostcontextchanged(m.params);
     else if (m.method === "ui/notifications/tool-input") accept(m.params?.arguments);
     else if (m.method === "ui/notifications/tool-result") accept(m.params?.structuredContent, m.params);
     else if (m.method === "ui/notifications/tool-cancelled") expire();
@@ -784,6 +654,7 @@ window.addEventListener("message", ev => {
       connected = false;
       closed = true;
       observer.disconnect();
+      animation?.cancel();
       disarm();
       schedule();
       for (const task of [...pending.values(), ...queue]) {
@@ -809,7 +680,7 @@ request("ui/initialize", {
   protocolVersion: "2026-01-26", appInfo: { name: "codex-pair", version: "2.6.0" }, appCapabilities: {},
 }).then(host => {
   if (closed) return;
-  context(host.hostContext);
+  onhostcontextchanged(host.hostContext);
   connected = true;
   send({ method: "ui/notifications/initialized", params: {} });
   resize();

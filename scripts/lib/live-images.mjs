@@ -1,5 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
+import os from "node:os";
+import { execFile } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { createHash } from "node:crypto";
 import { readJson, removeFile, updateJsonFile } from "./common.mjs";
@@ -54,7 +56,7 @@ function identity(jobId, file, stat) {
   ].map(String)])).digest("base64url");
 }
 
-function openImage(jobId, value, cwd, expectedId, maxBytes = maxSize) {
+function openImage(jobId, value, cwd, expectedId, verifyOnly) {
   try {
     const file = localPath(value, cwd);
     if (!file) return;
@@ -72,8 +74,7 @@ function openImage(jobId, value, cwd, expectedId, maxBytes = maxSize) {
       const header = Buffer.alloc(12);
       if (fs.readSync(fd, header, 0, 12, 0) !== 12 || !matchesFormat(header, contentType)) return;
       if (!expectedId) return { image_id, file };
-      // The inline MCP transport has a smaller budget than the Live sidecar.
-      if (stat.size > maxBytes) return { too_large_for_inline: true };
+      if (verifyOnly) return same() ? { contentType } : undefined;
       // A bounded read from the checked descriptor avoids path substitution
       // and cannot allocate beyond the limit, even if another writer appends.
       const body = Buffer.alloc(Number(stat.size));
@@ -117,7 +118,7 @@ export function saveImageMap(root, jobId, images) {
   } catch { return false; }
 }
 
-export function readMappedImage(root, jobId, id, maxBytes) {
+export function readMappedImage(root, jobId, id, verifyOnly) {
   try {
     if (!validImageId(id)) return;
     const file = indexFile(root, jobId);
@@ -126,6 +127,107 @@ export function readMappedImage(root, jobId, id, maxBytes) {
     if (!stat.isFile() || stat.nlink !== 1 || stat.size > maxIndexSize) return;
     const map = readJson(file);
     if (map?.job_id !== jobId || !map.files || !Object.hasOwn(map.files, id)) return;
-    return openImage(jobId, map.files[id], undefined, id, maxBytes);
+    return openImage(jobId, map.files[id], undefined, id, verifyOnly);
   } catch { /* Missing, revoked, linked or malformed index. */ }
+}
+
+const thumbnailLimit = 180 * 1024;
+const inlineLimit = 512 * 1024;
+const thumbnails = new Map(), pending = new Map();
+
+// No filenames or task data are interpolated into the script. The child sees
+// exactly the bytes read from the checked descriptor, even if a path moves.
+const scaleWindows = String.raw`
+$ErrorActionPreference = 'Stop'
+Add-Type -AssemblyName System.Drawing
+$inputBytes = [IO.MemoryStream]::new()
+[Console]::OpenStandardInput().CopyTo($inputBytes)
+$inputBytes.Position = 0
+$source = [Drawing.Image]::FromStream($inputBytes, $false, $false)
+if (([long]$source.Width * $source.Height) -gt 67108864) { exit 1 }
+$ratio = [Math]::Min(1.0, 480.0 / [Math]::Max($source.Width, $source.Height))
+$w = [Math]::Max(1, [int]($source.Width * $ratio))
+$h = [Math]::Max(1, [int]($source.Height * $ratio))
+$bitmap = [Drawing.Bitmap]::new($w, $h)
+$graphics = [Drawing.Graphics]::FromImage($bitmap)
+$graphics.Clear([Drawing.Color]::White)
+$graphics.InterpolationMode = [Drawing.Drawing2D.InterpolationMode]::HighQualityBicubic
+$graphics.DrawImage($source, 0, 0, $w, $h)
+$codec = [Drawing.Imaging.ImageCodecInfo]::GetImageEncoders() | Where-Object MimeType -eq 'image/jpeg'
+$options = [Drawing.Imaging.EncoderParameters]::new(1)
+$options.Param[0] = [Drawing.Imaging.EncoderParameter]::new([Drawing.Imaging.Encoder]::Quality, [long]85)
+$out = [IO.MemoryStream]::new()
+$bitmap.Save($out, $codec, $options)
+$out.WriteTo([Console]::OpenStandardOutput())
+`;
+
+function convert(exe, args, input) {
+  return new Promise((resolve, reject) => {
+    const child = execFile(exe, args, { cwd: path.dirname(exe), windowsHide: true, timeout: 3000,
+      killSignal: "SIGKILL", maxBuffer: thumbnailLimit, encoding: "buffer" },
+    (err, stdout) => err ? reject(err) : resolve(stdout));
+    // A decoder can exit before it consumes the whole pipe.
+    child.stdin?.on("error", reject);
+    child.stdin?.end(input);
+  });
+}
+
+async function scaleMac(bytes) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "codex-pair-thumb-"));
+  const input = path.join(dir, "source"), output = path.join(dir, "preview.jpg");
+  try {
+    fs.writeFileSync(input, bytes, { flag: "wx", mode: 0o600 });
+    await convert("/usr/bin/sips", ["-s", "format", "jpeg", "-s", "formatOptions", "85",
+      "-Z", "480", input, "--out", output]);
+    const stat = fs.lstatSync(output);
+    if (stat.isFile() && stat.nlink === 1 && stat.size <= thumbnailLimit) return fs.readFileSync(output);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+async function thumbnail(bytes) {
+  try {
+    const body = process.platform === "win32" ?
+      await convert(path.join(process.env.SystemRoot, "System32", "WindowsPowerShell", "v1.0", "powershell.exe"),
+        ["-NoLogo", "-NonInteractive", "-NoProfile", "-Command", scaleWindows], bytes) :
+      await scaleMac(bytes);
+    if (body?.length > 12 && body.length <= thumbnailLimit && matchesFormat(body.subarray(0, 12), "image/jpeg")) {
+      return { contentType: "image/jpeg", body };
+    }
+  } catch (error) {
+    // A busy machine can delay starting the native decoder. Distinguish this
+    // from an unsupported format, unavailable tool or revoked source.
+    if (bytes.length > inlineLimit && (error?.killed || ["EAGAIN", "ETIMEDOUT"].includes(error?.code))) {
+      return { retry: true };
+    }
+  }
+}
+
+// An ID is a cache key, never authorization. Each caller verifies its own
+// live view, event, mapping, file identity and signature again after any wait.
+export async function cardImage(id, read) {
+  if (!validImageId(id)) return;
+  if (thumbnails.has(id)) return read(true) ? thumbnails.get(id) : undefined;
+  const existing = pending.get(id);
+  if (existing) {
+    const scaled = await existing;
+    if (scaled) return read(true) ? scaled : undefined;
+  }
+  const image = read(false);
+  if (!image || image.body.length <= thumbnailLimit) return image;
+  if (!existing && ["win32", "darwin"].includes(process.platform)) {
+    if (pending.size >= 4) return image.body.length <= inlineLimit ? image : { retry: true };
+    const work = thumbnail(image.body);
+    pending.set(id, work);
+    const scaled = await work.finally(() => pending.delete(id));
+    if (!read(true)) return;
+    if (scaled?.retry) return scaled;
+    if (scaled) {
+      if (thumbnails.size >= 24) thumbnails.delete(thumbnails.keys().next().value);
+      thumbnails.set(id, scaled);
+      return scaled;
+    }
+  }
+  if (image.body.length <= inlineLimit) return image;
 }

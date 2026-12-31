@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import fs from "node:fs";
 import { result } from "./common.mjs";
 import { callConsole, knownThread, uuid } from "./console.mjs";
-import { validImageId } from "./live-images.mjs";
+import { cardImage, validImageId } from "./live-images.mjs";
 import { readLiveImage, readMonitorTrace } from "./live-trace.mjs";
 
 const uri = "ui://codex-pair/monitor-card.html";
@@ -21,7 +21,7 @@ export const monitorTool = {
   _meta: { ui: { resourceUri: uri } },
 };
 
-const fields = { snapshot: [], image: ["image_id"], steer: ["prompt"], prepare_cancel: [],
+const fields = { snapshot: [], image: ["image_id"], prepare_cancel: [],
   cancel: ["confirmation_id"], open_in_codex: [] };
 export const monitorAction = {
   name: "codex_app_monitor_action",
@@ -30,32 +30,15 @@ export const monitorAction = {
     type: "object", additionalProperties: false, required: ["job_id", "action", "view_id"],
     properties: { job_id, view_id: { type: "string", format: "uuid" }, action: { type: "string", enum: Object.keys(fields) },
       image_id: { type: "string", pattern: "^[A-Za-z0-9_-]{43}$" },
-      prompt: { type: "string", minLength: 1, maxLength: 4000 }, confirmation_id: { type: "string", format: "uuid" } },
+      confirmation_id: { type: "string", format: "uuid" } },
   },
   _meta: { ui: { visibility: ["app"] } },
 };
 
 const confirmations = new WeakMap();
 const running = status => status === "running" || status === "starting";
-const imageLimit = 512 * 1024;
 const statuses = new Set(["starting", "running", "completed", "failed", "cancelled", "interrupted",
   "locked", "busy", "archived", "timed_out"]);
-
-// Project only public M1 fields, even when reading an older or malformed
-// terminal trace. Never send the estimator's inputs or an arbitrary cache body.
-function publicProgress(source) {
-  if (!Number.isFinite(source?.percent)) return;
-  const progress = {};
-  for (const key of ["percent", "elapsed_seconds", "waiting_command_seconds", "sample_count", "estimated_total_seconds"]) {
-    progress[key] = Number.isFinite(source[key]) ? source[key] : null;
-  }
-  const range = source.eta_range_seconds;
-  progress.eta_range_seconds = Array.isArray(range) && range.length === 2 && range.every(Number.isFinite) ? range : null;
-  progress.phase_code = ["starting", "exploring", "planning", "editing", "verifying", "reworking",
-    "waiting_command", "waiting_input", "finalizing", "finished"].includes(source.phase_code) ? source.phase_code : "starting";
-  progress.confidence = ["high", "medium", "low"].includes(source.confidence) ? source.confidence : "low";
-  return progress;
-}
 
 function validate(args, mount) {
   if (!args || typeof args !== "object" || Array.isArray(args) || !uuid(args.job_id)) throw new Error("A job UUID is required.");
@@ -66,16 +49,6 @@ function validate(args, mount) {
   }
   if (!mount && !uuid(args.view_id)) throw new Error("Invalid monitor view.");
   if (args.action === "image" && !validImageId(args.image_id)) throw new Error("Invalid image identifier.");
-  if (args.action === "steer" && (typeof args.prompt !== "string" || !args.prompt.trim() ||
-      args.prompt.length > 4000 || /[\x00-\x08\x0a-\x1f]/.test(args.prompt))) throw new Error("Invalid instruction.");
-}
-
-function controls(job, state) {
-  if (!running(state.status)) return { can_steer: false, can_cancel: false };
-  const can_cancel = job?.status === "running" && !["finalizing", "stopping"].includes(job.phase);
-  const reason = !job ? "other_process" : state.phase === "waiting_input" ? "input_pending" :
-    state.mode === "review" ? "review" : !can_cancel || !job.turnId || job.phase !== "running" ? "not_ready" : null;
-  return { can_steer: !reason, steer_reason: reason, can_cancel };
 }
 
 function openTarget(thread_id, context) {
@@ -99,7 +72,7 @@ export async function callMonitor(args, context) {
   if (job?.ephemeral || job?.status === "history_changed" || (job && job.conversationId !== conversationId &&
       (conversationId || !viewId || job.monitorId !== viewId))) return unavailable();
   if (job && !mount && viewId !== job.monitorId) return unavailable();
-  const progress = args.action === "snapshot" ? job?.estimateProgress?.(job.phase) : undefined;
+  const progress = args.action === "snapshot" ? job?.progress?.(job.phase) : undefined;
   const trace = readMonitorTrace({ jobId, conversationId, viewId, mount, action: args.action, progress });
   if (!trace && job?.status !== "running") return unavailable();
   const monitorId = job?.monitorId ?? trace?.monitor_id;
@@ -121,7 +94,7 @@ export async function callMonitor(args, context) {
   const mode = job?.mode ?? trace?.mode, phase = job?.phase ?? trace?.phase;
   const state = { ...identity, mode: ["start", "continue", "review"].includes(mode) ? mode : "start",
     phase: ["startup", "running", "waiting_input", "finalizing", "stopping", "finished"].includes(phase) ? phase : undefined };
-  const access = controls(job, state);
+  const can_cancel = job?.status === "running" && !["finalizing", "stopping"].includes(job.phase);
   if (args.action === "snapshot" || args.action === "open_in_codex") {
     const target = !running(status) && (!job || (job.confirmed && job.threadId === trace?.thread_id)) &&
       openTarget(trace?.thread_id, context);
@@ -132,26 +105,26 @@ export async function callMonitor(args, context) {
         return result({ status: "opened" });
       } catch { return result({ status: "open_failed" }); }
     }
-    return result({ ...state, ...access, can_open: !!target, title: trace?.title || "",
-      progress: publicProgress(progress ?? trace?.progress), summary: trace?.summary || "",
-      commands: trace?.commands ?? 0, failures: trace?.failures ?? 0, changes: trace?.changes ?? 0,
-      image_count: trace?.image_count ?? 0, images: trace?.images ?? [] }, "Codex Pair · " + status);
+    const model = typeof job?.model === "string" && /^[\w.-]{1,80}$/.test(job.model) ? job.model : undefined;
+    const effort = typeof job?.confirmedEffort === "string" && /^[\w-]{1,24}$/.test(job.confirmedEffort) ? job.confirmedEffort : undefined;
+    return result({ ...state, can_cancel, can_open: !!target, title: trace?.title || "",
+      progress: progress ?? trace?.progress, model, effort, summary: running(status) ? trace?.summary || "" : "",
+      image_count: trace?.image_count ?? 0, images: running(status) ? trace?.images ?? [] : [] }, "Codex Pair · " + status);
   }
   if (args.action === "image") {
-    if (!trace?.images.some(e => e.available && e.image_id === args.image_id)) return result({ status: "unavailable" });
-    const image = readLiveImage({ jobId, conversationId: trace.conversation_id ?? conversationId,
-      imageId: args.image_id, maxBytes: imageLimit });
+    const imageId = args.image_id;
+    const read = verifyOnly => {
+      const current = verifyOnly ? readMonitorTrace({ jobId, conversationId, viewId, action: "image" }) : trace;
+      if (!current?.images.some(e => e.available && e.image_id === imageId)) return;
+      return readLiveImage({ jobId, conversationId: current.conversation_id ?? conversationId, imageId, verifyOnly });
+    };
+    const image = await cardImage(imageId, read);
     if (!image) return result({ status: "unavailable" });
-    if (image.too_large_for_inline) return result({ status: "unavailable", too_large_for_inline: true });
+    if (image.retry) return result({ status: "retry_later" });
     // No second base64 copy in content. The whole CallToolResult must fit in 1 MiB.
     return result({ status: "ok", data_uri: "data:" + image.contentType + ";base64," + image.body.toString("base64") }, "Image");
   }
-  if (args.action === "steer") {
-    if (!access.can_steer) return result({ status: access.steer_reason ?? "already_finished" });
-    const ack = await job.steer(args.prompt.trim());
-    return result({ status: ack.status });
-  }
-  if (!access.can_cancel) return result({ status: job ? "not_running" : "other_process" });
+  if (!can_cancel) return result({ status: job ? "not_running" : "other_process" });
   if (args.action === "prepare_cancel") {
     const confirmation_id = randomUUID();
     confirmations.set(job, { confirmation_id, expires: Date.now() + 10000 });

@@ -59,7 +59,10 @@ test("only a UI-capable host can discover or invoke the independent inline resou
   assert.deepEqual(display._meta, { ui: { resourceUri: uri } });
   assert.deepEqual(display.inputSchema.required, ["job_id"]);
   assert.deepEqual(Object.keys(display.inputSchema.properties), ["job_id"]);
-  assert.deepEqual(tools.find(tool => tool.name === "codex_app_monitor_action")._meta, { ui: { visibility: ["app"] } });
+  const callback = tools.find(tool => tool.name === "codex_app_monitor_action");
+  assert.deepEqual(callback._meta, { ui: { visibility: ["app"] } });
+  assert.deepEqual(callback.inputSchema.properties.action.enum, ["snapshot", "image", "prepare_cancel", "cancel", "open_in_codex"]);
+  assert(!("prompt" in callback.inputSchema.properties));
   const descriptor = (await c.rpc("resources/list")).resources.find(res => res.uri === uri);
   const [content] = (await c.rpc("resources/read", { uri })).contents;
   for (const resource of [descriptor, content]) {
@@ -117,7 +120,7 @@ test("start, continue and review recommend one card before one wait, never when 
   assert((await c.rpc("tools/list")).tools.some(tool => tool.name === "codex_app_monitor_card"));
 });
 
-test("snapshots share M1 progress and only the current report, steer and open use the original job", async t => {
+test("card and inspector share native progress, card actions stay scoped to one task and expose no steering", async t => {
   const f = fixture(t, { MOCK_THREAD_ID: thread });
   const log = path.join(f.dir, "handler.log");
   f.env.CODEX_BRIDGE_OPENER_JS = path.join(f.dir, "stub.mjs");
@@ -135,37 +138,37 @@ test("snapshots share M1 progress and only the current report, steer and open us
   assert.equal(state.summary, "Working");
   assert.equal((await snapshot(c, job_id)).summary, "Working");
   assert(!JSON.stringify(readLiveSnapshot({ pluginDataDir: f.env.PLUGIN_DATA, jobId: job_id })).includes(views.get(job_id)));
-  assert.deepEqual([state.commands, state.failures, state.changes], [1, 0, 1]);
-  assert(state.can_steer && state.can_cancel && !state.can_open);
+  assert.deepEqual([state.progress.command_count, state.progress.failed_command_count, state.progress.edit_count], [1, 0, 1]);
+  assert(!("can_steer" in state) && state.can_cancel && !state.can_open);
   assert.doesNotMatch(JSON.stringify(state), /private prompt|another turn|private reasoning|Checking the diff|node --test|project_hash|thread_id|storage_path/);
   const inspected = await c.data("inspect", { action: "jobs", job_id }, { meta });
   assert.equal(state.progress.phase_code, inspected.progress.phase_code);
-  assert(inspected.progress.percent >= state.progress.percent && state.progress.percent >= 3);
-  assert.equal(state.progress.sample_count, inspected.progress.sample_count);
+  assert.equal(state.progress.plan_current, "Check changes");
+  assert.equal(state.progress.plan_total, 1);
+  assert.deepEqual({ ...state.progress, elapsed_seconds: inspected.progress.elapsed_seconds }, inspected.progress);
   const control = (kind, args = {}, other = {}) => action(c, job_id, kind, args, { meta, ...other });
   assert.equal((await control("snapshot", {}, { meta: wrong })).status, "expired");
-  assert.equal((await control("steer", { prompt: "finish" }, { meta: wrong })).status, "expired");
+  await control("steer", { prompt: "finish" }, { error: true });
   assert.equal((await control("prepare_cancel", {}, { meta: wrong })).status, "expired");
   assert.equal((await control("open_in_codex")).status, "unavailable");
   await control("open_in_codex", { thread_id: thread }, { error: true });
   assert(!fs.existsSync(log));
-  for (const prompt of [" ", "\0", "x".repeat(4001), 10]) await control("steer", { prompt }, { error: true });
   assert.equal(f.events("turn/steer").length, 0);
   const other = await f.connect(false, ui);
   const peer = await snapshot(other, job_id, undefined, { meta });
   assert.equal(peer.summary, "Working");
-  assert(!peer.can_steer && !peer.can_cancel);
+  assert(!peer.can_cancel);
   assert.equal((await action(other, job_id, "prepare_cancel", {}, { meta })).status, "other_process");
-  assert.equal((await action(other, job_id, "steer", { prompt: "finish" }, { meta })).status, "other_process");
   const wait = c.data("wait", { job_id }, { meta });
-  assert.equal((await control("steer", { prompt: " finish " })).status, "steered");
+  assert.equal((await c.data("control", { job_id, action: "steer", prompt: "finish" }, { meta })).status, "steered");
   assert.equal((await wait).status, "completed");
   assert.equal(f.events("turn/steer").length, 1);
   const complete = await control("snapshot");
   assert.equal(complete.status, "completed");
-  assert.equal(complete.progress.percent, 100);
-  assert(!complete.can_steer && !complete.can_cancel && complete.can_open);
-  assert.equal((await control("steer", { prompt: "finish" })).status, "already_finished");
+  assert.equal(complete.progress.phase_code, "finished");
+  assert.equal(complete.progress.plan_done, 0);
+  assert.equal(complete.summary, "");
+  assert(!complete.can_cancel && complete.can_open);
   assert.equal((await control("open_in_codex")).status, "opened");
   assert.equal(fs.readFileSync(log, "utf8"), "codex://threads/" + thread);
   const next = await c.data("continue", { thread_id: thread, prompt: "[hold]" }, { meta });
@@ -183,24 +186,22 @@ test("snapshots share M1 progress and only the current report, steer and open us
   fs.writeFileSync(file, JSON.stringify({ ...raw, progress: { ...raw.progress, injected: "untrusted data",
     eta_range_seconds: ["file:///secret", 1] } }));
   const filtered = await snapshot(other, job_id);
-  assert.equal(filtered.progress.percent, 100);
-  assert.equal(filtered.progress.eta_range_seconds, null);
+  assert.deepEqual(filtered.progress, complete.progress);
   assert.doesNotMatch(JSON.stringify(filtered), /injected|untrusted data|file:\/\/\/secret/);
   fs.writeFileSync(file, JSON.stringify({ ...readJson(file), finished_at: Date.now() - 4 * 86400000 }));
   assert.deepEqual(await snapshot(other, job_id, undefined, { meta }), { job_id, status: "expired", ui_language: null });
   assert.equal((await render(other, job_id, { meta })).status, "expired");
 });
 
-test("pending input and native review disable steering, cancellation requires fresh confirmation for the same live job", async t => {
+test("pending input and review support only freshly confirmed cancellation of the same live job", async t => {
   const f = fixture(t, { MOCK_REVIEW_PROMPT: "[hold]" }), c = await f.connect(false, ui);
   const ask = await c.data("start", { cwd: f.dir, prompt: "[hold][question]" });
   const review = await c.data("review", { cwd: f.dir, target: "uncommitted" });
-  for (const [job, reason] of [[ask, "input_pending"], [review, "review"]]) {
+  for (const job of [ask, review]) {
     await render(c, job.job_id);
-    const state = await snapshot(c, job.job_id, s => s.steer_reason === reason);
-    assert(!state.can_steer && state.can_cancel);
+    const state = await snapshot(c, job.job_id, s => job !== ask || s.phase === "waiting_input");
+    assert(state.can_cancel && !("steer_reason" in state));
     if (job === ask) assert.equal(state.progress.phase_code, "waiting_input");
-    assert.equal((await action(c, job.job_id, "steer", { prompt: "finish" })).status, reason);
     await action(c, job.job_id, "cancel", {}, { error: true });
   }
   const prepare = async job => (await action(c, job.job_id, "prepare_cancel")).confirmation_id;
@@ -218,23 +219,23 @@ test("pending input and native review disable steering, cancellation requires fr
   assert.equal(f.events("turn/interrupt").length, 2);
 });
 
-test("card images are the three recent verified ImageView events, bound to job and conversation and below the MCP limit", async t => {
+test("card images are the four recent verified ImageView events, bound to job and conversation and below the MCP limit", async t => {
   const f = fixture(t);
-  const files = ["first", "small", "limit", "large", "unviewed"].map((name, i) => {
+  const files = ["first", "small", "limit", "large", "unviewed", "latest"].map((name, i) => {
     const file = path.join(f.dir, name + ".png");
-    const size = [40, 41, 524288, 524289, 42][i];
+    const size = [40, 41, 524288, 524289, 42, 43][i];
     const data = Buffer.alloc(size);
     Buffer.from("89504e470d0a1a0a", "hex").copy(data);
     fs.writeFileSync(file, data);
     return file;
   });
   f.env.MOCK_VIEW_IMAGE = files[0];
-  f.env.MOCK_MORE_VIEWS = JSON.stringify([pathToFileURL(files[1]).href, files[2], files[3]]);
+  f.env.MOCK_MORE_VIEWS = JSON.stringify([pathToFileURL(files[1]).href, files[2], files[3], files[5]]);
   const c = await f.connect(false, ui);
   const { job_id } = await c.data("start", { cwd: f.dir, prompt: "[hold][image-view]" }, { meta });
   await render(c, job_id, { meta });
-  const state = await snapshot(c, job_id, s => s.image_count === 4, { meta });
-  assert.deepEqual(state.images.map(e => e.basename), ["small.png", "limit.png", "large.png"]);
+  const state = await snapshot(c, job_id, s => s.image_count === 5, { meta });
+  assert.deepEqual(state.images.map(e => e.basename), ["small.png", "limit.png", "large.png", "latest.png"]);
   assert.doesNotMatch(JSON.stringify(state), /file:|\.bridge-test-|unviewed|first\.png/);
   const first = readJson(traceFile(f, job_id)).events.find(e => e.type === "imageView");
   const [small, limit, large] = state.images;
@@ -255,7 +256,7 @@ test("card images are the three recent verified ImageView events, bound to job a
     arguments: { job_id, view_id: views.get(job_id), action: "image", image_id: limit.image_id } });
   assert.equal(Buffer.from(response.structuredContent.data_uri.split(",")[1], "base64").length, 524288);
   assert(Buffer.byteLength(JSON.stringify(response)) < 1024 * 1024);
-  assert.equal((await image(large)).too_large_for_inline, true);
+  assert.deepEqual(await image(large), { status: "unavailable" });
   assert.equal(readLiveImage({ pluginDataDir: f.env.PLUGIN_DATA, jobId: job_id, imageId: large.image_id,
     conversationId: meta.conversationId }).body.length, 524289);
   fs.appendFileSync(files[1], "changed");
@@ -263,6 +264,36 @@ test("card images are the three recent verified ImageView events, bound to job a
   for (const id of [another.job_id, job_id]) await c.data("control", { action: "cancel", job_id: id }, { meta });
   fs.unlinkSync(traceFile(f, job_id));
   assert.equal((await image(limit)).status, "expired");
+});
+
+test("a real 4K ImageView is downscaled over MCP, the Live original is untouched and replacement revokes cached bytes", async t => {
+  const f = fixture(t);
+  const file = path.join(f.dir, "工程 ' [3] $.png");
+  fs.copyFileSync(path.join(root, "docs/media/console-live-zh.png"), file);
+  const original = fs.readFileSync(file);
+  f.env.MOCK_VIEW_IMAGE = file;
+  const c = await f.connect(false, ui);
+  const { job_id } = await c.data("start", { cwd: f.dir, prompt: "[hold][image-view]" }, { meta });
+  await render(c, job_id, { meta });
+  const { images: [{ image_id }] } = await snapshot(c, job_id, s => s.image_count === 1, { meta });
+  const get = () => action(c, job_id, "image", { image_id }, { meta });
+  const [a, b] = await Promise.all([get(), get()]);
+  if (["win32", "darwin"].includes(process.platform)) {
+    assert.equal(a.status, "ok");
+    assert.match(a.data_uri, /^data:image\/jpeg;base64,/);
+    const bytes = Buffer.from(a.data_uri.split(",")[1], "base64");
+    const sof = bytes.indexOf(Buffer.from([255,192]));
+    assert(sof > 0 && bytes.length < 180 * 1024);
+    assert.equal(bytes.readUInt16BE(sof + 7), 480);
+    assert(bytes.readUInt16BE(sof + 5) <= 480);
+    assert.deepEqual(await get(), a);
+  } else assert.deepEqual(a, { status: "unavailable" });
+  assert.deepEqual(a, b);
+  assert.deepEqual(readLiveImage({ pluginDataDir: f.env.PLUGIN_DATA, jobId: job_id, imageId: image_id,
+    conversationId: meta.conversationId }).body, original);
+  fs.appendFileSync(file, "modified");
+  assert.deepEqual(await get(), { status: "unavailable" });
+  await c.data("control", { action: "cancel", job_id }, { meta });
 });
 
 const script = new vm.Script(html.match(/<script>([\s\S]+?)<\/script>/)[1]);
@@ -275,7 +306,7 @@ function pane() {
   let clock = 0, next = 0, resize, focused;
   class Element {
     children = [];
-    style = { setProperty(k, v) { this[k] = v; } };
+    style = { setProperty(k, v) { this[k] = v; }, removeProperty(k) { delete this[k]; } };
     classList = { toggle(k, v) { this[k] = v; } };
     textContent = "";
     clientWidth = 320;
@@ -343,9 +374,10 @@ function pane() {
 }
 
 const running = { job_id: thread, title: "Live task", summary: "Checking changes", status: "running",
-  commands: 13, failures: 1, changes: 4, can_steer: true, can_cancel: true, images: [], image_count: 0,
-  progress: { percent: 64.35, elapsed_seconds: 434, phase_code: "verifying", eta_range_seconds: [181, 465] } };
-const complete = { ...running, status: "completed", can_steer: false, can_cancel: false, can_open: true };
+  can_cancel: true, images: [], image_count: 0,
+  progress: { command_count: 13, failed_command_count: 1, edit_count: 4,
+    elapsed_seconds: 434, phase_code: "verifying", plan_done: 3, plan_total: 4, plan_current: "Build" } };
+const complete = { ...running, status: "completed", can_cancel: false, can_open: true };
 
 test("parent-only initialization, size changes, visible 2 s polling, no overlap, live theme and locale updates", async () => {
   const h = pane(), { get } = h;
@@ -371,9 +403,9 @@ test("parent-only initialization, size changes, visible 2 s polling, no overlap,
   assert.deepEqual(h.calls()[0].params, { name: "codex_app_monitor_action", arguments: { action: "snapshot", job_id: thread, view_id } });
   h.respond("snapshot", running);
   await tick();
-  assert.equal(get("phase").textContent, "验证结果");
-  assert.equal(get("percent").textContent, "64%");
-  assert.equal(get("estimate").textContent, "预计收尾 · 3–8 分钟后");
+  assert.equal(get("phase").textContent, "Build");
+  assert.equal(get("fraction").textContent, "3 / 4");
+  assert.deepEqual(get("segments").children.map(n => n.className), ["done", "done", "done", "now"]);
   assert.equal(get("failures").textContent, "1 失败");
   h.fire(1000);
   assert.equal(get("elapsed").textContent, "07:15");
@@ -389,7 +421,7 @@ test("parent-only initialization, size changes, visible 2 s polling, no overlap,
   h.respond("snapshot", { ...running, progress: { ...running.progress, waiting_command_seconds: 87, phase_code: "waiting_command" } });
   await tick();
   assert.equal(get("phase").textContent, "等待命令返回");
-  assert.equal(get("estimate").textContent, "已等待 01:27");
+  assert.equal(get("wait").textContent, "无新输出 01:27");
   h.dispatch({ method: "ui/notifications/host-context-changed", params: { theme: "light", locale: "en-US" } });
   assert(!root.classList.dark);
   assert.equal(get("phase").textContent, "Waiting for command");
@@ -397,11 +429,10 @@ test("parent-only initialization, size changes, visible 2 s polling, no overlap,
   h.visible(false);
   assert.equal(h.timers.size, 0);
   h.visible(true);
-  h.respond("snapshot", { ...running, ui_language: "zh-CN", can_steer: false, steer_reason: "input_pending", phase: "waiting_input" });
+  h.respond("snapshot", { ...running, ui_language: "zh-CN", phase: "waiting_input" });
   await tick();
-  assert(get("steer").disabled && !get("cancel").disabled);
-  assert.match(get("reason").textContent, /回答问题/);
-  assert.equal(get("phase").textContent, "等待确认问题");
+  assert(get("segments").hidden && get("fraction").hidden && !get("cancel").disabled);
+  assert.equal(get("phase").textContent, "等待在主对话中确认问题");
   h.fire(2000);
   h.respond("snapshot", complete);
   await tick();
@@ -432,10 +463,8 @@ test("archive hydration runs exactly once for every terminal state and never fal
     }
     assert(h.get("body").hidden && !h.get("archive").hidden);
     assert(h.get("status").textContent);
-    h.get("detailToggle").click();
-    assert.equal(h.get("summary").textContent, complete.summary);
-    h.get("detailToggle").click();
-    assert(h.get("body").hidden);
+    assert.equal(h.get("summary").textContent, "");
+    assert.equal(h.get("check").hidden, status !== "completed");
     h.get("open").click();
     assert.deepEqual(h.calls()[0].params.arguments, { job_id: thread, view_id, action: "open_in_codex" });
     h.respond("open_in_codex", { status: "opened" });
@@ -444,81 +473,112 @@ test("archive hydration runs exactly once for every terminal state and never fal
   }
 });
 
-test("the instruction toggle keeps its icon, accessible state and translated label in sync", async () => {
+test("a plan-free card shimmers only active text, replaces a single report, then clears it on completion", async () => {
   const h = pane(), { get } = h;
-  await h.start({ locale: "zh-CN" });
+  const animations = [];
+  get("summary").animate = (frames, options) => {
+    const animation = { frames, options, cancel() {} };
+    animations.push(animation);
+    return animation;
+  };
+  await h.start({ locale: "zh-CN", styles: { variables: { "--wallpaper-tone": "#eee" } } });
+  const root = h.document.documentElement;
+  assert.equal(root.style["--wallpaper-tone"], "#eee");
+  h.dispatch({ method: "ui/notifications/host-context-changed", params: { styles: { variables: { "--new": "1" } } } });
+  assert.equal(root.style["--wallpaper-tone"], undefined);
+  assert.equal(root.style["--new"], "1");
   h.mount();
-  h.respond("snapshot", running);
+  const sample = { ...running, progress: { phase_code: "verifying", elapsed_seconds: 30 } };
+  h.respond("snapshot", sample);
   await tick();
-  function check(open, label) {
-    assert.equal(get("steer").attrs["aria-expanded"], String(open));
-    assert.equal(get("composer").hidden, !open);
-    assert.equal(get("steerLabel").textContent, label);
-    assert.equal(get("steerIcon").attrs.d, open ? "M5 12h14" : "M5 12h14M12 5v14");
+  assert(get("phase").classList.shimmer && get("fraction").hidden && get("segments").hidden);
+  assert.equal(get("phase").textContent, "验证结果");
+  assert.equal(get("summary").textContent, "Checking changes");
+  for (const summary of ["second", "third"]) {
+    h.fire(2000);
+    h.respond("snapshot", { ...sample, summary });
+    await tick();
   }
-  check(false, "追加指令");
-  get("steer").click();
-  check(true, "收起");
-  h.dispatch({ method: "ui/notifications/host-context-changed", params: { locale: "en", theme: "dark" } });
-  check(true, "Hide");
-  get("steer").click();
-  check(false, "Add instruction");
-  get("steer").click();
-  h.listeners.keydown({ key: "Escape" });
-  check(false, "Add instruction");
-  assert.equal(h.focus(), get("steer"));
-  assert.equal(h.calls().length, 0);
+  assert.equal(animations.length, 2);
+  assert.equal(get("summary").textContent, "Checking changes");
+  assert.equal(animations[1].frames[1].opacity, 0);
+  assert.equal(animations[1].frames[1].transform, "translateY(-6px)");
+  animations[1].onfinish();
+  assert.equal(get("summary").textContent, "third");
+  assert.equal(animations[2].frames[0].transform, "translateY(8px)");
+  assert.equal(animations[2].frames[1].opacity, 1);
+  h.fire(2000);
+  h.respond("snapshot", { ...complete, image_count: 5 });
+  await tick();
+  assert.equal(get("archive").textContent, "3 / 4 步 · 07:14 · 5 张图");
+  assert.equal(get("summary").textContent, "");
+  assert(!get("paging") && !get("steer") && !get("composer"));
 });
 
-test("the card never replays a command, checks IME input and makes a second click fetch a single confirmed cancellation", async () => {
+test("only Stop submits a fresh confirmation. Keep, Escape, timeout and losing visibility disarm it", async () => {
   const h = pane(), { get } = h;
   await h.start({ locale: "zh-CN" });
   h.mount();
-  h.respond("snapshot", { ...running, summary: "长段汇报".repeat(140) });
-  await tick();
-  assert(!get("paging").hidden && get("composer").hidden);
-  get("more").click();
-  assert(!get("next").hidden);
-  assert.equal(get("summary").scrollHeight, 168);
-  get("next").click();
-  assert.match(get("page").textContent, /^2 /);
-  get("more").click();
-  assert(get("next").hidden);
-  get("steer").click();
-  assert(!get("composer").hidden && h.focus() === get("input"));
-  get("input").value = "  追加核对  ";
-  get("input").oninput();
-  get("input").onkeydown({ key: "Enter", isComposing: true });
-  assert.equal(h.calls().length, 0);
-  get("input").onkeydown({ key: "Enter", preventDefault() {} });
-  get("send").click();
-  assert.equal(h.calls().length, 1);
-  assert.deepEqual(h.calls()[0].params.arguments, { job_id: thread, view_id, action: "steer", prompt: "追加核对" });
-  h.respond("steer", { status: "steered" });
-  await tick();
-  assert(get("composer").hidden && !get("input").value);
   h.respond("snapshot", running);
   await tick();
-  get("cancel").click();
-  assert.equal(h.calls("cancel").length, 0);
-  h.respond("prepare_cancel", { status: "confirm_cancel", confirmation_id: "one" });
-  await tick();
-  assert.equal(get("cancelLabel").textContent, "确认取消");
-  h.fire(10000);
-  assert.equal(get("cancelLabel").textContent, "取消任务");
-  get("cancel").click();
-  h.respond("prepare_cancel", { status: "confirm_cancel", confirmation_id: "two" });
-  await tick();
-  get("cancel").click();
-  get("cancel").click();
+  for (const mode of ["keep", "escape", "expire", "hide", "confirm"]) {
+    get("cancel").click();
+    assert.equal(h.calls("cancel").length, 0);
+    h.respond("prepare_cancel", { status: "confirm_cancel", confirmation_id: mode });
+    await tick();
+    assert.equal(get("question").textContent, "停止此任务？");
+    assert(get("cancel").hidden && !get("confirm").hidden && h.focus() === get("keep"));
+    if (mode === "confirm") break;
+    if (mode === "keep") get("keep").click();
+    if (mode === "escape") h.listeners.keydown({ key: "Escape" });
+    if (mode === "expire") h.fire(10000);
+    if (mode === "hide") {
+      h.visible(false);
+      h.visible(true);
+      h.respond("snapshot", running);
+      await tick();
+    }
+    assert(get("confirm").hidden && !get("cancel").hidden);
+    get("yes").click();
+    assert.equal(h.calls("cancel").length, 0);
+  }
+  get("yes").click();
+  get("yes").click();
   assert.equal(h.calls().length, 1);
-  assert.deepEqual(h.calls()[0].params.arguments, { action: "cancel", job_id: thread, view_id, confirmation_id: "two" });
+  assert.deepEqual(h.calls()[0].params.arguments, { action: "cancel", job_id: thread, view_id, confirmation_id: "confirm" });
   h.respond("cancel", { status: "cancelled" });
   await tick();
   h.respond("snapshot", { ...complete, status: "cancelled" });
   await tick();
   assert(get("body").hidden && get("status").textContent === "已取消");
   assert.equal(h.timers.size, 0);
+});
+
+test("a busy decoder can recover on a later poll, with one retry per visible image", async () => {
+  const h = pane();
+  await h.start();
+  h.mount();
+  const images = ["ok", "slow"].map(image_id => ({ image_id, basename: "4k.png", available: true }));
+  const poll = async () => {
+    h.respond("snapshot", { ...running, images, image_count: 2 });
+    await tick();
+  };
+  await poll();
+  h.respond("image", { status: "retry_later" });
+  h.respond("image", { status: "retry_later" });
+  await tick();
+  assert.equal(h.get("extra").textContent, "+2");
+  assert.equal(h.calls("image").length, 0);
+  h.fire(2000);
+  await poll();
+  h.respond("image", { status: "ok", data_uri: "data:image/jpeg;base64,AAAA" });
+  h.respond("image", { status: "retry_later" });
+  await tick();
+  h.fire(2000);
+  await poll();
+  assert.equal(h.get("strip").children.length, 1);
+  assert.equal(h.get("extra").textContent, "+1");
+  assert.equal(h.calls("image", true).length, 4);
 });
 
 test("image callbacks are bounded, ordered, cached between polls, and lazy on history restore", async () => {
@@ -535,11 +595,11 @@ test("image callbacks are bounded, ordered, cached between polls, and lazy on hi
   h.reply(second, { structuredContent: { status: "ok", data_uri } });
   await tick();
   h.reply(first, { structuredContent: { status: "ok", data_uri } });
-  h.respond("image", { too_large_for_inline: true });
+  h.respond("image", { status: "unavailable" });
   await tick();
   assert.equal(get("strip").children.length, 2);
-  assert.equal(get("extra").textContent, "+3 more");
-  assert.equal(get("large").textContent, "View large images in Codex Live");
+  assert.equal(get("extra").textContent, "+4");
+  assert(!get("large") && !get("missing"));
   get("strip").children[0].click();
   assert.equal(get("photo").src, data_uri);
   assert.equal(get("filename").textContent, "0.png");
@@ -560,15 +620,8 @@ test("image callbacks are bounded, ordered, cached between polls, and lazy on hi
   archived.respond("snapshot", { ...complete, images, image_count: 3 });
   await tick();
   assert.equal(archived.calls().length, 0);
-  archived.get("detailToggle").click();
-  assert.equal(archived.calls("image").length, 2);
-  archived.respond("image", { too_large_for_inline: true });
-  archived.respond("image", { data_uri: "https://example.invalid/image.png" });
-  archived.respond("image", { status: "unavailable" });
-  await tick();
   assert.equal(archived.get("strip").children.length, 0);
-  assert.equal(archived.get("large").textContent, "大图请在 Codex Live 查看");
-  assert.equal(archived.get("missing").textContent, "图片不可用");
+  assert.equal(archived.get("archive").textContent, "3 / 4 步 · 07:14 · 3 张图");
   archived.get("open").click();
   archived.respond("open_in_codex", { status: "expired" });
   await tick();
@@ -577,7 +630,7 @@ test("image callbacks are bounded, ordered, cached between polls, and lazy on hi
   assert.equal(archived.get("notice").textContent, "任务记录已过期或已清理");
 });
 
-test("a real bridge receipt drives the shipped script through wait, steer and a fresh session after the switch is off", async t => {
+test("a real bridge receipt drives the shipped script through wait, external steering and a fresh session after the switch is off", async t => {
   const f = fixture(t, { MOCK_THREAD_ID: thread }), c = await f.connect(false, ui);
   const job = await c.data("start", { cwd: f.dir, prompt: "[hold][trace]", title: "Test launch" }, { meta });
   const args = { job_id: job.job_id };
@@ -605,12 +658,9 @@ test("a real bridge receipt drives the shipped script through wait, steer and a 
   h.fire(2000);
   await forward(h, c, "snapshot");
   assert.equal(h.get("status").textContent, "运行中");
-  h.get("steer").click();
-  h.get("input").value = "finish";
-  h.get("input").oninput();
-  h.get("send").click();
-  await forward(h, c, "steer");
+  await c.data("control", { ...args, action: "steer", prompt: "finish" }, { meta });
   assert.equal((await wait).status, "completed");
+  h.fire(2000);
   await forward(h, c, "snapshot");
   assert(h.get("body").hidden && h.get("status").textContent === "已完成");
   assert.equal(h.timers.size, 0);
@@ -621,7 +671,6 @@ test("a real bridge receipt drives the shipped script through wait, steer and a 
   await forward(restored, next, "snapshot");
   assert(restored.get("body").hidden);
   assert.equal(restored.timers.size, 0);
-  restored.get("detailToggle").click();
-  assert.equal(restored.get("summary").textContent, "Steered response");
+  assert.equal(restored.get("summary").textContent, "");
   assert.equal(f.events("turn/steer").length, 1);
 });

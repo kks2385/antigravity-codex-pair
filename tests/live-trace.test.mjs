@@ -12,7 +12,7 @@ import { createLiveTrace, forgetThreadTraces, pruneLiveTraces, readLiveDiff, rea
 
 const pixel = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=", "base64");
 
-test("bridge captures only this turn's public activity, acknowledged steering and final usage", async t => {
+test("bridge captures only this turn's public activity, acknowledged steering and live and final usage", async t => {
   const f = fixture(t);
   const { data } = await f.connect();
   const pluginDataDir = f.env.PLUGIN_DATA;
@@ -25,6 +25,8 @@ test("bridge captures only this turn's public activity, acknowledged steering an
   for (let i = 0; i < 40 && readJson(file).events.at(-1)?.type !== "steer"; i++) await delay(50);
   const run = readJson(file);
   assert.equal(run.status, "running");
+  assert.equal(readLiveSnapshot({ pluginDataDir, jobId: job_id }).job.usage.totalTokens, 140);
+  assert.equal(run.usage_exact, true);
   assert.equal(run.cwd_name, path.basename(f.dir));
   assert.deepEqual(run.plan, [{ step: "Check changes", status: "inProgress" }]);
   assert.deepEqual(run.files, ["src/app.js"]);
@@ -313,10 +315,14 @@ test("native pane registers token-protected POST handlers and honors etags witho
   const logo = fs.readFileSync(path.join(root, "assets/logo.svg"), "utf8").trim().replaceAll("\r", "");
   for (const file of ["sidecars/live/index.html", "assets/console.html"]) {
     const html = fs.readFileSync(path.join(root, file), "utf8");
-    assert(html.replaceAll("&#47;", "/").replaceAll("\r", "").includes(logo));
     assert.doesNotMatch(html, /innerHTML|insertAdjacentHTML|<script[^>]+src|<link\b|@import/i);
     if (file === "sidecars/live/index.html") {
       assert.doesNotMatch(html, /id="language"|Read-only|不占用写入锁/);
+      const header = html.match(/<header id="task">([\s\S]*?)<\/header>/)[1];
+      assert.match(header, /id="status"[\s\S]*<select id="jobs"/);
+      assert.match(header, /id="brief"[\s\S]*id="technical"[\s\S]*id="meta"/);
+    } else {
+      assert(html.replaceAll("&#47;", "/").replaceAll("\r", "").includes(logo));
     }
     new Function(html.match(/<script>([\s\S]*?)<\/script>/)[1]);
   }

@@ -10,12 +10,12 @@
 
 > **Codex Pair** (`codex-pair` · v2.6.0) lets you assign tasks to Codex, follow progress, add instructions, and receive results in an Antigravity chat. You can also start or continue Antigravity Desktop conversations from Codex.
 
-![Follow progress, preview a chart and add an instruction in chat. The Codex card collapses when the task finishes.](https://raw.githubusercontent.com/kks2385/antigravity-codex-pair/main/docs/media/demo-en.gif)
+![Follow progress and preview images in chat. The Codex card collapses when the task finishes.](https://raw.githubusercontent.com/kks2385/antigravity-codex-pair/main/docs/media/demo-en.gif)
 
 ## Core capabilities
 
 1. **Two-way collaboration** keeps each app’s native conversation history intact. The plugin prevents recursive calls between the two apps.
-2. **In-chat monitor cards** show the current phase, elapsed time, and estimated time remaining for persistent tasks by default. Open **Codex Live** for progress reports, commands, changes, and images Codex viewed during this turn.
+2. **In-chat monitor cards** show native plan steps, elapsed time and the latest update. Open **Codex Live** to read the result, browse original images and inspect the work behind each update.
 3. For each task, **choose a model, speed tier, and reasoning effort** (`effort`) and attach up to 8 local images. Review usage and remaining quota when the task ends. Reverse calls also accept model names and thinking levels in English or Chinese.
 4. The plugin **matches the working directory to a registered Codex project**. Search by short name, pick a folder, create a project, specify a subdirectory, or run a read-only task outside a project.
 5. For **questions during a task**, answer them yourself, let Gemini answer established facts first, let it decide within your authorization, or turn questions off. The task resumes after 5 minutes if a group of questions goes unanswered.
@@ -27,7 +27,7 @@
 
 Suppose you want a Q4 spending dashboard based on three statements. Ask Antigravity to outline how to exclude credit card repayments and deduct refunds. Once you agree on the rules, have Codex write a script in an isolated Git draft to generate monthly spending charts you can view offline.
 
-When Codex finds three refunds, use the monitor card to add “List each refund by transaction date.” Preview the charts in Codex Live. When the task ends, check net spending and the refund details, then review the diff in the console before applying the draft.
+When Codex finds three refunds, use the console to add “List each refund by transaction date.” Preview the charts in Codex Live. When the task ends, check net spending and the refund details, then review the diff in the console before applying the draft.
 
 ![Antigravity assigns the reconciliation task, Codex Live shows the activity, and the dashboard shows monthly spending and reconciliation results](https://raw.githubusercontent.com/kks2385/antigravity-codex-pair/main/docs/media/workflow-en.png)
 
@@ -146,21 +146,22 @@ You can also open **Codex Pair** from the sidebar or side pane **+** menu to ins
 
 ### In-chat monitor card
 
-On hosts that support MCP Apps, persistent tasks display a card in the current chat by default. It shows the phase, elapsed time, estimated time remaining, latest report, and command and change counts. It refreshes about every 2 seconds while visible and the task is starting or running.
+On hosts that support MCP Apps, persistent tasks display a card in the current chat by default. Its transparent background, text and border follow the host theme. The card refreshes about every 2 seconds while visible and the task is starting or running.
 
-- **Add instruction** is available for ordinary tasks running in the original process. Answer pending questions first. Native reviews do not accept additional instructions. To cancel, select **Cancel task** and confirm within 10 seconds.
-- The card shows up to three recent **process images**. Select a thumbnail to enlarge it. For files over 512 KiB, the card displays “View large images in Codex Live”.
-- **When the task ends**, the card collapses and stops refreshing. Choose **Expand summary** to review the result. **Open in Codex** appears when the persistent thread is available and no other task is running on it. Reopening a conversation restores the saved Live record or shows a single line if it has expired.
+- **Progress and updates** follow the native plan. `3 / 4` means three of four steps are complete. A 2px segmented line accompanies the current step. Without a plan, a subtle text shimmer indicates activity alongside elapsed time. The card displays one summary of up to three lines. The old summary fades up and out before the next one appears. Reduced motion replaces it immediately. Answer pending questions in the main chat.
+- **Image previews** show up to four thumbnails. Select one to see a larger preview and its filename. `+N` counts additional images, including any that could not be displayed inline.
+- **To stop a task**, hover over the card or focus the solid square beside the timer with the keyboard. Select it, then choose **Stop** within 10 seconds. Choose **Keep** or press Esc to dismiss. Use the console to add instructions.
+- **When a task ends**, the card stops refreshing and collapses to a single row about 44px high, with the title, reported step count, elapsed time and image count. **Open in Codex** appears when the thread is available. Read the reply in the main chat or Codex Live. Reopening a conversation restores the retained Live record or shows a single line if it has expired.
 
 Turn off **Advanced settings → Interface → In-chat monitor card** in the console to hide cards on new tasks. Text replies and available Codex Live links remain, with no empty frame. Existing cards remain accessible. Switching workflow presets preserves this setting.
 
 ### Follow a task in the Codex Live side pane
 
-Once a persistent task is confirmed and the local Live sidecar is online, select the [Codex Live](sidecar://codex-pair/live/) link in Antigravity chat to open the read-only pane.
+Once a persistent task is confirmed and the local Live sidecar is online, select the [Codex Live](sidecar://codex-pair/live/) link in Antigravity chat to open the read-only pane. The compact sticky header keeps the task selector and view switch above the project, plan steps, elapsed time and reported token usage for this turn.
 
-- **Briefing**, the default view, groups activity by progress report. Select the command, failure, or file change counts under a report to inspect that part of the task.
-- Switch to **Technical details** to see commands and output, file changes, reasoning summaries, questions, and additional instructions.
-- **Process images** appear under the associated reports. Select a thumbnail to enlarge it or open **Process images** at the top to browse the turn’s gallery. Use the left and right arrow keys to navigate and Esc to close.
+- **Brief** opens with a single-line prompt. Select it to expand the full instructions. The latest update and a three-column image grid appear directly below. After completion, select the result summary to jump to the full reply.
+- **The gallery** previews up to three images. Select a tile or the `+N` overlay to view originals full screen. Use the left and right arrow keys to navigate and Esc to close.
+- **Activity** groups commands and edits under each update. Select a count to expand the group. Switch to **Details** for commands, output, exit codes, file changes, reasoning summaries, questions, answers and additional instructions.
 - **Follows the current conversation**: Tracks the latest dispatched task in this chat, appending `-1`, `-2`, `-3` when a Codex thread has multiple turns (no suffix for single-turn threads). When a chat has no tasks yet, select **View tasks from other conversations** to browse manually.
 - **Protects your reading position**: If you are reading an earlier task while selecting text or using controls, the pane stays put. When a newer task completes, a notice lets you click **Back to latest**.
 - **Long replies & draft previews**: Displays up to 200,000 characters per reply or review (open the Desktop link for anything longer). After saving a preview via **View diff** in the console, expand **Draft diff** in Codex Live to inspect a redacted preview (first 64 KiB).
@@ -264,7 +265,7 @@ Clients without UI support receive the first nine forward tools in the table. Ho
 | `codex_app_preferences` | Read, update, or reset preferences, or enable/disable reverse registration. |
 | `codex_app_console` | On UI hosts, pass `{}` to open `ui://codex-pair/console.html`. |
 | `codex_app_monitor_card` | Visible to the model only on UI hosts with `advanced.inline_monitor_card=true` (the default). Pass a persistent task’s `job_id` to open `ui://codex-pair/monitor-card.html`. |
-| `codex_app_monitor_action` | App-only (`visibility: ["app"]`), hidden from the model. The server checks `job_id` against the `view_id` from the card receipt’s `_meta`. Supports only `snapshot`, `image`, `steer`, `prepare_cancel`, `cancel`, and `open_in_codex`. |
+| `codex_app_monitor_action` | App-only (`visibility: ["app"]`), hidden from the model. The server checks `job_id` against the `view_id` from the card receipt’s `_meta`. Supports only `snapshot`, `image`, `prepare_cancel`, `cancel`, and `open_in_codex`. |
 
 Launch defaults are `sandbox="read-only"` and `approval_policy="never"`. Interactive approval prompts are declined in headless mode; write access requires explicit `sandbox="workspace-write"` (disabling workflow confirmation does not relax sandbox enforcement). `images` accepts up to 8 local absolute file paths (PNG, JPEG, WebP, GIF, or BMP; ≤ 20 MiB each, ≤ 40 MiB total).
 
@@ -278,19 +279,23 @@ Launch defaults are `sandbox="read-only"` and `approval_policy="never"`. Interac
 - Keep one unbounded waiter per job (owns cancellation by default; observers use `inspect` or `cancel_on_abort=false`). Same-process transport retries recover the original job via identical `client_request_key` and execution arguments; changing arguments requires a new key.
 - Deadlines default to 43,200s total (10–43,200s) and 1,200s idle (60–7,200s); steering does not extend total time. Per-process concurrency (`advanced.max_concurrent_tasks`) defaults to 10 (1–20); lowering it leaves active jobs running. Console UI defaults to host/system language and chronological Live order, polling ~2s while visible and active, slowing when idle, and pausing when hidden; adjusting checkboxes highlights matching presets or **Custom**, choosing **Inherit Codex default** clears an override, and task controls belong to the originating chat/process.
 
-#### How progress is estimated
+#### Progress and timing
 
-The estimator gives the most weight to previous tasks in the same project at the same reasoning effort (`effort`). With fewer examples, it relies more on other projects at that effort and on built-in duration estimates. Task type (`mode`) and speed tier (`service_tier`) also affect the weights. After 5 minutes, for example, only historical tasks that lasted longer than 5 minutes contribute to the remaining time estimate.
+For a new persistent `start`, the bridge preserves the caller’s `developer_instructions` and adds a short suggestion to keep 3–6 steps current with the native plan tool. Simple questions can skip the plan. This adds no model calls.
 
-When a plan is available, the estimator uses completed steps. Otherwise it infers the phase from reports, commands, file edits, and verification results. Further edits after a failed check can extend the time estimate without moving the percentage backward. After 45 seconds without new output from a running command, the UI replaces the estimate with **Waiting for command** and the time spent waiting. This alone does not indicate a timeout.
+The `progress` object in task snapshots reports the current `phase_code` and actual `elapsed_seconds`. `plan_done`, `plan_total` and `plan_current` come from `turn/plan/updated` and report completed steps, total steps and the active step’s title. With no plan the counts are zero and the title is empty. `command_count`, `failed_command_count` and `edit_count` count commands, failed commands and completed file edits. The final snapshot retains the last reported step counts.
 
-The `progress` object in a task snapshot includes `phase_code`, `percent`, `estimated_total_seconds`, `confidence`, and `sample_count`. The remaining time range, `eta_range_seconds`, is `null` while waiting for a command or an answer and during finalization. `waiting_command_seconds` measures seconds without new command output.
+A running command must go at least 45 seconds without output for `phase_code` to enter `waiting_command`. Waiting for an answer and finalization take precedence. Only in `waiting_command` does `waiting_command_seconds` report the full interval since the command started or last produced output, starting at 45. Each concurrent command has its own clock. The longest silent interval is shown. All other phases report zero.
 
 #### Which images can appear
 
 Only local images that Codex actually viewed through `imageView` or `ImageView` in the current turn are eligible. The plugin does not scan the project for other images. Codex Live checks the path, file type, and signature of each regular file. It accepts PNG, JPEG, WebP, GIF, and BMP files up to 16 MiB each. These limits are independent of the `images` attachments supplied at dispatch.
 
-Live’s internal `POST /api/image` requires the host token. The server checks the task, image ID, view event, file identity, and any conversation binding supplied by the host. Callers cannot supply a file path. The card uses its app-only callback for the last 3 images in the same task. For raw files over 512 KiB, it receives `too_large_for_inline=true` without the image bytes.
+Live’s `POST /api/image` requires the host token and returns the verified original. The server checks the task, conversation, image ID, view event and file identity. Callers cannot supply a file path. The card’s app-only callback can read the four most recent images for that task.
+
+For originals over 180 KiB, the server uses PowerShell with .NET `System.Drawing` on Windows or `sips` on macOS to generate a JPEG thumbnail with a longest edge of 480px or less. Each conversion times out after 3 seconds. The process caches up to 24 thumbnails and rechecks the original and task binding on cache hits.
+
+On Linux, or if conversion is unavailable or fails, the card accepts originals up to 512 KiB. Larger images count toward `+N`. If the converter is busy or times out on a larger image, the card retries once on a subsequent refresh while visible.
 
 #### Project alignment, creation, and continuation project checks
 
@@ -377,10 +382,9 @@ To skip a group, omit `answers` and pass `skip=true`. Example single-question pa
 
 - **Keep `PLUGIN_DATA` private**: Stores preferences, ownership records, `reverse-catalog.json`, `reverse-models.json`, drafts and recovery copies, reverse conversation metadata, and the local daemon connection token (when running MCP scripts directly without `PLUGIN_DATA`, some preference/state files fall back to `scripts/.bridge-preferences.json` and `scripts/.bridge-state.json`). Cross-process `jobs-snapshot.json` shares bounded metadata (title, activity, job ID, owner PID) without prompts, replies, or request keys. Cross-window session-hold discovery requires both a shared `PLUGIN_DATA/held-sessions.json` and the same `CODEX_HOME`, recording title, IDs, link, owning process, Codex config directory, and expiration time.
 - **Codex Live history**: Finished tasks are kept for 3 days (72 hours after ending), up to the 20 most recently finished tasks across all conversations (starting and running tasks do not count). Each task has a shared limit of 500 events and 4 MiB of event text/output (draft previews read and redact up to 64 KiB on demand). Older files in `PLUGIN_DATA/live/` are removed during writes and cleanup. Traces can contain redacted prompts, replies, and command output tails—keep sensitive data out of tasks and commands.
-- **Duration history** in `PLUGIN_DATA/progress-stats.json` covers the 200 most recent successfully completed persistent tasks. Each record contains reasoning effort, speed tier, task type, a hash of the project directory (`project_hash`), total duration, time to first edit, report and command counts, whether the task had a plan, and completion time. It contains no prompts, reply text, or plain-text paths.
-- **Image paths** in `PLUGIN_DATA/live-images/` map task and image IDs to local files. The plugin deletes these mappings with their Live records and does not copy the images. Public image events expose only the ID, redacted filename, viewing time, and availability. Keep this directory private. A moved, modified, or deleted image may no longer open from the old record.
+- **Image paths** in `PLUGIN_DATA/live-images/` map task and image IDs to local files. The plugin deletes these mappings with their Live records and stores no image copies in this directory. Public image events expose only the ID, redacted filename, viewing time, and availability. Keep this directory private. A moved, modified, or deleted image may no longer open from the old record.
 - **Retention and restarts**: Ordinary finished results stay in the originating process for 30 minutes (up to 100 ordinary finished jobs per process). When a question timed out and an unclaimed `completed` or `failed` result was produced (cancellations excluded), the process retains it for 12 hours, restoring normal retention after the first terminal `codex_app_wait`. After a restart, recover persistent history via `codex_app_inspect(action="thread_read")`; steering and cancellation require the originating process.
-- **If a card is missing**, check that the host supports MCP Apps, the task is persistent, and the card is enabled. For large previews, open Codex Live. If an image is missing there too, check the original location, whether the file has changed, and the file type and size limits.
+- **If a card is missing**, check that the host supports MCP Apps, the task is persistent and cards are enabled. For missing gallery images, check the original location, whether the file has changed, and the file type and size limits.
 - **If the console is missing**, check plugin activation and host UI support. If a Desktop link fails, copy it and verify the Codex Desktop URL handler. For reverse connection errors, check **Codex Reverse Bridge** in the plugin settings and verify the registered project directory.
 
 ---

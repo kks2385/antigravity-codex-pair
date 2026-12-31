@@ -4,7 +4,7 @@ import path from "node:path";
 import { createHash, randomUUID } from "node:crypto";
 import { interfacePreferences, isPidAlive, pluginData, pluginName as draftOwner, preferencesFile, readJson, removeFile, updateJsonFile } from "./common.mjs";
 import { desktopDataDir } from "./reverse-transcript.mjs";
-import { createProgressTracker, estimateProgress, progressProfile, progressSample, readProgressStats, saveProgressSample } from "./progress-estimator.mjs";
+import { createProgressTracker, planProgress, progressSnapshot } from "./progress.mjs";
 import { forgetImageMap, imageFromView, readMappedImage, saveImageMap, validImageId } from "./live-images.mjs";
 
 const lifetime = 3 * 24 * 60 * 60_000;
@@ -150,7 +150,7 @@ function traces(dir) {
         const { job_id, thread_id, conversation_id, title, mode, status, phase, owner_pid, ephemeral,
           started_at, finished_at, updated_at, cwd_name, draft_id } = row;
         const previous = cached?.summary.started_at === started_at ? cached : undefined;
-        cached = { stat, progress: previous?.progress, monitorId: previous?.monitorId,
+        cached = { stat, monitorId: previous?.monitorId,
           summary: { job_id, thread_id, conversation_id, title, mode, status, phase, owner_pid, ephemeral,
           started_at, finished_at, updated_at, cwd_name, draft_id } };
         summaries.set(file, cached);
@@ -270,7 +270,7 @@ function outputTail(e, clean) {
   return Array.from(clean(raw)).slice(-maxText).join("");
 }
 
-export function createLiveTrace({ pluginDataDir = pluginData, jobId, mode, title, cwd, prompt, effort, serviceTier,
+export function createLiveTrace({ pluginDataDir = pluginData, jobId, mode, title, cwd, prompt,
   startedAt = Date.now(), privateValues = [], conversationId, monitorId, ephemeral = false, deferWrite = false }) {
   if (!validId(jobId)) throw new Error("Invalid live job ID.");
   const file = path.join(pluginDataDir, "live", jobId + ".json");
@@ -281,17 +281,18 @@ export function createLiveTrace({ pluginDataDir = pluginData, jobId, mode, title
   let imagesDirty = false;
   const state = { job_id: jobId, owner_pid: process.pid, mode, status: "starting",
     started_at: startedAt, plan: [], omitted_events: 0 };
-  const tracker = createProgressTracker(startedAt);
-  const samples = ephemeral ? [] : readProgressStats(pluginDataDir);
-  let profile = progressProfile({ mode, cwd, effort, service_tier: serviceTier }), previous;
+  let tracker = createProgressTracker(), terminalProgress;
   function progress(phase = state.phase, now = Date.now()) {
     if (ephemeral) return;
-    return previous = estimateProgress({ profile, samples, signals: tracker.state, status: state.status,
-      phase, previous, elapsed_seconds: ((state.finished_at ?? now) - startedAt) / 1000 });
+    if (terminalProgress) return { ...terminalProgress };
+    const snapshot = progressSnapshot(tracker.state, { status: state.status, phase, startedAt,
+      now: state.finished_at ?? now, quietSince: tracker.quietSince() });
+    snapshot.plan_current = prefix(clean(snapshot.plan_current), maxText);
+    return snapshot;
   }
   if (validConvId(conversationId)) state.conversation_id = conversationId;
   // Private correlation for a restored MCP view. Never included in a Live
-  // snapshot, image record, job feed, or progress sample.
+  // snapshot, image record or job feed.
   if (monitorId) state.monitor_id = monitorId;
   let timer, lastWrite = 0, nextCleanup = 0, seq = 0, bytes = 0;
 
@@ -352,7 +353,7 @@ export function createLiveTrace({ pluginDataDir = pluginData, jobId, mode, title
       updateJsonFile(file, () => ({
         ...state, updated_at: lastWrite, title: prefix(clean(title), 120),
         progress: progress(state.phase, lastWrite),
-        progress_input: active(state) ? { profile, signals: tracker.state } : undefined,
+        command_quiet_since: active(state) ? tracker.quietSince() : undefined,
         cwd_name: clean(sourceName), files: [...files], events: visible,
       }));
       if (lastWrite >= nextCleanup || !active(state)) {
@@ -506,21 +507,29 @@ export function createLiveTrace({ pluginDataDir = pluginData, jobId, mode, title
   }
   function record(method, params) {
     if (!active(state)) return;
-    if (!ephemeral) tracker.observe(method, params);
     if (method === "turn/plan/updated" && Array.isArray(params.plan)) {
       const plan = params.plan.slice(0, 20).map(item => ({
         step: prefix(clean(item?.step), maxText),
-        status: ["inProgress", "completed"].includes(item?.status) ? item.status : "pending",
+        status: item?.status === "in_progress" ? "inProgress" :
+          ["inProgress", "completed"].includes(item?.status) ? item.status : "pending",
       }));
-      if (JSON.stringify(plan) === JSON.stringify(state.plan)) return false;
+      const { plan_done, plan_total, plan_current } = tracker.state;
+      // The detailed plan preview is bounded. Count the entire native plan.
+      tracker.observe(method, params);
+      if (JSON.stringify(plan) === JSON.stringify(state.plan) && plan_done === tracker.state.plan_done &&
+          plan_total === tracker.state.plan_total && plan_current === tracker.state.plan_current) return false;
       state.plan = plan;
       schedule();
       return true;
     }
     if (ephemeral) return;
+    tracker.observe(method, params);
     if (method === "turn/completed") {
       for (const item of params.turn?.items ?? []) {
         if (item?.type === "agentMessage" || item?.type === "exitedReviewMode") record("item/completed", { item });
+        else if (item?.id && (item.type === "commandExecution" || item.type === "fileChange")) {
+          tracker.observe("item/completed", { item });
+        }
       }
       return;
     }
@@ -613,6 +622,14 @@ export function createLiveTrace({ pluginDataDir = pluginData, jobId, mode, title
     schedule();
   }
 
+  function updateUsage(usage, exact) {
+    if (ephemeral || !usage) return;
+    const keys = ["inputTokens", "cachedInputTokens", "outputTokens", "reasoningOutputTokens", "totalTokens"];
+    state.usage = Object.fromEntries(keys.filter(k => Number.isFinite(usage[k])).map(k => [k, usage[k]]));
+    state.usage_exact = exact;
+    if (active(state)) schedule();
+  }
+
   if (!ephemeral && typeof prompt === "string" && prompt.trim()) {
     const e = event(Symbol(), "prompt");
     e.at = startedAt;
@@ -625,9 +642,7 @@ export function createLiveTrace({ pluginDataDir = pluginData, jobId, mode, title
   return {
     record,
     progress,
-    settings({ effort, serviceTier }) {
-      profile = progressProfile({ ...profile, effort: effort ?? profile.effort, service_tier: serviceTier ?? profile.service_tier });
-    },
+    updateUsage,
     protect(value) {
       protect(value);
       // Unconfirmed steering can mark text private after a command finished.
@@ -644,9 +659,8 @@ export function createLiveTrace({ pluginDataDir = pluginData, jobId, mode, title
       forgetImageMap(pluginDataDir, jobId);
       try { removeFile(file); } catch { /* Expiry still applies if the file is busy. */ }
     },
-    start({ workdir, draftId, name, threadId, projectDir }) {
+    start({ workdir, draftId, name, threadId }) {
       cwd = workdir || cwd;
-      profile = progressProfile({ ...profile, cwd: projectDir || cwd });
       if (!sourceName && workdir) sourceName = path.win32.basename(workdir);
       title ||= name;
       if (validId(draftId)) state.draft_id = draftId;
@@ -694,16 +708,12 @@ export function createLiveTrace({ pluginDataDir = pluginData, jobId, mode, title
         e.status = status === "completed" && e.type !== "agentMessage" ? "interrupted" : status;
         bound(e);
       }
-      if (usage) {
-        const keys = ["inputTokens", "cachedInputTokens", "outputTokens", "reasoningOutputTokens", "totalTokens"];
-        state.usage = Object.fromEntries(keys.filter(k => Number.isFinite(usage[k])).map(k => [k, usage[k]]));
-        state.usage_exact = exact;
-      }
+      updateUsage(usage, exact);
+      // Keep only the redacted, frozen clock and counts once the masks and
+      // the live item identities have been discarded.
+      terminalProgress = progress();
+      tracker = undefined;
       flush();
-      if (!ephemeral && status === "completed") {
-        saveProgressSample(pluginDataDir, progressSample(profile, tracker.state,
-          (state.finished_at - startedAt) / 1000, state.finished_at));
-      }
       hidden.clear();
       events.clear();
     },
@@ -916,21 +926,24 @@ function conversationJobIds(id, rows, appDataDir) {
   return new Set(cached?.matched);
 }
 
-// Re-estimate even when the writer is silent. The cache is bounded by the
-// retained trace list, and is discarded on revocation or a different launch.
-function liveProgress(dir, job, trace) {
-  if (!active(job) && trace.progress && job.status === trace.status) return trace.progress;
-  if (!Number.isFinite(job.started_at)) return;
-  const entry = summaries.get(path.join(dir, "live", job.job_id + ".json"));
-  const previous = entry?.progress?.percent > (trace.progress?.percent ?? 0) ? entry.progress : trace.progress;
-  const result = estimateProgress({
-    profile: trace.progress_input?.profile ?? { mode: job.mode }, signals: trace.progress_input?.signals ?? {},
-    samples: active(job) ? readProgressStats(dir).filter(r => r.finished_at <= job.started_at) : [],
-    phase: job.phase, status: job.status, previous,
-    elapsed_seconds: active(job) ? Math.floor((Date.now() - job.started_at) / 1000) :
-      job.elapsed_seconds ?? (job.finished_at - job.started_at) / 1000,
-  });
-  if (entry) entry.progress = result;
+// The reader only advances real clocks. Old traces can reconstruct counts
+// from retained events, but never infer extra steps from a terminal status.
+function liveProgress(job, trace) {
+  const startedAt = job.started_at;
+  if (!Number.isFinite(startedAt)) return;
+  let source = trace.progress;
+  if (!Number.isSafeInteger(source?.command_count)) {
+    const events = Array.isArray(trace.events) ? trace.events : [];
+    const commands = events.filter(e => e?.type === "commandExecution");
+    source = { ...planProgress(Array.isArray(trace.plan) ? trace.plan : []),
+      phase_code: source?.phase_code, command_count: commands.length,
+      failed_command_count: commands.filter(e => e.status === "failed" || (Number.isInteger(e.exit_code) && e.exit_code !== 0)).length,
+      edit_count: events.filter(e => e?.type === "fileChange" && e.status === "completed").length };
+  }
+  const now = active(job) ? Date.now() : job.finished_at ?? startedAt + (job.elapsed_seconds ?? 0) * 1000;
+  const result = progressSnapshot(source, { status: job.status, phase: job.phase, startedAt, now,
+    quietSince: trace.command_quiet_since });
+  result.plan_current = prefix(redact(result.plan_current), maxText);
   return result;
 }
 
@@ -987,12 +1000,13 @@ export function readLiveSnapshot(options = {}) {
     events: publicEvents(trace.events, options.includeImages !== false && selected.current_conversation !== false),
     omitted_events: trace.omitted_events ?? 0, event_limit_reached: trace.event_limit_reached,
     usage: trace.usage, usage_exact: trace.usage_exact } : null;
+  if (job) job.summary = reportSummary(job.events);
   const draft = readDraft(pluginDataDir, job?.draft_id);
   const snapshot = { ...prefs, jobs, job, draft };
   // The heartbeat travels separately on an etag hit. Do not resend a large
-  // transcript just because the elapsed clock or the survival curve changed.
+  // transcript just because the elapsed or command clock changed.
   const etag = createHash("sha256").update(JSON.stringify(snapshot)).digest("base64url").slice(0, 16);
-  if (job) job.progress = liveProgress(pluginDataDir, job, trace);
+  if (job) job.progress = liveProgress(job, trace);
   return { ...snapshot, etag };
 }
 
@@ -1034,34 +1048,51 @@ export function readMonitorTrace({ pluginDataDir = pluginData, jobId, conversati
   if (mount || (action && action !== "snapshot" && action !== "image")) return header;
   entry.monitor ??= monitorSummary(trace);
   if (action === "image") return { ...header, images: entry.monitor.images };
-  return { ...header, ...entry.monitor, progress: progress ?? liveProgress(pluginDataDir, row, trace) };
+  return { ...header, ...entry.monitor, progress: progress ?? liveProgress(row, trace) };
+}
+
+// Preserve full Markdown in Live. Only the short preview shared with the
+// card is plain text. Prefer prose to fence contents, headings and tables.
+function reportSummary(events) {
+  const latest = events.findLast(e => (e.type === "agentMessage" || e.type === "exitedReviewMode") &&
+    typeof e.text === "string" && e.text.trim());
+  if (!latest) return "";
+  const prose = [], fallback = [];
+  let fence;
+  for (const raw of redact(prefix(latest.text, 8192)).split(/\r?\n/)) {
+    const line = raw.trim();
+    const marker = /^(?:\x60{3,}|~{3,})/.exec(line)?.[0];
+    if (marker) {
+      if (!fence) fence = marker;
+      else if (marker.startsWith(fence)) fence = undefined;
+      continue;
+    }
+    if (fence || !line || /^[-_=:|*\s]+$/.test(line)) continue;
+    const plain = line.replace(/^(?:#{1,6}\s+|>+\s*|[-+*]\s+|\d+[.)]\s+)+/, "")
+      .replace(/^\[[ xX]\]\s+/, "").replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1")
+      .replace(/<[^>\n]+>/g, "").replace(/[*\x60]|~~|__/g, "")
+      .replace(/^\||\|$/g, "").replace(/\s*\|+\s*/g, " · ").replace(/\s+/g, " ").trim();
+    if (plain) (line.includes("|") || /^#{1,6}\s/.test(line) ? fallback : prose).push(plain);
+  }
+  const text = (prose.length ? prose : fallback).join(" ");
+  const short = prefix(text, 320);
+  return short + (text.length > short.length ? "…" : "");
 }
 
 function monitorSummary(trace) {
-  const images = [];
-  let commands = 0, failures = 0, changes = 0, latest = "";
-  for (const e of publicEvents(trace.events, true)) {
-    if (e.type === "commandExecution") {
-      commands++;
-      if (e.status === "failed" || (Number.isInteger(e.exit_code) && e.exit_code !== 0)) failures++;
-    } else if (e.type === "fileChange") changes++;
-    else if (e.type === "imageView") images.push(e);
-    else if ((e.type === "agentMessage" || e.type === "exitedReviewMode") && typeof e.text === "string" && e.text.trim()) {
-      latest = e.text.trim();
-    }
-  }
-  const text = redact(latest), summary = prefix(text, 1600);
+  const events = publicEvents(trace.events, true);
+  const images = events.filter(e => e.type === "imageView");
   return {
     title: typeof trace.title === "string" ? prefix(redact(trace.title), 120) : "",
-    summary: summary + (text.length > summary.length ? "…" : ""),
-    commands, failures, changes, image_count: images.length, images: images.slice(-3),
+    summary: active(trace) ? reportSummary(events) : "",
+    image_count: images.length, images: images.slice(-4),
   };
 }
 
-export function readLiveImage({ pluginDataDir = pluginData, jobId, imageId, conversationId, appDataDir, maxBytes }) {
+export function readLiveImage({ pluginDataDir = pluginData, jobId, imageId, conversationId, appDataDir, verifyOnly }) {
   if (!validImageId(imageId)) return null;
   const trace = exactTrace(pluginDataDir, jobId, conversationId, appDataDir)?.trace;
   if (!Array.isArray(trace?.events) || !trace.events.some(e => e?.type === "imageView" &&
       e.available === true && e.image_id === imageId)) return null;
-  return readMappedImage(pluginDataDir, jobId, imageId, maxBytes) ?? null;
+  return readMappedImage(pluginDataDir, jobId, imageId, verifyOnly) ?? null;
 }
